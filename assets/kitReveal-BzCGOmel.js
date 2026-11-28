@@ -1,0 +1,1 @@
+function e(e,t=110){return{frames:e.x.length,ms:t,at:t=>({...e,series:e.series.map(e=>e.fixed?e:{...e,values:e.values.map((e,n)=>n<=t?e:null),band:e.band?e.band.map((e,n)=>n<=t?e:null):e.band})})}}export{e as t};

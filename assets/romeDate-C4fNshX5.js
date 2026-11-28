@@ -1,0 +1,1 @@
+var e=new Intl.DateTimeFormat(`it-IT`,{timeZone:`Europe/Rome`,day:`2-digit`,month:`2-digit`,year:`numeric`,hour:`2-digit`,minute:`2-digit`,hourCycle:`h23`}),t=t=>{let n=Object.fromEntries(e.formatToParts(new Date(t)).map(e=>[e.type,e.value]));return`${n.day}/${n.month}/${n.year} ${n.hour}:${n.minute}`};export{t};

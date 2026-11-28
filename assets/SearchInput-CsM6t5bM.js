@@ -1,0 +1,1 @@
+import{t as e}from"./react-BjN7MaVH.js";var t=e(),n=100,r=({value:e,onChange:r,placeholder:i,className:a=`search-input`})=>(0,t.jsx)(`input`,{type:`text`,value:e,onChange:e=>r(e.target.value.slice(0,n)),placeholder:i,"aria-label":i,maxLength:n,autoComplete:`off`,spellCheck:!1,className:a});export{r as t};
