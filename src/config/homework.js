@@ -1,15 +1,16 @@
 // src/config/homework.js
 // Gli homework e i project di Statistics, condivisi con il professore
 // attraverso questo sito. Per aggiungerne uno: una voce qui, il suo file in
-// pages/statistics e la sua rotta in App.jsx. `type` ('homework' o
-// 'project') serve al filtro dell'elenco; `theory` dice se la riga ha anche
+// pages/statistics e la sua rotta in App.jsx. `type` ('homework', 'project'
+// o 'thesis') serve al filtro dell'elenco; `theory` dice se la riga ha anche
 // la pagina di teoria (theory/homeworkN.js).
 //
 // Le date sono istanti precisi, con lo scarto da UTC scritto per esteso: a
 // video vengono sempre mostrate nell'ora di Roma, qualunque sia il fuso di
 // chi apre la pagina, e il passaggio fra CEST e CET lo gestisce il browser.
 // `completed` e' la data di completamento. Una data non ancora nota e'
-// null, e si legge "da definire".
+// null, e si legge "da definire". `dates: false` toglie le date dalla riga e
+// dalla pagina: la tesina non ha ne' completamento ne' data limite.
 //
 // I parametri citati nelle descrizioni vengono dalla stessa costante usata
 // dal codice dell'homework: se la consegna cambia, cambia anche qui.
@@ -119,6 +120,20 @@ export const STATISTICS_HOMEWORK = [
     due: '2026-11-26T21:00:00+01:00',
   },
   {
+    // in preparazione: la consegna non e' ancora arrivata, la pagina dice
+    // soltanto che e' in preparazione (Homework8.jsx)
+    slug: 'homework-8',
+    name: 'Homework #8',
+    type: 'homework',
+    theory: false,
+    description: {
+      it: 'In preparazione.',
+      en: 'In preparation.',
+    },
+    completed: null,
+    due: '2026-12-03T21:00:00+01:00',
+  },
+  {
     // progetto di gruppo: The Anomaly Guard. Il codice sta nel suo repository;
     // la pagina ne mostra la demo pubblicata (Project1.jsx)
     slug: 'project-1',
@@ -129,8 +144,23 @@ export const STATISTICS_HOMEWORK = [
       it: 'The Anomaly Guard: un sistema didattico di rilevamento delle intrusioni su richieste web simulate. Un motore a regole cerca le firme degli attacchi noti; un modello statistico, addestrato solo sul traffico legittimo, segnala ciò che se ne discosta. Si misura quanto sbaglia ciascuno: falsi positivi e negativi, curva ROC, base rate. Progetto di gruppo, con la demo funzionante nella pagina.',
       en: 'The Anomaly Guard: an educational intrusion detection system for simulated web requests. A rule engine looks for the signatures of known attacks; a statistical model, trained on legitimate traffic only, flags what departs from it. How often each one is wrong is measured: false positives and negatives, ROC curve, base rate. A group project, with the working demo on this page.',
     },
-    completed: null,
+    completed: '2026-11-17T12:00:00+01:00',
     // data limite comunicata il 10/11/2026: 19/11/2026 alle 14:00, ora di Roma (CET)
     due: '2026-11-19T14:00:00+01:00',
+  },
+  {
+    // la tesina individuale: il PDF e lo zip per rifare i test (Thesis.jsx). Non
+    // ha date: ne' completamento ne' data limite
+    slug: 'thesis',
+    name: 'Thesis',
+    type: 'thesis',
+    theory: false,
+    dates: false,
+    description: {
+      it: 'Tesina individuale: i test sequenziali di Wald e il CUSUM di Page, dimostrati con le martingale e applicati alla rilevazione dei port scan, con valori esatti, simulazioni Monte Carlo, traffico reale (CTU-13), un laboratorio con nmap e un rilevatore nel kernel Linux. Si legge il PDF e si scarica lo zip che rifà tutti i test, su Windows, macOS e Linux.',
+      en: "Individual thesis: Wald's sequential tests and Page's CUSUM, proved with martingales and applied to port-scan detection, with exact values, Monte Carlo simulations, real traffic (CTU-13), a laboratory with nmap and a detector inside the Linux kernel. Read the PDF and download the zip that repeats every test, on Windows, macOS and Linux.",
+    },
+    completed: null,
+    due: null,
   },
 ];

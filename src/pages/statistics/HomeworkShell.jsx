@@ -1,6 +1,7 @@
 // src/pages/statistics/HomeworkShell.jsx
 // La cornice di ogni pagina homework: titolo (con l'indice delle sezioni, se
-// la pagina ne passa uno), date nell'ora di Roma, descrizione, e in fondo il
+// la pagina ne passa uno), date nell'ora di Roma (non per la tesina, che non
+// ne ha: `dates: false`), descrizione, e in fondo il
 // ritorno all'elenco e all'inizio della pagina. Il contenuto vero sta nel
 // file del singolo homework (Homework1.jsx, Homework2.jsx, ...), passato
 // come figlio; finche' manca, la pagina dice che e' in preparazione.
@@ -36,10 +37,12 @@ const HomeworkShell = ({ slug, sidebar = null, toc = null, children }) => {
           {toc && <HomeworkIndex sections={toc.sections} labels={toc.labels} />}
         </header>
 
-        <p className="hw-dates">
-          <span><strong>{t('statistics.colCompleted')}:</strong> {hw.completed ? formatRomeDateTime(hw.completed) : t('statistics.dueTbd')}</span>
-          <span><strong>{t('statistics.colDue')}:</strong> {hw.due ? formatRomeDateTime(hw.due) : t('statistics.dueTbd')}</span>
-        </p>
+        {hw.dates !== false && (
+          <p className="hw-dates">
+            <span><strong>{t('statistics.colCompleted')}:</strong> {hw.completed ? formatRomeDateTime(hw.completed) : t('statistics.dueTbd')}</span>
+            <span><strong>{t('statistics.colDue')}:</strong> {hw.due ? formatRomeDateTime(hw.due) : t('statistics.dueTbd')}</span>
+          </p>
+        )}
         {description && <p>{description}</p>}
 
         {children || (

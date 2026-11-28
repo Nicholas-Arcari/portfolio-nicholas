@@ -1,8 +1,9 @@
 // src/pages/statistics/StatisticsHomework.jsx
-// Elenco degli homework e dei project di Statistics, con la stessa barra di
-// ricerca delle altre pagine con un elenco: filtra per nome e descrizione
-// nella lingua scelta, e i pulsanti sotto la barra per tipo (tutti, solo gli
-// homework, solo i project). Ogni riga porta alla sua pagina: il nome e' un link vero
+// Elenco degli homework, dei project e della tesina di Statistics, con la
+// stessa barra di ricerca delle altre pagine con un elenco: filtra per nome e
+// descrizione nella lingua scelta, e i pulsanti sotto la barra per tipo
+// (tutti, solo gli homework, solo i project, solo la tesina). Le righe senza
+// date (`dates: false`, la tesina) hanno un trattino al posto delle date. Ogni riga porta alla sua pagina: il nome e' un link vero
 // (tastiera, apri in nuova scheda), e il resto della riga e' cliccabile per
 // comodita'. Ricerca, filtro e scorrimento tornano con Indietro del
 // browser (src/utils/listMemory.js).
@@ -22,6 +23,7 @@ const FILTERS = [
   ['all', 'statistics.filterAll'],
   ['homework', 'statistics.filterHomework'],
   ['project', 'statistics.filterProject'],
+  ['thesis', 'statistics.filterThesis'],
 ];
 
 const StatisticsHomework = () => {
@@ -89,8 +91,8 @@ const StatisticsHomework = () => {
                     )}
                   </td>
                   <td data-label={t('statistics.colDescription')}>{hw.description[language]}</td>
-                  <td data-label={t('statistics.colCompleted')}>{hw.completed ? formatRomeDateTime(hw.completed) : t('statistics.dueTbd')}</td>
-                  <td data-label={t('statistics.colDue')}>{hw.due ? formatRomeDateTime(hw.due) : t('statistics.dueTbd')}</td>
+                  <td data-label={t('statistics.colCompleted')}>{hw.dates === false ? '-' : hw.completed ? formatRomeDateTime(hw.completed) : t('statistics.dueTbd')}</td>
+                  <td data-label={t('statistics.colDue')}>{hw.dates === false ? '-' : hw.due ? formatRomeDateTime(hw.due) : t('statistics.dueTbd')}</td>
                 </tr>
               ))}
             </tbody>

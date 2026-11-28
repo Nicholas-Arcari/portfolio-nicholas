@@ -39,7 +39,9 @@ const Homework4 = lazy(() => import('./pages/statistics/Homework4'));
 const Homework5 = lazy(() => import('./pages/statistics/Homework5'));
 const Homework6 = lazy(() => import('./pages/statistics/Homework6'));
 const Homework7 = lazy(() => import('./pages/statistics/Homework7'));
+const Homework8 = lazy(() => import('./pages/statistics/Homework8'));
 const Project1 = lazy(() => import('./pages/statistics/Project1'));
+const Thesis = lazy(() => import('./pages/statistics/Thesis'));
 const RetiList = lazy(() => import('./pages/reti/RetiList'));
 const RetiExercise = lazy(() => import('./pages/reti/RetiExercise'));
 const DistributedList = lazy(() => import('./pages/distributed/DistributedList'));
@@ -94,7 +96,9 @@ function App() {
                 <Route path="/statistics/homework-5" element={<Homework5 />} />
                 <Route path="/statistics/homework-6" element={<Homework6 />} />
                 <Route path="/statistics/homework-7" element={<Homework7 />} />
+                <Route path="/statistics/homework-8" element={<Homework8 />} />
                 <Route path="/statistics/project-1" element={<Project1 />} />
+                <Route path="/statistics/thesis" element={<Thesis />} />
                 <Route path="/reti-di-calcolatori" element={<RetiList />} />
                 <Route path="/reti-di-calcolatori/:slug" element={<RetiExercise />} />
                 <Route path="/distributed-systems" element={<DistributedList />} />
