@@ -16,7 +16,7 @@
 // - Sempre: nessun errore o avviso in console, nessuna pagina piu' larga
 //   della finestra.
 // Le schede degli homework sono in build/charts/homework.mjs, le prove in
-// build/charts/scenarios.mjs, i due browser in build/charts/drivers.mjs.
+// build/charts/scenarios.mjs, i due browser in build/browsers.mjs.
 // Esce con errore se trova qualcosa. Gira in locale e non su GitHub Actions,
 // che sul piano gratuito ha minuti contati. Se Firefox non c'e', lo salta e
 // lo dice. La prima volta serve il Chromium di Playwright:
@@ -30,7 +30,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import { agent } from './charts/agent.mjs';
-import { firefoxVersion, launchChromium, launchFirefox } from './charts/drivers.mjs';
+import { firefoxVersion, launchChromium, launchFirefox } from './browsers.mjs';
 import { HOMEWORK } from './charts/homework.mjs';
 import { desktopChecks, touchChecks } from './charts/scenarios.mjs';
 
@@ -49,6 +49,9 @@ const SELECTORS = {
 };
 const NAMES = { site: 'pagina', zip: 'zip', mouse: 'mouse', touch: 'dita' };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// la prova legge i pixel dei canvas con getImageData: l'avviso di Chromium su willReadFrequently e' suo,
+// non della pagina
+const IGNORE = /willReadFrequently/;
 // le funzioni di agent.mjs, messe nella pagina come window.__charts
 const INSTALL = `() => { window.__charts = (${agent.toString()})(); return true; }`;
 
@@ -91,7 +94,7 @@ async function runBrowser(kind, plan, base, report) {
     for (const hw of plan.homework) for (const variant of plan.variants) report(browser.name, hw, variant, mode, await job(browser, hw, variant, mode, base));
   };
   if (kind === 'chromium') {
-    const browser = await launchChromium();
+    const browser = await launchChromium({ ignore: IGNORE });
     try {
       for (const mode of plan.modes) await each(browser, mode);
     } finally {
@@ -100,7 +103,7 @@ async function runBrowser(kind, plan, base, report) {
     return;
   }
   for (const mode of plan.modes) {
-    const browser = await launchFirefox({ touch: mode === 'touch' });
+    const browser = await launchFirefox({ touch: mode === 'touch', ignore: IGNORE });
     try {
       await each(browser, mode);
     } finally {
