@@ -101,6 +101,38 @@ body.dark-mode .ds-code pre {
     vertical-align: top;
 }
 
+/* Le figure: disegni a fondo bianco, quindi restano su un cartoncino bianco
+   anche nel tema scuro. Larghe quanto dice figures/sizes.json e mai piu' della
+   colonna. Il collegamento apre il file da solo, per ingrandirlo. */
+.ds-figure {
+    margin: 2em 0 2.2em;
+    text-align: center;
+}
+/* il template sottolinea i collegamenti con un bordo: qui no */
+.ds-doc .ds-figure a {
+    display: inline-block;
+    max-width: 100%;
+    border: 0;
+    border-radius: 8px;
+    line-height: 0;
+}
+.ds-figure img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border-radius: 8px;
+    background: #fff;
+}
+.ds-figure figcaption {
+    max-width: 46em;
+    margin: 0.8em auto 0;
+    font-size: 0.88em;
+    line-height: 1.55;
+    color: var(--text-muted);
+    text-align: center;
+    text-wrap: balance;
+}
+
 /* La colonna destra: lezione precedente, successiva ed elenco, uno sotto
    l'altro e larghi quanto il riquadro */
 .ds-nav-box .button {

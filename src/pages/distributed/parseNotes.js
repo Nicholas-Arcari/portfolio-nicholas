@@ -11,6 +11,12 @@
 //   $$ ... $$                 una formula a se', su una o piu' righe
 //   ``` etichetta ... ```     uno pseudo-codice, con la sua etichetta in testa
 //   | a | b |                 una tabella: intestazione, riga di trattini, righe
+//   ![descrizione](nome)      una figura: il file figures/nome.webp, con la
+//   didascalia                descrizione per chi non la vede; le righe che
+//                             seguono, fino a una vuota, sono la didascalia
+//
+// Le figure si numerano da sole (Figura 1, 2, ...) e le loro misure in pagina
+// stanno in figures/sizes.json.
 //
 // Dentro il testo: **grassetto**, *corsivo*, `codice`, $formula$ e
 // $$formula$$ (che va a capo da sola anche in mezzo a un paragrafo). Una
@@ -135,8 +141,9 @@ export const plainText = (nodes) => nodes.map((n) => (n.c ? plainText(n.c) : n.v
 const HEADING = /^(#{2,3}) +(.+)$/;
 const ITEM = /^( *)(-|\d+\.) +(.+)$/;
 const FENCE = '```';
+const FIGURE = /^!\[([^\]]*)\]\(([a-z0-9-]+)\)\s*$/;
 const isRow = (line) => line.startsWith('|');
-const isSpecial = (line) => HEADING.test(line) || ITEM.test(line) || line.startsWith(FENCE) || line.startsWith('$$') || isRow(line);
+const isSpecial = (line) => HEADING.test(line) || ITEM.test(line) || line.startsWith(FENCE) || line.startsWith('$$') || isRow(line) || line.startsWith('![');
 
 // Le voci di un elenco dal loro rientro: una voce piu' rientrata della
 // precedente apre un elenco dentro di lei
@@ -162,8 +169,8 @@ const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|
 
 /**
  * Un file di appunti in blocchi: { blocks, sections }. I blocchi sono
- * 'heading', 'p', 'list', 'math', 'code' e 'table'; `sections` e' l'indice,
- * con i titoli numerati (1., 1.1, ...) e i loro id.
+ * 'heading', 'p', 'list', 'math', 'code', 'table' e 'figure'; `sections` e'
+ * l'indice, con i titoli numerati (1., 1.1, ...) e i loro id.
  */
 export function parseNotes(source) {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
@@ -171,6 +178,7 @@ export function parseNotes(source) {
   const sections = [];
   let major = 0;
   let minor = 0;
+  let figures = 0;
   let i = 0;
   const fail = (message, at) => {
     throw new Error(`riga ${at + 1}: ${message}`);
@@ -196,6 +204,16 @@ export function parseNotes(source) {
       if (i === lines.length) fail('pseudo-codice senza chiusura', from);
       i += 1;
       blocks.push({ type: 'code', label: line.slice(FENCE.length).trim(), text: body.join('\n') });
+    } else if (line.startsWith('![')) {
+      // una figura: la riga con descrizione e nome, poi la didascalia
+      const from = i;
+      const figure = line.match(FIGURE);
+      if (!figure) fail('figura scritta male: ![descrizione](nome), con il nome in minuscole, cifre e trattini', from);
+      const caption = [];
+      i += 1;
+      while (i < lines.length && lines[i].trim() !== '' && !isSpecial(lines[i])) caption.push(lines[i++].trim());
+      figures += 1;
+      blocks.push({ type: 'figure', name: figure[2], alt: figure[1].trim(), number: figures, inline: inlineAt(caption.join(' '), from + 1) });
     } else if (line.startsWith('$$') && !/^\$\$.+\$\$\S/.test(line) && !/^\$\$.+\$\$ +\S/.test(line)) {
       // una formula a se': tutta su una riga, oppure fra due righe "$$"
       const from = i;

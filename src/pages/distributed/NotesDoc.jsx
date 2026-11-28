@@ -1,10 +1,13 @@
 // src/pages/distributed/NotesDoc.jsx
 // Una lezione impaginata dai blocchi di parseNotes.js: titoli numerati,
-// paragrafi, elenchi, formule, pseudo-codici e tabelle, con gli stili delle
-// pagine di teoria di Statistics. Ogni blocco porta la sua posizione
+// paragrafi, elenchi, formule, pseudo-codici, tabelle e figure, con gli stili
+// delle pagine di teoria di Statistics. Ogni blocco porta la sua posizione
 // (data-b): al cambio di lingua la pagina resta sullo stesso blocco.
 import React from 'react';
+import { useLanguage } from '../../contexts/languageContext';
 import Tex from './Tex';
+import { figure } from './figures';
+import '../../i18n/distributed';
 
 /** Il testo di un blocco: grassetto, corsivo, codice e formule. */
 export function Inline({ nodes }) {
@@ -40,6 +43,27 @@ function List({ list, index }) {
   );
 }
 
+// Una figura con il suo numero e la didascalia. Larghezza e altezza sono
+// scritte nell'immagine: il posto e' gia' suo prima che il file arrivi, e la
+// pagina non salta. Il collegamento apre il file da solo, dove si ingrandisce
+// (sul telefono i disegni larghi diventano piccoli).
+function Figure({ block, index }) {
+  const { t } = useLanguage();
+  const image = figure(block.name);
+  return (
+    <figure className="ds-figure" data-b={index}>
+      {image && (
+        <a href={image.src} target="_blank" rel="noopener" title={t('distributed.figureOpen')}>
+          <img src={image.src} alt={block.alt} width={image.width} height={image.height} loading="lazy" decoding="async" />
+        </a>
+      )}
+      <figcaption>
+        <strong>{t('distributed.figure')} {block.number}.</strong> <Inline nodes={block.inline} />
+      </figcaption>
+    </figure>
+  );
+}
+
 function Block({ block, index }) {
   switch (block.type) {
     case 'heading': {
@@ -61,6 +85,8 @@ function Block({ block, index }) {
           <pre tabIndex={0}>{block.text}</pre>
         </figure>
       );
+    case 'figure':
+      return <Figure block={block} index={index} />;
     case 'table':
       return (
         <div className="ds-table-scroll" data-b={index}>
