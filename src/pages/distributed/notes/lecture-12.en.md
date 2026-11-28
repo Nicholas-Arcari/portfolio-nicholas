@@ -37,11 +37,19 @@ Consider some executions with the writer $p_1$ and the readers $p_2, p_3$:
   - The writer $p_1$ executes `write(5)` and then `write(6)`.
   - The reader $p_2$ executes three reads in sequence, which return $5$, $6$ and $6$.
   - **Analysis:** the returned values never go back, and a linearization point can be chosen inside each operation. The execution is **atomic** (and therefore **regular**).
+
+![Two diagrams with the writer p1 and the reader p2. In the first, labelled es.1, p1 performs write(5) and then write(6); p2 performs a read that returns 6, which overlaps the beginning of write(6), and then a read that returns 5, which overlaps its end. Next to it the text: Regular but not atomic register: Write(5) precedes write(6). But process p2 read first the value 6 and then the value 5. In the second, labelled es.2, p1 performs write(5) and then write(6); p2 performs three reads that return 5, 6 and 6. Next to it the text: The register is atomic.](l12-executions-ab)
+Executions A and B as drawn in the slides, where they are called es.1 and es.2. In the first one the two reads of $p_2$ overlap `write(6)` and return 6 and then 5. In the second one the reads return 5, 6 and 6, and the values never go back.
+
 - **Execution C (a violation across two processes):**
   - The writer $p_1$ executes `write(5)` and then `write(6)`.
   - The reader $p_2$ executes a read that returns $6$, and completes.
   - Then the reader $p_3$ invokes a read, which returns $5$.
   - **Analysis:** the ordering property concerns reads that precede each other, also when they belong to different processes. Since the read of $p_2$ precedes the read of $p_3$ and returns $6$, the read of $p_3$ cannot return $5$: the execution is **not atomic**.
+
+![Three processes. p1 performs write(5) and then write(6). p2 performs a read that returns 6 and overlaps the beginning of write(6). p3 performs a read that returns 5: it begins after the end of the read of p2 and overlaps the end of write(6).](l12-execution-c)
+Execution C: the read of $p_2$ returns 6 and ends before the read of $p_3$ begins, and the read of $p_3$ returns 5. Both reads overlap `write(6)`, so each of them alone is fine for a regular register: it is the order between the two that an atomic register forbids.
+
 - **Execution D (concurrent reads):**
   - The writer $p_1$ invokes `write(5)`.
   - The readers $p_2$ and $p_3$ execute two concurrent reads during `write(5)`: $p_2$ returns $5$, while $p_3$ returns $0$ (the initial value).
@@ -51,10 +59,17 @@ Consider some executions with the writer $p_1$ and the readers $p_2, p_3$:
   - If a reader later reads and obtains $0$, the execution is **atomic** and regular: the failed write is concurrent with every later read, and it is as if it had not taken effect yet.
   - If the reader $p_2$ obtains $5$ and afterwards the reader $p_3$ obtains $0$, the execution is **regular** but **not atomic**: the ordering property is violated.
   - **Analysis:** with a failed write, in an atomic register either no read returns $5$, or, once a read has returned $5$, all the reads that follow it return $5$. The linearization point of a failed operation can also come after the crash of the process that invoked it.
+
+![Two diagrams. In the first, p1 begins write(5) and a red burst interrupts it; a pale dotted bar continues to the right edge; later p2 performs a read that returns 0. Below it the text: Atomic and regular. write(5) executed by p1 fails. So, it does not complete and it is concurrent with the read by p2. Validity is respected. In the second, p1 begins write(5) and a red burst interrupts it, with the same pale bar; p2 performs a read that returns 5, and after its end p3 performs a read that returns 0. Below it the text: Regular but non atomic. The ordering property is violated.](l12-execution-e)
+The two cases of Execution E as drawn in the slides; the burst marks the crash of the writer, and the pale bar the write that never returns. Above, a later read returns 0: the execution is atomic and regular. Below, $p_2$ reads 5 and afterwards $p_3$ reads 0: the execution is regular but not atomic.
+
 - **Execution F (only sequentially consistent):**
   - The writer $p_1$ executes `write(5)`, and some time later `write(6)`.
   - Between the two writes, the reader $p_2$ executes a read that returns $6$.
   - **Analysis:** the read returns a value that has not been written yet and is not being written, so the execution is **not regular**, and therefore **not atomic**. It is **sequentially consistent**, with the global sequence `write(5)`, `write(6)`, `read() → 6`.
+
+![At the top the text: Not atomic and not regular, but sequential consistent. Two processes. p1 performs write(5) and, some time later, write(6). Between the two writes p2 performs a read that returns 6.](l12-execution-f)
+Execution F: the read of $p_2$ falls between the two writes, when 6 has not been written yet, and returns 6.
 
 ## Phase 1: from a regular register to a (1,1) atomic register
 
@@ -64,9 +79,15 @@ Atomic registers are first built using only regular registers, without exchangin
 
 With a single reader, the only execution that a regular register allows and an atomic register forbids is the one in which the reader sees a new value and then an old one. Suppose that $p_w$ writes $v_1 = 5$ and then $v_2 = 8$. If the reader $p_r$ executes a read $R_1$ concurrent with `write(8)`, $R_1$ may return the new value $8$. If $p_r$ then executes a second read $R_2$, still concurrent with `write(8)`, a regular register allows $R_2$ to return the old value $5$ (the last value written before `write(8)`). Returning $8$ in $R_1$ and then $5$ in $R_2$ violates the ordering property.
 
+![Two timelines. On the first, Write(5) and then Write(8). On the second, a read that returns 8, which overlaps the beginning of Write(8), followed by a read that returns 5, which overlaps its end.](l12-phase1-problem)
+The execution to rule out: the writer on the first line, the only reader on the second. Both reads overlap `write(8)`, so a regular register may answer 8 to the first and 5 to the second.
+
 ### How do timestamps turn the regular register into a $(1,1)$ atomic register?
 
 The values alone do not say which one is the newer: a number is a number. The algorithm, however, is free to decide what to write in the underlying register. The writer attaches to every value $v$ an increasing integer timestamp $\mathit{ts}$, and writes the pair $(\mathit{ts}, v)$ into an underlying $(1,N)$ regular register $\mathrm{RR}$.
+
+![Two stacked boxes: (1, 1) Atomic Register on top of (1, N) Regular Register. Above each box the arrows Read() and Write(v) going in, and ReadReturn(v) and WriteReturn() going out.](l12-phase1-stack)
+The $(1,1)$ atomic register is a module on top of a $(1,N)$ regular register: it offers the same operations, and it turns each of them into one operation on the register below.
 
 The reader $p_r$ keeps in a local variable the pair with the highest timestamp that it has seen so far. When $p_r$ executes an atomic read, it reads the underlying regular register and obtains a pair $(\mathit{ts}', v')$. If $\mathit{ts}'$ is greater than the stored timestamp, $p_r$ replaces the stored pair with the new one and returns $v'$. Otherwise (the regular register has returned an old value during a concurrent write), $p_r$ ignores the pair and returns the value it has stored.
 
@@ -120,6 +141,9 @@ To go from $(1,1)$ to $(1,N)$ (one writer $p_w$ and $N$ readers), the first idea
 
 A `write(v)` on the $(1,N)$ register becomes $N$ writes on the registers $\mathrm{AR}_1, \mathrm{AR}_2, \dots, \mathrm{AR}_N$, and these writes are not instantaneous: they complete at different times. If the reader $p_i$ reads $\mathrm{AR}_i$ after the write on $\mathrm{AR}_i$ has completed, it sees the new value $v$. If the reader $p_j$ then reads $\mathrm{AR}_j$ while the write on $\mathrm{AR}_j$ is still in progress, it may see the old value. Each register is atomic, but the read of $p_i$ precedes the read of $p_j$ and $p_j$ returns an older value: the ordering property is violated. Making the writer wait for all the $N$ writes before it returns does not help, because the problem arises before the end of the write.
 
+![P1 at the top, with five arrows going down towards five boxes labelled (1,1)-AR, each next to a process from P2 to P6. The arrows towards P2 and P5 reach their boxes, which contain X. The arrows towards P3, P4 and P6 stop halfway, each marked X, and their boxes contain the bottom symbol. A label says Write delay.](l12-one-register-per-reader)
+The writer $P_1$ writes $X$ on five $(1,1)$ atomic registers, one for each reader, and the writes take different times: the registers of $P_2$ and $P_5$ already hold $X$, the others still hold $\bot$. If $P_2$ reads now, and then $P_4$ reads, the first read returns $X$ and the second $\bot$.
+
 ### How does a reader that writes make the register atomic for all the readers?
 
 The fix is on the side of the reader: when a read returns, the value that it returns must already be visible to everybody. So every reader **helps the writer**, by propagating the value it has read before returning.
@@ -132,6 +156,9 @@ When a process $p_i$ reads the $(1,N)$ register, it proceeds in two phases:
 2. **Phase 2 (write the row):** before returning $v_{\max}$, $p_i$ writes $(\mathit{ts}_{\max}, v_{\max})$ into all the registers of its row, and it waits for all these writes to complete.
 
 Because of the second phase, any read invoked by any process $p_j$ after the end of the read of $p_i$ finds in its column, in the register $\mathrm{AR}_{j,i}$, a timestamp at least as high as $\mathit{ts}_{\max}$.
+
+![P1 at the top, with five arrows going down towards the processes from P2 to P6, each marked (X,1). Next to each process a box labelled (1,1)-AR: those of P2 and P5 contain (X,1), those of P3, P4 and P6 contain the bottom symbol. The circles of the processes have different colours: P2 green, P3 grey, P4 dark red, P5 pink, P6 orange. Under each process a column of five more boxes labelled (1,1)-AR, with borders of those five colours in the same order; the green box of every column contains (X,1), the others are empty.](l12-register-matrix)
+The matrix of registers in the same situation: the write of the value $X$ with timestamp 1, written (X,1) in the figure, has reached only the registers of $P_2$ and $P_5$. Under each reader there is its column: the register written by $P_1$ and one register for each of the other processes, with the colour of the process that writes it. $P_2$ has read and, before returning, has written (X,1) on its whole row, the green one: $P_4$, whose register written by $P_1$ still holds $\bot$, finds the value in the green register of its column.
 
 ### What is the pseudocode of the $(1,N)$ atomic register built on the matrix of $(1,1)$ registers?
 
@@ -205,6 +232,9 @@ The read is more complex than the write: this is a pattern that returns in all t
 
 The linearization point of a write is the earlier between the end of the write and the end of the first read that returns its value: it is the first moment at which some process (the writer, or a reader that has seen the value) has finished writing the value on its whole row. From that moment on, every read that starts finds the value in its column. Consider a `write(5)` and a first read that returns $5$ and ends before the write does. A second read, which starts before the end of the first one, may still return $\bot$, because the two reads are concurrent; a third read, which starts after the end of the first one, must return $5$. In this sense a read helps the write: a fast reader can complete its row before a slow writer does.
 
+![Four timelines. On the first a box Write(5). On the second a read that returns 5, which begins after the beginning of the write and ends before its end. On the third a read that returns the bottom symbol, which begins before the end of the first read. On the fourth a read that returns 5, which begins after the end of the first read. Two vertical dashed lines mark the end of the first read, labelled Read, and the end of the write, labelled Write End.](l12-write-linearization)
+The example in a picture: the writer on the first line and three reads on the lines below. The first read returns 5 and ends (the dashed line on the left) before the write does (the dashed line on the right): the linearization point of the write is the end of that read. The second read starts before that point and may still return $\bot$; the third one starts after it and must return 5.
+
 ### What are the cost and the resilience of the matrix algorithm?
 
 - **Registers:** exactly $N^2$ underlying $(1,1)$ atomic registers. The real cost is not the space but the messages, because each of these registers is itself implemented by exchanging messages.
@@ -218,6 +248,9 @@ The linearization point of a write is the earlier between the end of the write a
 
 In a message-passing system, in the **fail-stop model** (a perfect failure detector $\mathcal{P}$, best-effort broadcast, and perfect point-to-point links), the idea of the matrix becomes the **Read-Impose Write-All (RIWA)** algorithm. It is a modified version of the Read-One Write-All regular register, in which "the read operation writes".
 
+![A box labelled (1, N) Atomic Register, with the arrows Read() and Write(v) going in from above and ReadReturn(v) and WriteReturn() going out. Below it three boxes: BeB, connected by the arrows BeBcast(m) and BeBDeliver(m); P, connected by the arrow Crash(p); pp2p, connected by the arrows send(m) and Deliver(m).](l12-riwa-stack)
+The modules of Read-Impose Write-All, the same as for Read-One Write-All: best-effort broadcast, the perfect failure detector $\mathcal{P}$ and perfect point-to-point links.
+
 Every process $p_i \in \Pi$ keeps a local copy `val` of the value of the register, together with its timestamp `ts`.
 
 - **Write:** the writer $p_w$ broadcasts the new value, with a timestamp greater by one than its current one, and waits for the acknowledgments of all the processes that $\mathcal{P}$ has not detected as crashed.
@@ -225,6 +258,9 @@ Every process $p_i \in \Pi$ keeps a local copy `val` of the value of the registe
 - **Every process** accepts a value only if its timestamp is higher than the local one, and it sends the acknowledgment in any case.
 
 Without the imposition the algorithm would be Read-One Write-All, which is only regular: during a slow `write(5)`, a process that has already received $5$ reads $5$ and returns, and afterwards a process that has not received it yet reads $\bot$. With the imposition, when the first read returns every process that has not crashed stores $5$ or a newer value, and the second read cannot return $\bot$ any more.
+
+![Three process lines, each starting with the pair 0, bottom. A box Write(5) spans most of the line of p0. From its beginning three arrows marked m: one comes back to p0, one reaches p1 early, where the pair becomes (1,5), and a long curved one reaches p2 only near the end. A red arrow marked ack goes from p1 back to p0. After that, on p1, the word Read and a box Read=5: from its beginning three arrows marked m go to p0, to p1 itself and to p2, where the pair becomes (1,5); two red arrows go from p0 and from p2 to p1, where the box Read=5 ends. After the long arrow has reached p2, a red arrow goes from p2 to p0, where the box Write(5) ends. Two vertical dashed lines mark the beginning and the end of the read.](l12-riwa-run)
+An execution of Read-Impose Write-All with three processes, which all start from the pair $(0, \bot)$; m is the message with the pair $(1, 5)$, and the red arrows are the acknowledgments (the ones that a process sends to itself are not drawn). The writer $p_0$ broadcasts m, which reaches $p_1$ at once and $p_2$ only much later. In the meantime $p_1$ reads: it finds $(1, 5)$ in its local copy and imposes it, by broadcasting m itself, so $p_2$ receives the value from the reader first. The read returns 5 when $p_0$ and $p_2$ have acknowledged, before the write does. When the message of the writer finally reaches $p_2$, it carries a timestamp that is not higher than the local one: $p_2$ does not update anything and acknowledges all the same.
 
 ### What is the pseudocode of the Read-Impose Write-All (RIWA) algorithm?
 

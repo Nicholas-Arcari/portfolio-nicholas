@@ -167,6 +167,9 @@ Il modello di sistema è la sincronia parziale, con guasti di tipo crash e perfe
 - **Suspect** (`suspect | p_i`): avvisa lo strato superiore che il processo $p_i$ è sospettato di essere andato in crash.
 - **Restore** (`restore | p_i`): avvisa lo strato superiore che il processo $p_i$ non è più sospettato (un sospetto precedente era un falso allarme dovuto ai ritardi di rete).
 
+![Due riquadri impilati: Eventually Perfect FD sopra Perfect Point-to-point Link. Sopra il primo riquadro due frecce che escono, Suspect (pi) e Restore (pi); fra i riquadri le frecce pp2pSend (msg) che scende e pp2pDeliver(msg) che sale.](l06-epfd-stack)
+L'eventually perfect failure detector come modulo: verso lo strato superiore ha le due indicazioni Suspect e Restore, e sotto usa gli eventi dei perfect point-to-point link (pp2pSend e pp2pDeliver nella figura).
+
 È essenziale ricordare che nel nostro modello di guasto i processi sono **crash-stop** (dopo un crash non si riprendono mai). Un evento restore indica che il failure detector ha sbagliato durante una fase asincrona, **non** che un processo in crash è tornato in vita.
 
 ### Quali proprietà formali definiscono l'eventually perfect failure detector ($\diamond\mathcal{P}$)?
@@ -291,9 +294,15 @@ L'astrazione si considera solo per processi crash-stop.
 - **Eventual detection (liveness):** o non c'è alcun processo corretto, oppure prima o poi un processo corretto viene eletto leader.
 - **Accuracy (safety):** se un processo $p_i$ è il leader, allora tutti i leader eletti in precedenza sono andati in crash. In particolare, non si può mai eleggere un nuovo leader mentre il precedente è ancora vivo.
 
+![Tre linee di processo attraversate da cinque linee verticali punteggiate; accanto a ogni linea, il leader che il processo ha eletto. All'inizio gli insiemi sono vuoti, poi tutti e tre mostrano p0. La linea di p0 si ferma. Poi p1 mostra p1 mentre p2 mostra ancora p0. Infine p2 mostra p2.](l06-leader-not-allowed)
+Un'esecuzione che la leader election non ammette; l'insieme accanto a una linea è il leader eletto da quel processo. Tutti eleggono $p_0$, che poi va in crash (la sua linea si ferma). $p_1$ elegge sé stesso mentre $p_2$ ha ancora $p_0$, e fin qui non c'è niente di sbagliato. Ma poi $p_2$ elegge $p_2$ mentre $p_1$, eletto prima, è vivo: l'accuracy è violata.
+
 ### Come si realizza la leader election con un perfect failure detector ($\mathcal{P}$)?
 
 In un sistema sincrono con un perfect failure detector $\mathcal{P}$, ogni processo mantiene un insieme locale `suspected` che contiene tutti i processi andati in crash. I processi eleggono il processo di rango massimo (l'identificatore più alto) in $\Pi \setminus \mathit{suspected}$. L'algoritmo si chiama monarchical leader election:
+
+![Due riquadri impilati: Leader Election LE sopra Perfect FD P. Una freccia con la scritta Crash (pi) va dal riquadro di sotto a quello di sopra, e una freccia con la scritta Leader (pi) esce dal riquadro di sopra.](l06-le-stack)
+La leader election costruita sul perfect failure detector: l'unico ingresso del modulo è l'indicazione Crash di $\mathcal{P}$, e la sua uscita è l'indicazione Leader.
 
 ``` Monarchical leader election
 Module:
@@ -344,7 +353,13 @@ Le sue proprietà sono:
 
 $\Omega$ garantisce che prima o poi tutti i processi corretti eleggano come leader lo stesso processo corretto. Prima di allora i leader possono cambiare in modo arbitrario e per un periodo arbitrario, e nello stesso periodo possono essere eletti più leader senza che nessuno sia andato in crash. Quando si è determinato un leader unico che non cambia più, si dice che il leader si è stabilizzato.
 
+![Due run con quattro linee di processo ciascuno, segnate dagli eventi trust; una croce è un crash. Run 1: P1 ritiene leader P1 e poi P3; P2 ritiene leader P2 e va in crash; P3 ritiene leader P3 due volte e poi va in crash; il quarto processo ritiene leader P4 e poi P3. Run 2: P1 ritiene leader P1 e poi P4; P2 ritiene leader P2 e va in crash; P3 ritiene leader P3, poi P1, e va in crash; P4 ritiene leader P4 e poi P1. Una tabella dice: eventual accuracy non verificata nel Run 1 e verificata nel Run 2; eventual agreement verificata nel Run 1 e non verificata nel Run 2.](l06-omega-runs)
+Due run di un eventual leader detector con quattro processi; una croce segna un crash. Nel Run 1 i due processi che restano vivi finiscono per ritenere leader $P_3$, che è andato in crash: sono d'accordo, ma l'eventual accuracy non vale. Nel Run 2 finiscono per ritenere leader $P_4$ e $P_1$, due processi corretti ma non lo stesso: l'eventual accuracy vale, l'eventual agreement no. Nel Run 1 l'ultima linea è quella di $P_4$, anche se la figura la etichetta P2.
+
 ### Come si realizza l'eventual leader detector ($\Omega$) con un eventually perfect failure detector ($\diamond\mathcal{P}$)?
+
+![Due riquadri impilati: Eventual Leader Election Omega sopra Eventually Perfect FD. Due frecce, Suspect (pi) e Restore (pi), vanno dal riquadro di sotto a quello di sopra, e una freccia con la scritta Trust (pi) esce dal riquadro di sopra.](l06-omega-stack)
+L'eventual leader detector costruito su $\diamond\mathcal{P}$: segue le indicazioni Suspect e Restore, e annuncia con Trust il processo che ritiene leader.
 
 In un sistema parzialmente sincrono si usa $\diamond\mathcal{P}$, e si ottiene $\Omega$ direttamente con una regola deterministica sui processi che $\diamond\mathcal{P}$ non sospetta: ci si fida di quello con l'identificatore più alto. Poiché $\diamond\mathcal{P}$ può sospettare dei processi a torto e poi generare eventi restore, il modulo aggiorna il leader in modo dinamico usando $\mathit{max\_rank}(\Pi \setminus \mathit{suspected})$:
 
@@ -398,4 +413,10 @@ Le astrazioni viste finora danno tre modelli, che differiscono per la capacità 
 - **Fail-noisy:** è disponibile un eventually perfect failure detector $\diamond\mathcal{P}$ (o l'eventual leader detector $\Omega$): la rilevazione è "rumorosa", perché può sbagliare per un tempo finito prima di diventare accurata. $\diamond\mathcal{P}$ si può costruire in un sistema sincrono prima o poi.
 - **Fail-silent:** non è disponibile alcun failure detector. Con i soli perfect link il sistema è asincrono, e i crash non si possono rilevare.
 
+![Tre riquadri uno sopra l'altro, uniti da frecce verso l'alto. Fail Silent contiene Perfect Link. Fail Noisy contiene Perfect Link e l'eventually perfect failure detector. Fail Stop contiene Perfect Link e P. A sinistra una freccia verso il basso dice Stronger; a destra, Fail-noisy implies Fail-silent e Fail-stop implies Fail-noisy.](l06-three-models)
+I tre modelli come insiemi di astrazioni. Tutti hanno i perfect link; il fail-noisy aggiunge $\diamond\mathcal{P}$ e il fail-stop aggiunge $\mathcal{P}$. Scendendo, le ipotesi diventano più forti: un sistema fail-stop è anche fail-noisy, e un sistema fail-noisy è anche fail-silent.
+
 I modelli sono inclusi l'uno nell'altro, proprio come i modelli sincrono, sincrono prima o poi e asincrono: un sistema fail-stop è anche fail-noisy, e un sistema fail-noisy è anche fail-silent. L'inclusione fra gli insiemi dei problemi risolvibili va nel verso opposto: ogni problema risolvibile nel modello fail-silent è risolvibile nel modello fail-noisy, e ogni problema risolvibile nel modello fail-noisy è risolvibile nel modello fail-stop. Infine, un sistema sincrono è più forte di uno fail-stop: in un sistema sincrono si può costruire $\mathcal{P}$, ma ci sono problemi, come la sincronizzazione degli orologi, che richiedono la sincronia e non si risolvono con il solo perfect failure detector.
+
+![Due diagrammi di rettangoli uno dentro l'altro. Nel primo, con il titolo Set of solvable problems, Fail Silent è dentro Fail Noisy, che è dentro Fail Stop; una nota dice che l'insieme dei problemi risolvibili in fail-stop include i problemi risolvibili negli altri modelli. Nel secondo, Fail Stop è dentro Synch, e un punto con la scritta Clock Synchronization sta dentro Synch ma fuori da Fail Stop.](l06-solvable-problems)
+Gli insiemi dei problemi risolvibili. Sopra: ciò che si risolve nel modello fail-silent si risolve nel fail-noisy, e ciò che si risolve lì si risolve nel fail-stop. Sotto: il modello sincrono risolve ancora di più, per esempio la sincronizzazione degli orologi, che un perfect failure detector da solo non dà.

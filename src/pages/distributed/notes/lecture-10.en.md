@@ -34,6 +34,9 @@ Because $m_A$ and $m_B$ are concurrent ($m_A \parallel m_B$), a causal order bro
 
 At the end of the execution, replica $p_1$ holds a balance of 132, whereas replica $p_2$ holds a balance of 130. Because adding a sum and adding a percentage do not commute ($\text{Interest}(10\%) \circ \text{Deposit}(20) \neq \text{Deposit}(20) \circ \text{Interest}(10\%)$), the state of the system is inconsistent, even though causal order broadcast has been respected. With commutative operations (two deposits, for instance) the replicas would reach the same state whatever the order of delivery; unfortunately, most real operations do not commute.
 
+![Two lines, R1 and R2, both starting with the balance A: £100. From R1 starts the operation Deposit £20: a curved arrow brings it back to R1, where the balance becomes A: £120, and a straight arrow brings it later to R2. From R2 starts the operation Add 10% interest: a curved arrow brings it back to R2, where the balance becomes A: £110, and a straight arrow brings it later to R1. The final balances are A: £132 at R1 and A: £130 at R2.](l10-bank-replicas)
+The same example as drawn in the slides, where the replicas are called $R_1$ and $R_2$ and the amounts are in pounds. The deposit enters at $R_1$ and the interest at $R_2$, and each replica applies its own operation first: $R_1$ goes from 100 to 120 and then to 132, $R_2$ from 100 to 110 and then to 130.
+
 To keep consistent the replicas of a state machine that executes non-commutative operations, the system must use a total order broadcast, which shows to every replica exactly the same sequence of messages. It is also known as atomic broadcast: some books use one name and some the other, for the same thing.
 
 ### What are the definition and the specification of total order broadcast?
@@ -57,6 +60,9 @@ Total order is orthogonal to FIFO order and to causal order:
 - Reliable broadcast + total order = atomic broadcast.
 - FIFO broadcast + total order = FIFO atomic broadcast.
 - Causal broadcast + total order = causal atomic broadcast.
+
+![Six boxes in two columns. On the left, from top to bottom: Reliable Broadcast, FIFO Broadcast, Causal Broadcast. On the right: Atomic Broadcast, FIFO Atomic Broadcast, Causal Atomic Broadcast. In each column an arrow labelled FIFO Order goes from the first box to the second, and an arrow labelled Causal Order from the second to the third. In each row an arrow labelled Total Order goes from the box on the left to the box on the right.](l10-broadcast-relations)
+The six broadcast abstractions and the property that leads from one to the next: going down, an order is added on the deliveries (FIFO, then causal); going right, total order is added.
 
 Total order guarantees that all processes agree on one sequence of deliveries for all messages, but this sequence can be any sequence: by itself, total order enforces neither the FIFO order nor the causal order, unless it is explicitly combined with those properties. For instance, an atomic broadcast could deliver two messages $m_1$ and $m_2$, broadcast in this order by the same process, in the reverse order ($m_2$ before $m_1$) at every process of the system: such an execution satisfies total order (because every process sees $m_2$ before $m_1$), but it violates FIFO order.
 
@@ -90,6 +96,9 @@ To see the difference, consider an execution with three messages such that $m_0 
 - **Under $P_1$:** the premise requires $p_1$ to deliver **both** $m_1$ and $m_2$. Since $p_1$ never delivers $m_1$, the premise is false for this pair of messages, and $P_1$ is satisfied vacuously. The two messages that $p_1$ does deliver are in the right order.
 - **Under CRB5:** process $p_1$ delivered $m_2$ without having delivered $m_1$, although $m_1 \to m_2$. This violates CRB5.
 
+![At the top, the chain m0, m1, m2 joined by arrows. Two process lines. On p0 three thick arrows mark the deliveries of m0, m1 and m2. On p1 two thick arrows mark the deliveries of m0 and m2 only. Below, the text: Respects Ex3.11 but not CRB5.](l10-exercise-311)
+The execution of the counterexample, with $m_0 \to m_1 \to m_2$; a thick arrow is a delivery. $p_0$ delivers the three messages in order, $p_1$ delivers $m_0$ and $m_2$ and never delivers $m_1$: the property of the exercise ($P_1$) is respected, CRB5 is not.
+
 Because $P_1$ lets a process skip the message $m_1$ and still deliver $m_2$, it allows a strictly larger set of executions: it is strictly weaker than CRB5.
 
 ### Can a best-effort broadcast satisfy causal delivery without satisfying the agreement of reliable broadcast?
@@ -104,6 +113,9 @@ In class this conclusion was shown to be **incorrect**, because nothing forces t
 2. Process $p_2$, which is correct, delivers $m_1$.
 3. Process $p_2$ never broadcasts any message, and no other message is broadcast in the system.
 4. Processes $p_0$ and $p_1$, which are correct, never deliver $m_1$.
+
+![Four process lines. On p3 a thin double arrow labelled m1 marks the broadcast, and right after it the line ends at a star. On p2 a thick arrow labelled m1 marks the delivery, followed by the question: What if p2 does not generate other messages? The lines of p0 and p1 are empty.](l10-exercise-312)
+The counterexample: $p_3$ broadcasts $m_1$ (the thin double arrow) and crashes, and only $p_2$ delivers it (the thick arrow). If $p_2$ never broadcasts anything, nothing forces $p_0$ and $p_1$ to deliver $m_1$.
 
 Evaluation of the properties:
 
@@ -120,6 +132,9 @@ So an algorithm can satisfy the validity, no duplication and no creation of best
 
 A distributed register is a shared memory abstraction built on top of a message-passing network. It gives the processes the illusion of one shared variable, like the memory shared by the processes of a single machine, that can be accessed with read and write operations: every process runs a piece of code that keeps a local copy of the variable and exchanges messages to keep the copies synchronized.
 
+![The processes P1, P2 and so on up to PN, drawn as circles, are connected by double arrows labelled Messages to a cloud labelled Network. Above each process a box: Code P1, Code P2, up to Code Pn. The boxes are inside a long frame labelled Simulator. Above each box two arrows, one going down and one going up, labelled Register Operations.](l10-register-simulation)
+The register is simulated: on each process runs a piece of code (the boxes inside the frame) that receives the operations on the register from above, and that exchanges messages with the code of the other processes through the network.
+
 Processes interact with a distributed register through two operations:
 
 - **Write operation $\text{Write}(v)$:** invoked by a process to store a value $v$ in the register.
@@ -134,6 +149,9 @@ Every operation on a register takes time: it is not instantaneous. An operation 
 
 An operation is **pending** during the interval between its invocation and its return, and it is **complete** when both events have occurred. If a process crashes while one of its operations is pending, the operation never returns: it is a **failed** operation, and its return event is modeled as occurring at $t = \infty$.
 
+![Two timelines of process p0. On the first a box labelled Write Operation: an arrow labelled Write(X) reaches the line where the box begins, and an arrow labelled Return leaves it where the box ends. On the second a box labelled Read Operation: an arrow labelled Read reaches the line where the box begins, and an arrow labelled Return Value V leaves it where the box ends.](l10-operation-events)
+An operation as an interval on the timeline of the process that invokes it: the box begins at the invocation event and ends at the return event. The return of a write is a plain confirmation; the return of a read carries the value read.
+
 ### What are the assumptions on distributed registers?
 
 - **Sequential access of each process:** the operations invoked by the same process $p_i$ are sequential. A process $p_i$ never invokes a new operation $O_2$ while its previous operation $O_1$ is still pending. Different processes, instead, can invoke operations at the same time.
@@ -147,9 +165,15 @@ The relation between two operations $O_1$ and $O_2$ depends only on their interv
 - **Precedence ($O_1 \to O_2$):** $O_1$ precedes $O_2$ if and only if the return of $O_1$ occurs before the invocation of $O_2$: $$\text{ret}(O_1) < \text{inv}(O_2)$$
 - **Concurrency ($O_1 \parallel O_2$):** $O_1$ and $O_2$ are concurrent if neither precedes the other, that is, if their intervals overlap in time: $$\text{inv}(O_1) \le \text{ret}(O_2) \quad \text{and} \quad \text{inv}(O_2) \le \text{ret}(O_1)$$
 
+![Two diagrams with the processes p1 and p2 above a time axis; dashed lines project the two ends of each operation on the axis. On the left the box Op1 of p1 ends before the box Op2 of p2 begins, with the text: Op1 precedes Op2. On the right the box Op2 begins before the box Op1 ends, with the text: Op1 is concurrent with Op2.](l10-precedence)
+The two cases. On the left the first operation returns before the second one is invoked: $O_1 \to O_2$. On the right the second operation is invoked before the first one returns, and the two intervals overlap: $O_1 \parallel O_2$.
+
 ### What is the relation between a failed operation and the operations that follow it?
 
 If a process crashes while executing an operation $O_1$, the operation never produces its return event ($\text{ret}(O_1) = \infty$). Therefore any operation $O_2$ invoked after the invocation of $O_1$ satisfies $\text{inv}(O_2) < \text{ret}(O_1)$: a failed operation $O_1$ is **concurrent** with all the operations invoked after it, forever.
+
+![Two process lines. On p0 a box labelled Operation1 is interrupted by a star, where the line of p0 ends, and continues as a dotted box up to the right edge. On p1 a box labelled Operation2 begins after the star. Below, the text: Op1 never returns. Therefore it is concurrent with Op2.](l10-failed-operation)
+$p_0$ crashes (the star) during its operation, which never returns: its interval, dotted, has no end. The operation of $p_1$ is invoked after the crash, and it is concurrent with the failed one all the same.
 
 ### Why does a register need a semantics, and which semantics does the course consider?
 
@@ -188,6 +212,9 @@ In a $(1,N)$ regular register, if no write is concurrent with a read $R$, then $
 - Subsequently, $R()$ is invoked and returns $5$.
 - **Evaluation:** valid. The read returns $5$, which is the value of the last preceding write ($W(5) \to R()$). If the read returned the initial value $0$, the execution would not be regular.
 
+![Two diagrams with the writer p1 and the reader p2. On the left, labelled Non regular: the box write(5) of p1 ends at a dotted vertical line; after the line p2 performs two reads, the first returns 0 and the second returns 5. On the right, labelled Regular: the first read of p2, which returns 0, begins while write(5) is still in progress; the second one, which returns 5, comes after the end of the write.](l10-regular-spec)
+Two executions with the initial value 0. On the left the read that returns 0 starts after the end of the write of 5 (the dotted line): the execution is not regular. On the right the read that returns 0 overlaps the write, so it may still return the old value: the execution is regular.
+
 **Trace 2:**
 
 - $W(5)$ completes.
@@ -203,6 +230,9 @@ In a $(1,N)$ regular register, if no write is concurrent with a read $R$, then $
 - $R_2()$ returns $5$.
 - **Evaluation:** valid under the regular semantics. Both $R_1()$ and $R_2()$ overlap $W(8)$, so each of them, independently of the other, may return either $5$ or $8$. (This trace is valid for a regular register, but not for an atomic one, which does not allow a read to return an older value than the one returned by a read that precedes it.)
 
+![Three timelines. On the first, the writer: Write(5) and later Write(8). On the second, a reader: a read that returns 5 and overlaps the end of Write(5); then, both overlapping Write(8), a read that returns 8 followed by a read that returns 5; finally, after the end of Write(8), a read with a question mark in place of the value. On the third, another reader: two reads that overlap Write(8), the first returns 5 and the second returns 8.](l10-regular-scenario)
+The writer on the first line and two readers below. Every read that overlaps $W(8)$ may return 5 or 8, independently of the others: the first reader obtains 8 and then 5, as in Trace 3, and the second one 5 and then 8. The last read of the first reader, marked with a question mark, starts after the end of $W(8)$: it can only return 8.
+
 **Trace 4:**
 
 - $W(5)$ completes.
@@ -210,11 +240,17 @@ In a $(1,N)$ regular register, if no write is concurrent with a read $R$, then $
 - From then on, every read is concurrent with $W(8)$.
 - **Evaluation:** every read may return $5$ or $8$, forever. One process may always read $5$ while another one always reads $8$, or the same process may see the two values alternate. Since there is only one writer, no later write will ever settle the value.
 
+![Three process lines. On p0: Write(5), then Write(8) interrupted by a star and continued as a dotted box up to the right edge. On p1 four reads in sequence return 5, 8, 5 and 8. On p2 three reads return 5, 8 and 5. Below, the text: Write(8) is concurrent with any future read. It is possible that p1 reads always 5, and p2 8, or that alternate between values.](l10-regular-crash)
+Trace 4 as drawn in the slides: the writer $p_0$ crashes (the star) during $W(8)$, which stays pending forever (the dotted box). All the reads from then on are concurrent with it, and each of them may return 5 or 8: here both readers see the two values alternate.
+
 ## Read-One Write-All: a regular register in the fail-stop model
 
 ### How does the Read-One Write-All (ROWA) algorithm implement a $(1,N)$ regular register in the fail-stop model?
 
 The ROWA algorithm works in the fail-stop model: $N$ processes that can crash, perfect point-to-point links, best-effort broadcast, and a perfect failure detector ($\mathcal{P}$).
+
+![A box labelled (1,N) Regular Register, with an arrow Write entering from above and an arrow Read leaving upwards. Below it two boxes: BEBCast, connected by an arrow BCast going down and an arrow Delivery going up, and FD P, connected by an arrow Crash going up.](l10-rowa-stack)
+The modules used by the register: best-effort broadcast, with which the writer sends the value to everybody, and the perfect failure detector $\mathcal{P}$, which tells it which processes have crashed. The acknowledgments travel on perfect links, which are not drawn.
 
 The idea is that each process keeps a local copy of the register, and that the single writer has to keep the copies consistent:
 
@@ -222,6 +258,9 @@ The idea is that each process keeps a local copy of the register, and that the s
 - **Read operation (read one):** any reader $p_i$ just reads its local variable `val` and returns it at once, without sending any message.
 
 The delicate point is when the write may return. If it returned right after the broadcast, or as soon as the writer delivers its own message, a process that has not received the value yet could read the old value **after** the end of the write, and this is not regular. Waiting for the acknowledgments of all the processes that have not crashed pushes the end of the write after the moment in which all those copies have been updated. The perfect failure detector is what prevents the writer from waiting forever for a process that has crashed.
+
+![Three process lines, each starting with the bottom symbol. A box Write(5) spans the line of p0. p0 does BEBCast(5): one arrow comes back to p0, one reaches p2 early and one reaches p1 late; at each arrival the value 5 is written. Red arrows labelled ACK - 5 go from p2 and from p1 back to p0. Before receiving the value, p1 performs a read that returns the bottom symbol; after receiving it, p2 performs a read that returns 5. Where the second red arrow arrives the box of the write ends, with the note: Return from write when everyone (correct) acked.](l10-rowa-write)
+A write of ROWA with three processes, which all start from $\bot$. The writer $p_0$ broadcasts 5; each process stores the value when it receives it and answers with an acknowledgment (the red arrows), and the write returns when the acknowledgments of all the processes have arrived. The two reads fall inside the write: $p_1$ has not received the value yet and returns $\bot$, $p_2$ has received it and returns 5. Both are allowed, because they are concurrent with the write.
 
 ``` Read-One Write-All: (1, N) regular register
 Module:
@@ -278,6 +317,9 @@ upon event < rowa, Read > do
   - **Message complexity:** $0$ messages (the read is purely local).
   - **Time complexity:** $0$ message delays.
 - **Resilience:** the algorithm tolerates the crash of any number of processes. As long as one process is alive, it behaves correctly: if it is the writer, it does not wait for the acknowledgments of the processes detected as crashed; if it is a reader, it reads its local copy.
+
+![Three process lines starting with the bottom symbol, and a box Write(5) over p0. Three dotted vertical lines split the write in two parts. In the first, labelled STEP 1: DISSEMINATION, the arrows of BEBCast(5) go from p0 to the three processes. In the second, labelled STEP 2: ACKS, red arrows go from p1 and from p2 back to p0, where the write ends. During the second part p2 performs a read that returns 5.](l10-rowa-steps)
+The two message delays of a write: one for the value to reach every process, one for the acknowledgments to come back. A read costs nothing: $p_2$ returns its local copy, which already holds 5.
 
 ### What happens if the writer does not empty the set of acknowledgments at the end of a write?
 

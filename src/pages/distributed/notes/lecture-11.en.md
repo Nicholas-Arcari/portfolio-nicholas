@@ -32,6 +32,9 @@ Consider an execution with the writer $p_0$ and the readers $p_1, p_2, p_3$:
 4. The reader $p_3$, which never receives the update, reads its local copy and returns $\bot$, now and forever.
 5. The reader $p_1$, which has updated its local copy, reads $5$.
 
+![Four process lines, each starting with the bottom symbol. A box Write(5) over the line of p0 ends at a large star, where the line of p0 ends. p0 does BEBCast(5): one arrow comes back to p0, one reaches p2 early, one reaches p1 late, and the one towards p3 ends at a small star before reaching its line. Red arrows labelled ACK - 5 go from p2 and from p1 towards p0. p1 performs a read that returns the bottom symbol before receiving the value, and later a read that returns 5. p2 performs two reads that return 5. p3 performs three reads that return the bottom symbol.](l11-failed-write)
+The execution as drawn in the slides. The writer $p_0$ crashes (the large star) before `write(5)` returns, and the message for $p_3$ is lost (the small star). From then on $p_1$ and $p_2$ read 5, while $p_3$ keeps reading $\bot$: both values are allowed, because the failed write is concurrent with all these reads. The first read of $p_1$ returns $\bot$ only because the value has not reached it yet.
+
 This behavior is allowed by regular consistency. Because the write failed in the middle of its execution, it is concurrent with all the subsequent reads, and a read that is concurrent with a write may return either the old value ($\bot$) or the value being written ($5$).
 
 ### Why does ROWA fail with an eventually perfect failure detector ($\diamond\mathcal{P}$)?
@@ -45,6 +48,9 @@ Consider the following scenario in a system of two processes ($p_0$ is the write
 3. Process $p_0$ updates $\text{correct} := \{p_0\}$, sees that it has received the acknowledgments of all the processes in `correct`, and terminates `write(5)` too early.
 4. After `write(5)` has returned, $p_1$ (which is perfectly alive) invokes `read()`.
 5. Because the message `[WRITE, 5]` is still in transit, $p_1$ reads its local copy and returns $\bot$.
+
+![Two processes. p1 performs write(5) and later write(6). After the end of write(6), p2 performs a read that returns 5.](l11-false-suspicion)
+The same problem as drawn in the slides, with other names and values: the writer is $p_1$, which has already written 5 and now writes 6. During the second write it wrongly suspects $p_2$ and returns without its acknowledgment; the read of $p_2$ starts after the end of that write and still returns 5.
 
 This violates the validity of the regular register: a read that follows a completed write **must** return the value of that write (or of a later one). Returning $\bot$ after `write(5)` has returned is a safety violation. The problem is that the set `correct` can be wrong, so the writer can return from a write before having imposed its value on the other processes.
 
@@ -64,12 +70,18 @@ Any two quorums intersect in at least one process. When the number of crashes is
 
 This intersection guarantees that a reader that contacts a majority always meets at least one process that has seen, and stored, the value of the last completed write.
 
+![Ten circles in two rows. An orange dashed frame labelled Write encloses P1, P2, P3 in the first row and P4, P5, P6 in the second. A blue dashed frame labelled Read encloses P3, P6 and the four circles on the right, labelled P6, P9, P8 and P10. P3 and P6 are inside both frames. An arrow points to P3 with the text: Quorums intersect! I will see your write.](l11-quorum-intersection)
+Ten processes and two quorums of six: the one that acknowledged a write (the orange frame) and the one that answers a read (the blue frame). Whatever the two quorums are, they have at least one process in common, here two, and that process has seen the write. In the slide two circles are labelled P6: the one on the right stands for P7.
+
 ### Why is reading the local copy not enough any more, and why are timestamps needed?
 
 The write starts as in ROWA: the writer broadcasts the value, and every process that receives it stores it and sends an acknowledgment. Since crashes cannot be detected, however, the writer cannot wait for everybody: it returns as soon as it has the acknowledgments of a majority. This changes two things.
 
 - **The read cannot be local.** When the write returns, the processes outside the majority that acknowledged it may not have received the value yet, because their messages are slow. If one of them read its local copy, it would return the old value after the end of the write, which is not regular. So the reader must ask too: it broadcasts a request, and it waits for the values stored by a majority of processes. By the intersection property, at least one of the answers comes from a process that has seen the last completed write.
 - **The reader needs a way to choose.** Suppose that the writer writes $1$ and then $2$, and that the second write is acknowledged by a different majority. A reader can then find both values among the answers, and it must be able to tell which one is the more recent. For this reason the writer attaches a **timestamp** (a sequence number) to every value it writes, and the reader returns the value with the highest timestamp among those it has received.
+
+![Two copies of the same picture with ten circles in two rows. In the first row the first three circles contain 1, the fourth is labelled P6 and the fifth contains 2; in the second row all five contain 2. An orange dashed frame labelled Write value 1 encloses the three circles on the left of both rows. Green dashed frames labelled Write value 2 enclose the whole second row and the last circle of the first row. In the second copy a magenta dashed frame labelled Read= 1 or 2? encloses the three circles on the left of both rows.](l11-two-writes-read)
+Ten processes after two writes. Above: the write of 1 was acknowledged by the six processes on the left (the orange frame), the write of 2 by the five of the second row and the last one of the first row (the green frames); each circle shows the value that the process holds at the end. Below: a read that gets the answers of the six processes on the left (the magenta frame) finds three times 1 and three times 2. The values alone do not say which one is more recent.
 
 The majority that answers is called a set of **witnesses** of the value, and it can be different for every operation. The algorithm is called Majority Voting because the processes of a majority, so to speak, vote for the value of the register.
 
@@ -134,6 +146,9 @@ upon event < pl, Deliver | q, [VALUE, r, ts', v'] > such that r = rid do
 
 The identifier `rid` plays for the reads the role that `wts` plays for the writes. Without it, the late answers to an old read could be counted among the answers to a new read, which could then return without having heard from a fresh majority.
 
+![Three process lines, p1, p2 and p3. On p1 a first operation between the letters I and R, with a circle v=5, sn=1; circles v=5, sn=1 also on p2 and on p3. A dotted orange ellipse labelled Write Quorum write(5) encloses the circles of p1 and p2. On p1 a second operation between I and R, with a circle v=6, sn=2; a second dotted orange ellipse labelled Write Quorum write(6) reaches a circle v=6, sn=2 on p3. On p2 an operation between I and R with a green circle v=5, sn=1; a dotted green ellipse labelled Read Quorum, with a read that returns 5, encloses the circles v=5, sn=1 of p2 and p3 and is joined to that operation by a line.](l11-majority-scenario)
+An execution with three processes, as drawn in the slides: $p_1$ is the writer, I marks the invocation of an operation and R its return, and sn is the timestamp. The first write stores the pair (timestamp, value) $(1, 5)$ and returns with the acknowledgments of $p_1$ and $p_2$ (the dotted ellipse). The second one stores $(2, 6)$ and returns with those of $p_1$ and $p_3$. In the meantime $p_2$ reads: the majority that answers, $p_2$ and $p_3$, still holds $(1, 5)$, so the read returns 5, which is allowed because the read is concurrent with the second write.
+
 ### What are the message complexity, the step complexity and the resilience of the Majority Voting algorithm?
 
 - **Write, messages:** at most $2N$ messages ($N$ for the broadcast plus $N$ acknowledgments).
@@ -167,6 +182,9 @@ The three consistency conditions of the course are:
   - each read returns the value of the most recent write that precedes it in $G$ (the initial value, if there is none).
 - **Linearizability (atomic consistency):** an execution is linearizable (atomic) if each operation $O$ appears to take effect instantaneously at some moment between its invocation and its return, that is, inside the interval $[\text{inv}(O), \text{ret}(O)]$. This moment is the **linearization point** of the operation. The operations, taken in the order of their linearization points, must form a correct sequential execution: each read returns the value of the last write whose linearization point comes before its own.
 
+![Three process lines above an axis labelled Global time. On p0 a box Write(5). On p1 three reads in sequence: the first two return the bottom symbol, the third returns 5. On p2 one read that returns the bottom symbol and overlaps the end of the write. From each box a vertical arrow of the same colour goes down to the axis: in order, the arrows of the first two reads of p1 and of the read of p2, each marked with the bottom symbol, then the arrow of the write, marked 5, then the arrow of the third read of p1, marked 5.](l11-linearization-points)
+A linearizable execution: $p_0$ writes 5, $p_1$ performs three reads and $p_2$ one. Each coloured arrow marks the linearization point of an operation, inside its interval, and carries it down to the axis of global time. Read in that order, the operations form a correct sequential execution: three reads return $\bot$, then comes the write, then a read returns 5.
+
 The sequence $G$ of sequential consistency is fictional: it does not have to respect the order in which the operations of different processes happen in real time. It is enough that it exists. Sequential consistency gives each process the illusion of using a single storage, accessed one operation at a time: a process that sees only the register cannot distinguish a sequentially consistent execution from one in which the accesses are really serialized with a lock, even though nobody takes any lock.
 
 ### What are the relations between regular, sequential and atomic consistency?
@@ -179,6 +197,9 @@ The sequence $G$ of sequential consistency is fictional: it does not have to res
 
 So atomic consistency is the strongest of the three: it implies both the others, while the other two do not imply each other, and neither of them implies atomic consistency.
 
+![Three boxes. At the top, Atomic consistency / (Linearizability). At the bottom, Sequential consistency on the left and Regular on the right. Two arrows labelled Implies go from the top box to each of the bottom ones. Between the two bottom boxes a double arrow crossed by a slash.](l11-consistency-relations)
+The relations among the three conditions: atomic consistency implies both the others, while sequential and regular consistency are not comparable (the crossed double arrow).
+
 ### Why are regular consistency and sequential consistency not comparable?
 
 - **An execution that is sequentially consistent but not regular:** process $p_1$ writes $5$. After the write has completed, process $p_2$ reads and obtains $\bot$; a third process $p_3$ reads $5$. The execution is not regular, because the read of $p_2$ is not concurrent with the write and should return $5$. It is sequentially consistent, though: in the global sequence `read() → ⊥`, `write(5)`, `read() → 5` every read returns the right value, and no local order is violated, because the three operations belong to three different processes. The sequence differs from what happened in real time, but this is allowed.
@@ -187,6 +208,9 @@ So atomic consistency is the strongest of the three: it implies both the others,
   - `read() → 5`, `write(5)`, `read() → ⊥`: the first read cannot return $5$ before the write, and the second one cannot return $\bot$ after it.
   - `read() → 5`, `read() → ⊥`, `write(5)`: the first read cannot return $5$ before the write.
 
+![Two diagrams. In the first, three timelines: on the first a box Write(5) marked with the number 2; on the second a read that returns the bottom symbol, which begins after the end of the write and is marked with the number 1; on the third a box Read()=5, which overlaps the beginning of the write and is marked with the number 3. In the second, two timelines: on p0 a box Write(5); on p1 a read that returns 5 and overlaps the beginning of the write, followed by a read that returns the bottom symbol and overlaps its end.](l11-not-comparable)
+The two executions. Above, the one that is sequentially consistent but not regular: the numbers give the position of each operation in the global sequence, where the read that returns $\bot$ comes first although in real time it starts after the end of the write. Below, the one that is regular but not sequentially consistent: both reads of $p_1$ overlap the write of $p_0$, and they return first 5 and then $\bot$.
+
 ### Why is atomic consistency strictly stronger than the other two?
 
 There are executions that are both regular and sequentially consistent, and still not atomic. Process $p_0$ writes $5$. Process $p_1$ performs three reads in sequence, which return $\bot$, $5$ and $5$; the first two are concurrent with the write. Process $p_2$ performs one read, which starts after the end of the second read of $p_1$, while the write is still in progress, and which returns $\bot$.
@@ -194,6 +218,9 @@ There are executions that are both regular and sequentially consistent, and stil
 - **Regular:** yes. The read of $p_2$ is concurrent with the write, so it may return $\bot$.
 - **Sequentially consistent:** yes, with the global sequence in which $p_2$ reads $\bot$, $p_1$ reads $\bot$, $p_0$ writes $5$, and $p_1$ reads $5$ twice.
 - **Atomic:** no. The second read of $p_1$ returned $5$, so the linearization point of the write comes before the end of that read. The read of $p_2$ starts later: its linearization point comes after that of the write, and it should return $5$.
+
+![Three process lines. On p0 a box Write(5). On p1 three reads in sequence: the first returns the bottom symbol, the second and the third return 5; the first two overlap the write. On p2 a read that returns the bottom symbol: it begins after the end of the second read of p1 and before the end of the write. Two vertical lines mark the beginning of the write and the end of the second read of p1, with the text: The lin. point of Write(5) should be between this two instants of time (since p1 sees the value in the second read). An arrow points to the read of p2 with the text: This implies that p2 has to see 5! Not linearizable.](l11-not-atomic)
+The execution as drawn in the slides. The second read of $p_1$ returns 5, so the linearization point of the write falls between the invocation of the write and the end of that read (the two vertical lines). The read of $p_2$ starts after the second line: its linearization point comes after that of the write, and it should return 5, not $\bot$.
 
 ## Compositionality of consistency conditions
 
@@ -216,6 +243,9 @@ Consider the classical counterexample with two registers ($X$, $Y$) and two proc
 
 - Process $p_0$ executes `write_X(5)`, then `write_X(8)`, then `read_Y() → 8`.
 - Process $p_1$ executes `write_Y(8)`, then `write_Y(5)`, then `read_X() → 5`.
+
+![Two timelines. On the first, in order: Write(5) on X, Write(8) on X, Read(Y)=8. On the second, in order: Write(8) on Y, Write(5) on Y, Read(X)=5. The operations of the two lines are drawn one above the other.](l11-not-compositional)
+The execution with both registers: $p_0$ on the first line and $p_1$ on the second, each with its three operations in order.
 
 Taking the registers one at a time:
 
@@ -247,6 +277,9 @@ p2: --------------------------------------------------------------[ read5 ]-----
 p3: ---------------[      read2      ]-------[  read3   ]----------------------->
 p4: ----------------------[ read1 ]------------[        read4         ]--------->
 ```
+
+![Four timelines. On P1: write(1), write(2) and write(3), which ends at a star. On P2: read5, after the star. On P3: read2, which begins during write(1) and ends during write(2), and read3, which begins near the end of write(2) and ends during write(3). On P4: read1, which begins after write(1) and ends during write(2), inside read2, and read4, which begins between write(2) and write(3) and ends after the star, after the beginning of read5.](l11-exercise-execution)
+The same execution as drawn in the slides, where the processes are written P1, P2, P3 and P4; the star marks the crash of the writer during `write(3)`.
 
 A bracket marks the invocation or the return of an operation, and `X` marks the crash of the writer. In particular:
 

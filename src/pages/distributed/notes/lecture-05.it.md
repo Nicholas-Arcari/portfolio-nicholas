@@ -12,6 +12,9 @@ L'astrazione di mutua esclusione è uno strato software intermedio fra l'applica
 - `Grant` **(evento di concessione):** generato dal modulo di mutua esclusione e passato allo strato superiore per segnalare che la sezione critica è ora assegnata in esclusiva al processo che l'ha richiesta.
 - `Release` **(evento di rilascio):** generato dallo strato superiore e passato al modulo di mutua esclusione per indicare che il processo ha finito il suo lavoro nella sezione critica e che la risorsa può essere assegnata a un altro processo.
 
+![Un riquadro con la scritta Mutual Exclusion, con le frecce Request e Release che entrano dall'alto e la freccia Grant che esce. Sotto, unito dalle frecce Deliver e Send, un riquadro con la scritta FIFO Perfect point2point Link.](l05-mutex-interface)
+Il modulo di mutua esclusione fra l'applicazione e i collegamenti: Request e Release scendono dallo strato superiore, Grant sale, e sotto il modulo usa gli eventi Send e Deliver di FIFO perfect point-to-point link.
+
 ### Quali proprietà formali specificano l'astrazione di mutua esclusione?
 
 L'astrazione di mutua esclusione è definita da tre proprietà:
@@ -153,6 +156,9 @@ Si consideri un sistema $\Pi = \{p_1, p_2, p_3\}$. Per leggibilità l'esempio tr
   - Quando consegna `(RELEASE, (10, 3))`, $p_1$ toglie `(REQUEST, (3, 3))` da $\mathit{requests}_1$.
   - Ora `(REQUEST, (6, 1))` è l'elemento più piccolo di $\mathit{requests}_1$: la condizione di concessione di $p_1$ diventa vera, e $p_1$ entra nella CS.
 
+![Tre linee di processo con i valori dell'orologio nei riquadri: 0, 1, 4, 5, 6, 9, 10, 11 sulla prima; 0, 4, 5, 7, 8, 11 sulla seconda; 0, 2, 3, 6, 7, 8, 9, 10 sulla terza. Una freccia blu è un messaggio del programma, le frecce rosse sono le richieste con timestamp 3 e 6, le frecce verdi le conferme con timestamp 5 e 8, una freccia gialla il rilascio. Il terzo processo entra per primo nella sezione critica, poi il primo. Una legenda nomina i quattro tipi di messaggio.](l05-lamport-example)
+Lo stesso scenario come è disegnato nelle slide del corso; dall'alto in basso le linee sono $p_1$, $p_2$ e $p_3$. I numeri nei riquadri lungo una linea sono i valori del suo orologio, i quadratini colorati sono i timestamp portati dai messaggi, e i riquadri azzurri mostrano la coda delle richieste di un processo. Un passo è diverso dalla descrizione qui sopra: qui $p_3$ riceve la richiesta di $p_1$ (orologio 7) prima della conferma di $p_2$ (orologio 9), quindi la sua conferma a $p_1$ porta il timestamp 8 invece di 9. L'esito è lo stesso.
+
 ### Come si dimostra la correttezza dell'algoritmo di mutua esclusione di Lamport?
 
 **Safety (mutua esclusione).** Al più un processo può trovarsi nella sezione critica in ogni istante.
@@ -208,6 +214,9 @@ Il perfect failure detector (indicato con $\mathcal{P}$) modella un oracolo infa
 
 In un sistema sincrono con un ritardo di comunicazione limitato $\mathit{max\_delay}$, un perfect failure detector si può costruire con uno schema periodico di heartbeat detto Exclude on Timeout: a ogni periodo ciascun processo chiede a tutti gli altri se sono vivi, ed esclude quelli che non hanno risposto nel periodo precedente.
 
+![Due riquadri impilati: Perfect FD P sopra Perfect Point-to-point Link SYNC. Fra i due le frecce pp2pSend (msg) che scende e pp2pDeliver(msg) che sale; sopra il primo riquadro una freccia che esce con la scritta Crash (pi).](l05-perfect-fd-stack)
+Il perfect failure detector come modulo della pila: poggia sui perfect point-to-point link di un sistema sincrono, i cui eventi di invio e di consegna compaiono come pp2pSend e pp2pDeliver, e offre allo strato superiore l'indicazione Crash.
+
 ### Qual è lo pseudo-codice del failure detector Exclude on Timeout?
 
 ``` Exclude on Timeout: un perfect failure detector
@@ -258,7 +267,13 @@ Upon Event < pl, Deliver | pj, HEARTBEAT_REPLY > do:
 - **Strong completeness:** se un processo $p_1$ va in crash al tempo $t$, un processo corretto $p_0$ gli invia una richiesta di heartbeat al più tardi al tempo $t + \Delta$, non riceve risposta, e lo rileva al più tardi al tempo $t + 2\Delta$. Poiché un processo in crash non risponde mai più, la rilevazione è permanente.
 - **Strong accuracy:** per assurdo. Se $p$ viene rilevato mentre è vivo, allora o la richiesta di heartbeat non ha raggiunto $p$ prima del timeout, o la sua risposta non è tornata prima del timeout. Entrambi i casi contraddicono l'ipotesi che $\Delta$ copra il ritardo massimo di una richiesta e della sua risposta.
 
+![Due linee di processo. La linea di p1 finisce con una stella al tempo t. Sopra la linea di p0, due intervalli consecutivi di lunghezza Delta partono da t; dopo il primo una freccia con la scritta Heartbeat parte da p0 verso p1, dopo il secondo una freccia verso l'alto dice p1 is dead. Sotto, un segmento va da t a t più 2 Delta.](l05-detection-timeline)
+La strong completeness su una linea del tempo. $p_1$ va in crash al tempo $t$ (la stella). Entro un periodo $\Delta$ il timer di $p_0$ scade e $p_0$ invia una richiesta di heartbeat che non avrà risposta; al timeout successivo, non oltre $t + 2\Delta$, $p_0$ dichiara $p_1$ in crash.
+
 Si noti che la specifica dice solo "prima o poi": la latenza esatta della rilevazione (qui al più $2\Delta$) è una proprietà dell'algoritmo, non dell'astrazione.
+
+![Sei linee di processo, p0, p1, p2, p3, p5 e p6, attraversate da cinque linee verticali punteggiate ai tempi t, t', t'', t''' e t'' più 2 Delta. Ai primi tre tempi ogni processo ha l'insieme detected vuoto. La linea di p3 finisce con una stella in t''. In t''' gli insiemi di p0 e p2 contengono p3 e gli altri sono vuoti. All'ultimo tempo tutti e cinque gli insiemi rimasti contengono p3.](l05-detected-sets)
+Gli insiemi detected di sei processi nel tempo. $p_3$ va in crash in $t''$; in $t'''$ alcuni processi lo hanno già rilevato e altri no; all'ultimo istante, $t'' + 2\Delta$, lo hanno rilevato tutti i corretti.
 
 ### Se al tempo $t$ un processo non è nel mio insieme detected, posso concludere che al tempo $t$ è vivo?
 
@@ -305,3 +320,6 @@ Upon Event < pl, Deliver | pj, I_AM_ALIVE > do:
   - All'inizio di ogni round ogni processo invia senza condizioni un heartbeat `I_AM_ALIVE` a tutti i processi.
   - Alla fine del round, ogni processo $p_j$ da cui durante il round non è stato consegnato alcun messaggio `I_AM_ALIVE` viene aggiunto a `detected` e segnalato con `< P, Crash | pj >`.
 - **Complessità in messaggi:** ogni processo invia $n$ messaggi per round. Il totale su $n$ processi è: $$\text{Total complexity} = n \times n = n^2 \text{ messages per round}$$ È esattamente la metà dei $2n^2$ messaggi dello schema a richiesta e risposta.
+
+![Due linee di processo. Al round r, p0 e p1 si scambiano due frecce con la scritta Beat; p1 comincia il suo round un breve tempo delta dopo p0. La linea di p1 finisce poi con una stella. Al round r più 1, p0 invia un Beat che non raggiunge nessuno. Sopra: Correct r uguale a p0, p1; Correct r più 1 uguale a p0, p1; Correct r più 2 uguale a p0.](l05-round-based)
+Il rilevamento a round con due processi i cui orologi differiscono al più di $\delta$; Beat è il messaggio `I_AM_ALIVE`. All'inizio di ogni round ogni processo invia un Beat. $p_1$ va in crash durante il round $r$, dopo avere inviato il suo: al round $r + 1$ $p_0$ lo considera ancora corretto, perché il Beat del round $r$ è arrivato. Durante il round $r + 1$ non arriva nessun Beat, quindi al round $r + 2$ $p_0$ lo toglie.

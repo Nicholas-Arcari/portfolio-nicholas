@@ -4,6 +4,9 @@
 
 Un FIFO (First-In, First-Out) point-to-point link è un'astrazione di comunicazione affidabile costruita direttamente sopra un perfect point-to-point link (PL). Garantisce che i messaggi inviati da un processo $p$ a un processo $q$ siano consegnati su $q$ esattamente nell'ordine in cui $p$ li ha inviati.
 
+![Due riquadri impilati: FIFO-Link sopra PP2P-Link (pl). Le frecce Send fl e Deliver fl sopra il primo riquadro, le frecce Send pl e Deliver pl fra i due.](l04-fifo-stack)
+Il FIFO link impilato sul perfect link (pl). Nella figura Send fl e Deliver fl sono gli eventi del FIFO link, che nel testo si scrive fifo.
+
 L'astrazione di FIFO link espone i due eventi consueti:
 
 - **Evento di richiesta:** $\langle \text{fifo}, \text{Send} \mid q, m \rangle$ - chiede la trasmissione del messaggio $m$ al processo di destinazione $q$.
@@ -111,6 +114,9 @@ Poiché il sistema è asincrono e i messaggi viaggiano su collegamenti indipende
 
 Dalla vista locale di Bob la conversazione sembra un ordine incondizionato del suo supervisore di fare subito l'operazione. Bob la fa, subendo una perdita finanziaria, prima che arrivi finalmente il messaggio $m_1$ di Alice, quello che dà il contesto. Succede anche se tutti i canali sono FIFO link: l'ordine FIFO è pienamente rispettato su ciascuno dei collegamenti $p_A \to p_B$, $p_M \to p_B$ e $p_S \to p_B$. I FIFO link non possono evitare questa anomalia, perché $m_2$ e $m_4$ vengono da mittenti diversi. Quando Bob riceve il messaggio di Mike dovrebbe sapere che c'è qualcosa che lo ha generato causalmente. Per evitare disastri del genere serve un'astrazione di ordinamento basata sulla precedenza causale.
 
+![A sinistra, sotto Real order of messages, quattro messaggi: Alice, If the price of Apple drops, what we do? Mike, We have to sell Apple and buy Amazon. Alice, Who will do it? Bob's supervisor, Bob will do. A destra, sotto Bob's local view, solo il secondo e il quarto.](l04-chat)
+La chat com'è andata davvero (a sinistra) e come la vede Bob (a destra): le due domande di Alice sono ancora in viaggio, quindi le risposte di Mike e del supervisore sembrano un ordine.
+
 ### Come si definisce formalmente la relazione happened-before di Lamport?
 
 Leslie Lamport (1978) ha formalizzato la precedenza causale nei sistemi distribuiti con la relazione happened-before, indicata con $\to$. Dato l'insieme $E$ degli eventi del sistema, la relazione $\to \subseteq E \times E$ è la più piccola relazione che soddisfa tre regole:
@@ -119,11 +125,17 @@ Leslie Lamport (1978) ha formalizzato la precedenza causale nei sistemi distribu
 - **Ordinamento invio-ricezione (regola 2):** se l'evento $e_i$ è l'invio ($\text{Send}$) di un messaggio $m$ da parte del processo $p_a$, e l'evento $e_j$ è la ricezione ($\text{Deliver}$) dello stesso messaggio $m$ da parte del processo $p_b$, allora: $$e_i \to e_j$$
 - **Transitività (regola 3):** se $e_i \to e_j$ ed $e_j \to e_k$, allora: $$e_i \to e_k$$
 
+![Due linee di processo, p0 e p1. Su p0 una freccia rossa con la scritta Local va da e0 a e1. Una freccia rossa con la scritta Snd-rcv scende da e1 a e2 su p1, accanto alla freccia tratteggiata del messaggio. Su p1 una freccia rossa con la scritta Local va da e2 a e3. Un arco rosso con la scritta Transitivity va da e1 a e3.](l04-happened-before)
+Le tre regole su un'esecuzione: $e_0 \to e_1$ ed $e_2 \to e_3$ per l'ordine locale, $e_1 \to e_2$ perché $e_1$ invia il messaggio (tratteggiato) che $e_2$ riceve, ed $e_1 \to e_3$ per transitività.
+
 La relazione così ottenuta è un ordine parziale stretto sugli eventi (l'insieme degli eventi è un poset).
 
 ### Che cos'è la concorrenza rispetto alla relazione happened-before?
 
 Due eventi distinti $e_i$ ed $e_j$ sono concorrenti, e si scrive $e_i \parallel e_j$, se nessuno dei due precede causalmente l'altro: $$e_i \parallel e_j \iff \neg(e_i \to e_j) \land \neg(e_j \to e_i)$$ Quindi, per due eventi distinti qualunque di un'esecuzione, vale esattamente una di queste: $e_i \to e_j$, $e_j \to e_i$ oppure $e_i \parallel e_j$. Gli eventi concorrenti sono azioni indipendenti: nessuna informazione disponibile in $e_i$ è arrivata a $e_j$, e viceversa. In un'esecuzione asincrona gli eventi concorrenti possono avvenire in qualunque ordine relativo nel tempo fisico senza cambiare l'esito del calcolo.
+
+![Le stesse due linee di processo con gli eventi e0, e1 su p0 ed e2, e3 su p1, uniti dalle frecce rosse Local e Snd-rcv. Un nuovo evento e4 su p0, dopo e1, è unito a e3 da una doppia freccia verde con la scritta Concurrent.](l04-concurrent)
+La stessa esecuzione con un evento in più: $e_4$ segue $e_1$ su $p_0$, ma nessuna catena di frecce lo unisce a $e_3$, in nessuno dei due versi, quindi $e_4 \parallel e_3$.
 
 ## Orologi logici scalari di Lamport
 
@@ -137,6 +149,9 @@ Ogni processo $p_i$ mantiene un contatore intero locale $L_i$, inizialmente $0$.
 - **Regola dell'evento di ricezione:** quando riceve un messaggio $m$ con timestamp $L_m$, il processo $p_i$ porta il proprio orologio locale al massimo fra il suo valore corrente e $L_m$, e poi incrementa il risultato di $1$ prima di dare il timestamp all'evento di ricezione: $$L_i := \max(L_i, L_m) + 1$$
 
 La prima regola fa crescere il timestamp di uno rispetto all'evento precedente dello stesso processo; la seconda fa crescere il timestamp di un evento di ricezione di almeno uno rispetto al corrispondente evento di invio. Insieme garantiscono la condizione di coerenza dell'orologio lungo ogni cammino causale.
+
+![Tre linee di processo, p1, p2 e p3, con cinque, quattro e cinque eventi e sette messaggi fra loro. In rosso, il valore dell'orologio logico a ogni evento: 1, 2, 6, 7, 8 su p1; 2, 3, 7, 9 su p2; 1, 4, 5, 6, 8 su p3. Una curva verde passa per il primo evento di p3, il secondo, il terzo e il quarto di p1 e l'ultimo di p3.](l04-scalar-example)
+Gli orologi scalari su un'esecuzione di tre processi; gli eventi di $p_i$ sono $e_i^1, e_i^2, \dots$ e il valore dell'orologio a ogni evento è in rosso. La curva verde segue una catena causale, e lungo di essa i timestamp crescono: 1, 2, 6, 7, 8. Ma $e_1^1$ ed $e_3^1$ sono concorrenti e hanno entrambi timestamp 1, mentre $e_2^1$ ed $e_3^1$ sono concorrenti con timestamp 2 e 1.
 
 ### $L(e) < L(e')$ implica che $e \to e'$?
 
@@ -161,6 +176,9 @@ Quando $p_i$ genera un evento locale $e$, aggiunge $e$ in coda a $\text{Hist}_i[
 
 Con questi timestamp un evento $e'$ segue causalmente un evento $e$ esattamente quando le storie di $e'$ contengono le storie di $e$: se il timestamp di $e'$ contiene $e$, c'è un cammino causale da $e$ a $e'$.
 
+![Due linee di processo: e0 ed e2 su p0, e1, e3 ed e4 su p1, con un messaggio da e2 a e3. Sopra e sotto, il timestamp di ogni evento scritto come coppia di storie: per e0, p0 ha e0 e p1 niente; per e2, p0 ha e0, e2; per e1, p1 ha e1; per e3, p0 ha e0, e2 e p1 ha e1, e3; per e4, p0 ha e0, e2 e p1 ha e1, e3, e4.](l04-histories)
+I timestamp come storie su un'esecuzione di due processi (la figura scrive $L(e)$ per il timestamp di $e$). Quando $p_1$ riceve il messaggio inviato in $e_2$, la storia di $p_0$ portata dal messaggio entra nel timestamp di $e_3$: i timestamp di $e_3$ e di $e_4$ contengono $e_0$ ed $e_2$, che li precedono causalmente, mentre il timestamp di $e_1$ no.
+
 ### Perché le storie complete degli eventi si possono ridurre a un semplice array di interi $V_i[1 \dots n]$?
 
 In qualunque esecuzione il processo $p_j$ genera i propri eventi locali in una catena sequenziale stretta: $\langle e_j^1, e_j^2, e_j^3, \dots \rangle$. Il processo $p_j$ è l'unico processo del sistema che può aggiungere nuovi eventi alla propria storia. Di conseguenza, la storia di $p_j$ nota a un qualunque processo $p_i$ è sempre un prefisso della catena locale di eventi di $p_j$: $\{e_j^1, e_j^2, \dots, e_j^k\}$. Poiché un prefisso di una catena sequenziale è identificato in modo unico dalla sua lunghezza $k$, memorizzare tutto l'insieme di eventi $\{e_j^1, \dots, e_j^k\}$ è ridondante. Memorizzare il solo intero $V_i[j] = k$ conserva tutta l'informazione causale: una storia è un prefisso proprio di un'altra esattamente quando è più corta.
@@ -173,6 +191,9 @@ In qualunque esecuzione il processo $p_j$ genera i propri eventi locali in una c
 
 Quindi $V_i[i]$ è il numero di eventi prodotti da $p_i$, e $V_i[j]$, con $j \ne i$, è il numero di eventi generati da $p_j$ di cui $p_i$ è a conoscenza.
 
+![Le stesse due linee di processo con un vettore a ogni evento: e0 ha 1, 0 ed e2 ha 2, 0 su p0; e1 ha 0, 1, e3 ha 2, 2 ed e4 ha 2, 3 su p1. Una freccia tratteggiata porta il messaggio da e2 a e3.](l04-vector-two)
+La stessa esecuzione con i vector clock: ogni storia è diventata la sua lunghezza. In $e_3$ il processo $p_1$ prende il massimo fra $[0, 1]$ e il timestamp $[2, 0]$ del messaggio, poi incrementa la sua componente: $[2, 2]$. Qui i processi sono numerati da 0, quindi la prima componente è quella di $p_0$.
+
 ### Come si confrontano formalmente i timestamp vettoriali per stabilire causalità o concorrenza?
 
 Dati due timestamp vettoriali $V$ e $V'$ di dimensione $n$:
@@ -182,7 +203,13 @@ Dati due timestamp vettoriali $V$ e $V'$ di dimensione $n$:
 - **Precedenza stretta fra vettori** ($V < V'$): $$V < V' \iff (V \le V') \land (V \ne V')$$
 - **Concorrenza** ($V \parallel V'$): $$V \parallel V' \iff \neg(V \le V') \land \neg(V' \le V)$$
 
+![Due coppie di vettori colonna, V(e) e V(e'). Nella prima coppia, 1, 2, 0 e 1, 2, 2: e precede e'. Nella seconda coppia, 1, 2, 0 e 1, 0, 2: e ed e' sono concorrenti.](l04-vector-compare)
+Due confronti. Sopra, $[1, 2, 0] < [1, 2, 2]$: nessuna componente diminuisce e una cresce, quindi $e \to e'$ (la figura lo scrive con la freccia $\mapsto$). Sotto, $[1, 2, 0]$ e $[1, 0, 2]$: la seconda componente è maggiore in un vettore e la terza nell'altro, quindi $e \parallel e'$.
+
 Con questi operatori di confronto i vector clock ottengono la doppia implicazione che caratterizza esattamente la precedenza causale: $$e \to e' \iff V(e) < V(e')$$ $$e \parallel e' \iff V(e) \parallel V(e')$$
+
+![Tre linee di processo, P1, P2 e P3, con un vettore colonna sotto ogni evento; un trattino vale zero. P1: 1,0,0 poi 2,0,0 poi 3,0,0 poi 4,3,2. P2: 2,1,0 poi 2,2,2 poi 2,3,2. P3: 0,0,1 poi 0,0,2 poi 3,0,3. Quattro messaggi uniscono gli eventi. Sotto, due confronti: il vettore 0,0,1 è minore di 4,3,2, e 4,3,2 e 3,0,3 non sono confrontabili.](l04-vector-example)
+I vector clock su un'esecuzione di tre processi; un trattino vale 0, e gli eventi di $P_i$ si scrivono $e_i^1, e_i^2, \dots$ Sotto il diagramma sono svolti due confronti: $[0, 0, 1] < [4, 3, 2]$, quindi $e_3^1 \to e_1^4$, mentre $[4, 3, 2]$ e $[3, 0, 3]$ non sono confrontabili, quindi $e_1^4 \parallel e_3^3$.
 
 I due meccanismi di tempo logico servono a risolvere problemi diversi: i timestamp scalari sono lo strumento dell'algoritmo di mutua esclusione di Lamport, quelli vettoriali del causal broadcast.
 
@@ -224,6 +251,9 @@ Si consideri un'esecuzione asincrona con quattro processi $\Pi = \{p_1, p_2, p_3
 - $p_2$ riceve $m_1$, portando il proprio orologio a $[1,1,0,0]$, poi invia un messaggio a $p_3$ incrementando $V_2[2]$: il messaggio porta $[1,2,0,0]$.
 - $p_4$ invia un messaggio $m_2$ a $p_3$: è il suo unico evento, quindi il messaggio porta $[0,0,0,1]$.
 - $p_3$ riceve il messaggio di $p_2$, portando il proprio orologio a $[1,2,1,0]$, e poi il messaggio di $p_4$, arrivando a $[1,2,2,1]$. Infine $p_3$ invia a $p_1$ il messaggio $m_3$, incrementando $V_3[3]$ a $3$: il timestamp sul cavo è $V_{\mathit{in}} = [1, 2, 3, 1]$.
+
+![Quattro linee di processo, da p1 a p4. In rosso, p1 invia m1 con il vettore 1,0,0,0 al tempo t0. p2 lo riceve, arrivando a 1,1,0,0, e invia a p3 un messaggio con 1,2,0,0. p4 invia m2 con 0,0,0,1 a p3. p3 riceve i due messaggi, arrivando a 1,2,1,0 e poi a 1,2,2,1, e in rosso invia m3 con 1,2,3,1 a p1, che lo riceve al tempo t5 e arriva a 2,2,3,1.](l04-sniffer)
+L'esecuzione costruita qui sopra; ogni evento porta il valore del vector clock subito dopo l'evento. In rosso, i due pacchetti visti dallo sniffer: $m_1$ esce da $p_1$ in $t_0$ con $[1, 0, 0, 0]$ e $m_3$ entra in $t_5$ con $[1, 2, 3, 1]$. Ricevendo $m_3$, $p_1$ passa a $[2, 2, 3, 1]$.
 
 ### Questa esecuzione è unica?
 

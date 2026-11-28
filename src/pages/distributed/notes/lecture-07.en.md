@@ -27,6 +27,9 @@ Using a perfect failure detector ($\mathcal{P}$), which satisfies strong complet
 - **Patch 2 (purging the requests of crashed processes):** upon receiving the indication $\text{Crash}(p_k)$ from $\mathcal{P}$, process $p_i$ adds $p_k$ to its local set `crashes` and removes from its local `requestSet` any request issued by $p_k$.
 - **Patch 3 (discarding late requests):** the first two patches are not enough. Because of message delays, a request $\text{REQUEST}(\mathit{ts}_k, k)$ of a crashed process $p_k$ may arrive at $p_i$ **after** $\mathcal{P}$ has already issued $\text{Crash}(p_k)$. If $p_i$ inserted this late request into its `requestSet`, it would stay there forever, because no further $\text{Crash}(p_k)$ event will come to purge it, and it would block the requests of $p_i$ forever. Thus, upon receiving any message $m$ from a source $p_k$, $p_i$ checks whether $p_k \in \mathit{crashes}$: if so, $p_i$ silently discards $m$.
 
+![Two process lines. p0 sends a red message and then its line ends at a star. On the line of p1 an upward arrow labelled P0 crashed comes before the arrival of the red message; next to the arrival, the words You handle the request that will be in your queue blocking your requests forever. A legend lists REQ in red, ACK in green and RLS in orange.](l07-late-request)
+Why the third patch is needed. $p_0$ sends a request (in red) and crashes; $p_1$ is told of the crash by $\mathcal{P}$ before the request arrives. If $p_1$ handled this late request, it would stay in its queue, with nothing left to remove it, and block the requests of $p_1$ forever.
+
 ``` Lamport's mutual exclusion with the fault-tolerant patches
 Module: FaultTolerantLamportMutex (instance ft_mutex)
 Uses: FIFOPerfectPointToPointLinks (instance pl), PerfectFailureDetector (instance p)
@@ -96,6 +99,9 @@ With the three patches the algorithm is fault tolerant: a correct process that r
 
 Yes. Instead of having all the processes maintain distributed sets of requests and exchange $O(N)$ messages per request, we can use the leader election abstraction ($\mathrm{LE}$) together with a perfect failure detector ($\mathcal{P}$) to centralize the control of the access. In this model, the elected leader acts as the coordinator that serializes the requests.
 
+![A box labelled Mutual Exclusion with the arrows Grant, Request and Release above it. Below it three boxes, Perfect point2point Link, P and LE, joined to it by the arrows Deliver, Send, Crash and Leader.](l07-leader-mutex-stack)
+Fault-tolerant mutual exclusion as a module: besides the perfect links, it uses the indication Crash of $\mathcal{P}$ and the indication Leader of the leader election. In the figure the two arrows next to Deliver and Send point the wrong way: deliveries come up from the link, and sends go down to it.
+
 ### How does the leader-based mutual exclusion algorithm operate with and without failures?
 
 The algorithm works as follows in the three main scenarios:
@@ -135,6 +141,9 @@ for all p_j in Π do:
 
 If $p_1$ crashes after sending the message to $p_2$ and $p_3$, but before sending it to $p_4, p_5, p_6$, then $p_2$ and $p_3$ receive and deliver the message, whereas $p_4$, $p_5$, and $p_6$ never receive it. The correct processes are left in an inconsistent state: part of the system sees the broadcast, and part does not.
 
+![Two drawings of one process sending arrows to four others. On the left, titled No Failures, every process has a thick upward arrow. On the right, titled Crash Failures, the sender is covered by a red burst, one of its arrows ends in a small burst, one process receives nothing, and a red question mark stands beside the group.](l07-broadcast-crash)
+A broadcast written as a loop of sends. Left, without failures: every process receives the message and delivers it (the thick arrows). Right, the sender crashes in the middle of the loop: some processes receive the message and others do not.
+
 ### What is the specification of best-effort broadcast (BEB)?
 
 Best-effort broadcast is the basic one-to-many communication primitive: its delivery guarantee holds only if the sender remains correct.
@@ -148,6 +157,9 @@ Best-effort broadcast is the basic one-to-many communication primitive: its deli
   - **BEB3 (no creation):** if a process delivers a message $m$ with sender $p$, then $m$ was previously broadcast by $p$.
 
 ### How is best-effort broadcast implemented using perfect point-to-point links?
+
+![Two stacked boxes: BEB on top of Perfect Point-to-point Link. Above the first box the arrows BEB_Broadcast (m) going in and BEB_Deliver(m) going out; between the boxes the arrows pp2pSend (m) going down and pp2pDeliver(m) going up.](l07-beb-stack)
+Best-effort broadcast as a module on top of the perfect point-to-point links: a broadcast becomes one send for each process, and every delivery of the link becomes a delivery of the broadcast.
 
 The algorithm, called Basic Broadcast, works in an asynchronous system with perfect links and crash failures (the fail-silent model):
 
@@ -176,6 +188,9 @@ Upon event < pl, Deliver | p_j, [DATA, s, m] > do:
 - **No creation:** follows directly from the no creation property of `pl`.
 - **Limit under failures:** BEB ensures the delivery of a message only as long as the sender does not fail. If the sender $p$ crashes in the middle of the loop, the processes may disagree on whether or not to deliver the message.
 
+![Four process lines. The first process broadcasts m1, and a thick arrow labelled m1 marks its delivery on all four lines. The fourth process broadcasts m2: thick arrows labelled m2 appear on the fourth, second and first lines, the copy towards the third line ends in a small burst, and the fourth line ends in a large burst.](l07-beb-disagreement)
+Four processes, from top to bottom, and two broadcasts; a thick arrow is a delivery. The first process broadcasts $m_1$ and stays alive: everybody delivers it. The fourth broadcasts $m_2$ and crashes while sending: the first two processes deliver $m_2$, the third never receives it.
+
 This is bad because processes do not have a common view of the messages sent by faulty processes. In a distributed chat, for instance, a message of a client that crashes could reach only a subset of the processes. We would like an agreement on the set of delivered messages, at least among the correct processes: all correct processes or none.
 
 ## Regular reliable broadcast (RB)
@@ -195,9 +210,15 @@ Reliable broadcast has the same events as BEB (`< rb, Broadcast | m >` and `< rb
 
 RB2 and RB3 are the same as in BEB. RB1 only speaks of the sender, but together with RB4 it gives back the validity of BEB: if a correct process broadcasts $m$, it delivers $m$, and then every correct process delivers $m$. Agreement is the new property, and it is a liveness property.
 
+![Two executions with three processes; thick coloured arrows are deliveries and thin double arrows are broadcasts. In the first, inside a frame, p1 delivers the orange, blue, purple and green messages and crashes; p2 delivers purple, green (circled in red), orange and blue; p3 delivers blue, orange and purple. A note says: satisfies BEB but not RB, violation of the agreement property. In the second, p1 delivers blue and green and crashes; p2 delivers orange and blue; p3 delivers blue and orange. A note says: satisfies RB.](l07-beb-vs-rb)
+Two executions with three processes; a thick arrow is the delivery of the message of that colour, a thin double arrow its broadcast, and the burst a crash. Above: $p_1$ broadcasts the green message and crashes; $p_2$ delivers it (circled) and $p_3$ never does. Best-effort broadcast allows it, reliable broadcast does not: two correct processes disagree. Below: only $p_1$, which is faulty, delivers the green message, so agreement holds.
+
 ### How is Lazy Reliable Broadcast implemented in a fail-stop system (with $\mathcal{P}$)?
 
 The **Lazy Reliable Broadcast** algorithm works in the fail-stop model, using best-effort broadcast (`beb`) and a perfect failure detector (`p`). It is called "lazy" because it retransmits only when necessary: a process relays a message only if it detects that the original sender has crashed.
+
+![A box labelled RB on top of two boxes, BEB and Perfect FD P. Above RB the arrows RB_Broadcast going in and RB_Deliver going out; between RB and BEB the arrows BEB_Broadcast (m) going down and BEB_Deliver going up; an arrow labelled Crash (pi) goes from Perfect FD up to RB.](l07-lazy-rb-stack)
+Lazy Reliable Broadcast as a module: it uses best-effort broadcast to send, and the indication Crash of $\mathcal{P}$ to decide when to relay.
 
 ``` Lazy Reliable Broadcast (fail-stop)
 Module: LazyReliableBroadcast (instance rb)
@@ -238,6 +259,9 @@ Upon event < p, Crash | p_k > do:
   - Case 2, $s$ crashes and $p$ detects the crash before delivering $m$: when $p$ delivers $m$, $s \notin \mathit{correct}$, so $p$ relays $m$ in its deliver handler. Since $p$ is correct, by the validity of BEB the relayed message reaches $q$, which delivers $m$, a contradiction.
   - Case 3, $s$ crashes and $p$ detects the crash after delivering $m$: by strong completeness, $\mathcal{P}$ eventually signals $\text{Crash}(s)$ at $p$. At that moment $m \in \mathit{from}[s]$, so the crash handler of $p$ relays $m$ with `BEB.Broadcast`. By the validity of BEB the relayed message reaches $q$, which delivers $m$, a contradiction. Thus, agreement holds.
 
+![Six process lines, p0, p1, p2, p3, p5 and p6. p3 sends m and its line ends at a star; one arrow reaches p2. Above the line of p2 the words FD Crash p3 come before the arrival; then a thick arrow labelled m and three arrows leaving p2 towards the other processes, with the words Check original sender p3 is dead: Re-broadcast.](l07-lazy-rb-run)
+A run of Lazy Reliable Broadcast with six processes. $p_3$ broadcasts $m$ and crashes at once (the star): only the copy for $p_2$ leaves. When it arrives, $p_2$ has already been told of the crash by the failure detector (FD), so it delivers $m$ (the thick arrow) and relays it to everybody. This is case 2 of the proof.
+
 **What reliable broadcast guarantees and what it does not.** Let $\mathit{DELMSG}(p)$ be the set of messages delivered by $p$. With reliable broadcast, any two correct processes $p$ and $p'$ have $\mathit{DELMSG}(p) = \mathit{DELMSG}(p')$. There is no relationship, instead, between the sets of two faulty processes, nor between the set of a correct process and that of a faulty one. And there is no guarantee on the order in which messages are delivered.
 
 **Complexity of Lazy Reliable Broadcast.** Time is measured in message delays (communication steps): we pretend that every message takes one time unit to be delivered. This assumption is used only to evaluate performance, never for correctness.
@@ -249,9 +273,15 @@ Upon event < p, Crash | p_k > do:
   - **Best case:** 1 message delay.
   - **Worst case:** $O(N)$ message delays. It happens with a chain of crashes: $s = p_1$ sends $m$ only to $p_2$ and crashes; $p_2$ delivers $m$, sends $m$ only to $p_3$ and crashes; $p_3$ delivers $m$, sends $m$ only to $p_4$ and crashes, and so on, creating a chain of $N-1$ hops.
 
+![Six process lines, p0, p1, p2, p3, p5 and p6, crossed by vertical dotted lines that mark five intervals labelled 1 unit. p6 sends m to p5 and ends at a star. p5, after the words Crash p6, sends m to p3 and ends at a star. In the same way p3 sends m to p2, p2 to p1 and p1 to p0, each ending at a star.](l07-lazy-rb-chain)
+The worst case for the latency: a chain of crashes. $p_6$ broadcasts $m$ and crashes, and only $p_5$ receives it; $p_5$ learns of the crash of $p_6$, relays $m$ and crashes in turn, and only $p_3$ receives it; and so on up to $p_0$. Every hop costs one time unit, so the last process delivers $m$ after a number of steps proportional to the number of processes.
+
 ### How is Eager Reliable Broadcast implemented in a fail-silent system (without $\mathcal{P}$)?
 
 In an asynchronous system without a failure detector, crashes cannot be detected, so relays cannot be triggered lazily. Instead, we use **Eager Reliable Broadcast**, in which every process unconditionally relays a message the very first time it delivers it.
+
+![Two stacked boxes: RB on top of BEB. Above RB the arrows RB_Broadcast going in and RB_Deliver(m) going out; between the boxes the arrows BEB_Broadcast (m) going down and BEB_Deliver(m) going up.](l07-eager-rb-stack)
+Eager Reliable Broadcast as a module: it only needs best-effort broadcast, with no failure detector.
 
 ``` Eager Reliable Broadcast (fail-silent)
 Module: EagerReliableBroadcast (instance erb)

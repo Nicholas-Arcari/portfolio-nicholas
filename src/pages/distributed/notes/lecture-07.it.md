@@ -27,6 +27,9 @@ Usando un perfect failure detector ($\mathcal{P}$), che soddisfa la strong compl
 - **Patch 2 (eliminare le richieste dei processi in crash):** quando riceve da $\mathcal{P}$ l'indicazione $\text{Crash}(p_k)$, il processo $p_i$ aggiunge $p_k$ al suo insieme locale `crashes` e toglie dal suo `requestSet` locale ogni richiesta fatta da $p_k$.
 - **Patch 3 (scartare le richieste in ritardo):** le prime due correzioni non bastano. Per via dei ritardi dei messaggi, una richiesta $\text{REQUEST}(\mathit{ts}_k, k)$ di un processo in crash $p_k$ può arrivare a $p_i$ **dopo** che $\mathcal{P}$ ha già generato $\text{Crash}(p_k)$. Se $p_i$ inserisse questa richiesta in ritardo nel suo `requestSet`, ci resterebbe per sempre, perché non arriverà nessun altro evento $\text{Crash}(p_k)$ a eliminarla, e bloccherebbe per sempre le richieste di $p_i$. Perciò, quando riceve un qualunque messaggio $m$ da una sorgente $p_k$, $p_i$ controlla se $p_k \in \mathit{crashes}$: in tal caso scarta $m$ in silenzio.
 
+![Due linee di processo. p0 invia un messaggio rosso e poi la sua linea finisce con una stella. Sulla linea di p1 una freccia verso l'alto con la scritta P0 crashed viene prima dell'arrivo del messaggio rosso; accanto all'arrivo, la scritta You handle the request that will be in your queue blocking your requests forever. Una legenda elenca REQ in rosso, ACK in verde e RLS in arancione.](l07-late-request)
+Perché serve la terza patch. $p_0$ invia una richiesta (in rosso) e va in crash; $p_1$ viene avvisato del crash da $\mathcal{P}$ prima che la richiesta arrivi. Se $p_1$ gestisse questa richiesta in ritardo, essa resterebbe nella sua coda, senza più niente che la tolga, e bloccherebbe per sempre le richieste di $p_1$.
+
 ``` Mutua esclusione di Lamport con le correzioni per i guasti
 Module: FaultTolerantLamportMutex (instance ft_mutex)
 Uses: FIFOPerfectPointToPointLinks (instance pl), PerfectFailureDetector (instance p)
@@ -96,6 +99,9 @@ Con le tre correzioni l'algoritmo tollera i guasti: un processo corretto che ric
 
 Sì. Invece di far mantenere a tutti i processi insiemi distribuiti di richieste e far scambiare $O(N)$ messaggi per richiesta, si può usare l'astrazione di leader election ($\mathrm{LE}$) insieme a un perfect failure detector ($\mathcal{P}$) per centralizzare il controllo dell'accesso. In questo modello il leader eletto fa da coordinatore e mette in sequenza le richieste.
 
+![Un riquadro con la scritta Mutual Exclusion, con sopra le frecce Grant, Request e Release. Sotto, tre riquadri, Perfect point2point Link, P e LE, uniti a esso dalle frecce Deliver, Send, Crash e Leader.](l07-leader-mutex-stack)
+La mutua esclusione tollerante ai guasti come modulo: oltre ai perfect link usa l'indicazione Crash di $\mathcal{P}$ e l'indicazione Leader della leader election. Nella figura le due frecce accanto a Deliver e Send puntano nel verso sbagliato: le consegne salgono dal collegamento, e gli invii scendono verso di esso.
+
 ### Come funziona l'algoritmo di mutua esclusione basato su un leader, con e senza guasti?
 
 L'algoritmo funziona così nei tre scenari principali:
@@ -135,6 +141,9 @@ for all p_j in Π do:
 
 Se $p_1$ va in crash dopo aver inviato il messaggio a $p_2$ e $p_3$, ma prima di inviarlo a $p_4, p_5, p_6$, allora $p_2$ e $p_3$ ricevono e consegnano il messaggio, mentre $p_4$, $p_5$ e $p_6$ non lo ricevono mai. I processi corretti restano in uno stato incoerente: una parte del sistema vede il broadcast, e una parte no.
 
+![Due disegni di un processo che manda frecce ad altri quattro. A sinistra, con il titolo No Failures, ogni processo ha una freccia spessa verso l'alto. A destra, con il titolo Crash Failures, il mittente è coperto da uno scoppio rosso, una delle sue frecce finisce in un piccolo scoppio, un processo non riceve niente, e accanto al gruppo c'è un punto interrogativo rosso.](l07-broadcast-crash)
+Un broadcast scritto come un ciclo di invii. A sinistra, senza guasti: ogni processo riceve il messaggio e lo consegna (le frecce spesse). A destra, il mittente va in crash a metà del ciclo: alcuni processi ricevono il messaggio e altri no.
+
 ### Qual è la specifica del best-effort broadcast (BEB)?
 
 Il best-effort broadcast è la primitiva di base per comunicare da uno a molti: la sua garanzia di consegna vale solo se il mittente resta corretto.
@@ -148,6 +157,9 @@ Il best-effort broadcast è la primitiva di base per comunicare da uno a molti: 
   - **BEB3 (no creation):** se un processo consegna un messaggio $m$ con mittente $p$, allora $m$ è stato inviato in broadcast in precedenza da $p$.
 
 ### Come si realizza il best-effort broadcast con i perfect point-to-point link?
+
+![Due riquadri impilati: BEB sopra Perfect Point-to-point Link. Sopra il primo riquadro le frecce BEB_Broadcast (m) che entra e BEB_Deliver(m) che esce; fra i riquadri le frecce pp2pSend (m) che scende e pp2pDeliver(m) che sale.](l07-beb-stack)
+Il best-effort broadcast come modulo sopra i perfect point-to-point link: un broadcast diventa un invio per ogni processo, e ogni consegna del collegamento diventa una consegna del broadcast.
 
 L'algoritmo, detto Basic Broadcast, funziona in un sistema asincrono con perfect link e guasti di tipo crash (il modello fail-silent):
 
@@ -176,6 +188,9 @@ Upon event < pl, Deliver | p_j, [DATA, s, m] > do:
 - **No creation:** segue direttamente dalla proprietà di no creation di `pl`.
 - **Limite in presenza di guasti:** BEB garantisce la consegna di un messaggio solo finché il mittente non si guasta. Se il mittente $p$ va in crash a metà del ciclo, i processi possono non essere d'accordo sul consegnare o no il messaggio.
 
+![Quattro linee di processo. Il primo processo fa il broadcast di m1, e una freccia spessa con la scritta m1 ne segna la consegna su tutte e quattro le linee. Il quarto processo fa il broadcast di m2: frecce spesse con la scritta m2 compaiono sulla quarta, sulla seconda e sulla prima linea, la copia verso la terza linea finisce in un piccolo scoppio, e la quarta linea finisce in uno scoppio grande.](l07-beb-disagreement)
+Quattro processi, dall'alto in basso, e due broadcast; una freccia spessa è una consegna. Il primo processo fa il broadcast di $m_1$ e resta vivo: tutti lo consegnano. Il quarto fa il broadcast di $m_2$ e va in crash mentre invia: i primi due processi consegnano $m_2$, il terzo non lo riceve mai.
+
 Questo è un male perché i processi non hanno una vista comune dei messaggi inviati dai processi guasti. In una chat distribuita, per esempio, un messaggio di un client che va in crash potrebbe arrivare solo a una parte dei processi. Si vorrebbe un accordo sull'insieme dei messaggi consegnati, almeno fra i processi corretti: tutti i corretti o nessuno.
 
 ## Reliable broadcast regolare (RB)
@@ -195,9 +210,15 @@ Il reliable broadcast ha gli stessi eventi di BEB (`< rb, Broadcast | m >` e `< 
 
 RB2 e RB3 sono le stesse di BEB. RB1 parla solo del mittente, ma insieme a RB4 restituisce la validity di BEB: se un processo corretto invia $m$ in broadcast, consegna $m$, e allora ogni processo corretto consegna $m$. L'agreement è la proprietà nuova, ed è una proprietà di liveness.
 
+![Due esecuzioni con tre processi; le frecce spesse colorate sono consegne e le doppie frecce sottili sono broadcast. Nella prima, dentro una cornice, p1 consegna i messaggi arancione, azzurro, viola e verde e va in crash; p2 consegna viola, verde (cerchiato in rosso), arancione e azzurro; p3 consegna azzurro, arancione e viola. Una nota dice: satisfies BEB but not RB, violation of the agreement property. Nella seconda p1 consegna azzurro e verde e va in crash; p2 consegna arancione e azzurro; p3 consegna azzurro e arancione. Una nota dice: satisfies RB.](l07-beb-vs-rb)
+Due esecuzioni con tre processi; una freccia spessa è la consegna del messaggio di quel colore, una doppia freccia sottile il suo broadcast, e lo scoppio un crash. Sopra: $p_1$ fa il broadcast del messaggio verde e va in crash; $p_2$ lo consegna (cerchiato) e $p_3$ mai. Il best-effort broadcast lo ammette, il reliable broadcast no: due processi corretti sono in disaccordo. Sotto: solo $p_1$, che è guasto, consegna il messaggio verde, quindi l'agreement vale.
+
 ### Come si realizza il Lazy Reliable Broadcast in un sistema fail-stop (con $\mathcal{P}$)?
 
 L'algoritmo **Lazy Reliable Broadcast** funziona nel modello fail-stop, usando il best-effort broadcast (`beb`) e un perfect failure detector (`p`). Si chiama "lazy" (pigro) perché ritrasmette solo quando serve: un processo fa da ripetitore per un messaggio solo se rileva che il mittente originale è andato in crash.
+
+![Un riquadro con la scritta RB sopra due riquadri, BEB e Perfect FD P. Sopra RB le frecce RB_Broadcast che entra e RB_Deliver che esce; fra RB e BEB le frecce BEB_Broadcast (m) che scende e BEB_Deliver che sale; una freccia con la scritta Crash (pi) va da Perfect FD in su verso RB.](l07-lazy-rb-stack)
+Il Lazy Reliable Broadcast come modulo: usa il best-effort broadcast per inviare, e l'indicazione Crash di $\mathcal{P}$ per decidere quando ripetere.
 
 ``` Lazy Reliable Broadcast (fail-stop)
 Module: LazyReliableBroadcast (instance rb)
@@ -238,6 +259,9 @@ Upon event < p, Crash | p_k > do:
   - Caso 2, $s$ va in crash e $p$ rileva il crash prima di consegnare $m$: quando $p$ consegna $m$ vale $s \notin \mathit{correct}$, quindi $p$ ripete $m$ nel suo handler di consegna. Poiché $p$ è corretto, per la validity di BEB il messaggio ripetuto arriva a $q$, che consegna $m$, assurdo.
   - Caso 3, $s$ va in crash e $p$ rileva il crash dopo aver consegnato $m$: per la strong completeness, $\mathcal{P}$ prima o poi segnala $\text{Crash}(s)$ su $p$. In quel momento $m \in \mathit{from}[s]$, quindi l'handler del crash di $p$ ripete $m$ con `BEB.Broadcast`. Per la validity di BEB il messaggio ripetuto arriva a $q$, che consegna $m$, assurdo. Quindi l'agreement vale.
 
+![Sei linee di processo, p0, p1, p2, p3, p5 e p6. p3 invia m e la sua linea finisce con una stella; una freccia raggiunge p2. Sopra la linea di p2 la scritta FD Crash p3 viene prima dell'arrivo; poi una freccia spessa con la scritta m e tre frecce che partono da p2 verso gli altri processi, con la scritta Check original sender p3 is dead: Re-broadcast.](l07-lazy-rb-run)
+Un'esecuzione del Lazy Reliable Broadcast con sei processi. $p_3$ fa il broadcast di $m$ e va subito in crash (la stella): parte solo la copia per $p_2$. Quando arriva, $p_2$ è già stato avvisato del crash dal failure detector (FD), quindi consegna $m$ (la freccia spessa) e lo ripete a tutti. È il caso 2 della dimostrazione.
+
 **Che cosa garantisce il reliable broadcast e che cosa no.** Sia $\mathit{DELMSG}(p)$ l'insieme dei messaggi consegnati da $p$. Con il reliable broadcast due processi corretti qualunque $p$ e $p'$ hanno $\mathit{DELMSG}(p) = \mathit{DELMSG}(p')$. Non c'è invece alcuna relazione fra gli insiemi di due processi guasti, né fra l'insieme di un processo corretto e quello di uno guasto. E non c'è alcuna garanzia sull'ordine in cui i messaggi vengono consegnati.
 
 **Complessità del Lazy Reliable Broadcast.** Il tempo si misura in ritardi di messaggio (passi di comunicazione): si fa finta che ogni messaggio impieghi un'unità di tempo per essere consegnato. Questa ipotesi serve solo a valutare le prestazioni, mai la correttezza.
@@ -249,9 +273,15 @@ Upon event < p, Crash | p_k > do:
   - **Caso migliore:** 1 ritardo di messaggio.
   - **Caso peggiore:** $O(N)$ ritardi di messaggio. Succede con una catena di crash: $s = p_1$ invia $m$ solo a $p_2$ e va in crash; $p_2$ consegna $m$, invia $m$ solo a $p_3$ e va in crash; $p_3$ consegna $m$, invia $m$ solo a $p_4$ e va in crash, e così via, creando una catena di $N-1$ passaggi.
 
+![Sei linee di processo, p0, p1, p2, p3, p5 e p6, attraversate da linee verticali punteggiate che segnano cinque intervalli con la scritta 1 unit. p6 invia m a p5 e finisce con una stella. p5, dopo la scritta Crash p6, invia m a p3 e finisce con una stella. Allo stesso modo p3 invia m a p2, p2 a p1 e p1 a p0, e ognuno finisce con una stella.](l07-lazy-rb-chain)
+Il caso peggiore per la latenza: una catena di crash. $p_6$ fa il broadcast di $m$ e va in crash, e lo riceve solo $p_5$; $p_5$ viene a sapere del crash di $p_6$, ripete $m$ e va in crash a sua volta, e lo riceve solo $p_3$; e così via fino a $p_0$. Ogni salto costa un'unità di tempo, quindi l'ultimo processo consegna $m$ dopo un numero di passi proporzionale al numero dei processi.
+
 ### Come si realizza l'Eager Reliable Broadcast in un sistema fail-silent (senza $\mathcal{P}$)?
 
 In un sistema asincrono senza failure detector i crash non si possono rilevare, quindi le ripetizioni non si possono far scattare in modo pigro. Si usa invece l'**Eager Reliable Broadcast**, in cui ogni processo ripete un messaggio senza condizioni la prima volta che lo consegna.
+
+![Due riquadri impilati: RB sopra BEB. Sopra RB le frecce RB_Broadcast che entra e RB_Deliver(m) che esce; fra i riquadri le frecce BEB_Broadcast (m) che scende e BEB_Deliver(m) che sale.](l07-eager-rb-stack)
+L'Eager Reliable Broadcast come modulo: gli basta il best-effort broadcast, senza failure detector.
 
 ``` Eager Reliable Broadcast (fail-silent)
 Module: EagerReliableBroadcast (instance erb)

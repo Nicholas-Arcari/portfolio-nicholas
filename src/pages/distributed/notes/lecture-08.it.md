@@ -37,6 +37,9 @@ Si consideri un sistema di tre processi $\Pi = \{p_1, p_2, p_3\}$ in cui $p_1$ �
 - **Esecuzione 4:** $p_1$ (guasto) consegna $\{m_{\text{orange}}, m_{\text{blue}}, m_{\text{purple}}, m_{\text{yellow}}\}$ e va in crash. I processi corretti $p_2$ e $p_3$ consegnano entrambi $\{m_{\text{purple}}, m_{\text{orange}}, m_{\text{blue}}\}$.
   - **Classificazione: reliable broadcast regolare (RB), ma non URB**, e solo se $m_{\text{yellow}}$ è stato inviato in broadcast dal processo guasto $p_1$. I due processi corretti consegnano lo stesso insieme, quindi l'agreement regolare vale, ma il processo guasto ha consegnato un messaggio che nessun processo corretto consegna, quindi l'uniform agreement è violato. Anche qui, se $m_{\text{yellow}}$ fosse stato inviato da un processo corretto, sarebbe violata la validity.
 
+![Quattro esecuzioni con tre processi, da R1 a R4; le frecce spesse colorate sono consegne e p1 finisce sempre in uno scoppio rosso. R1: p1 consegna arancione, azzurro, viola; p2 viola, arancione, azzurro; p3 viola, azzurro, arancione. Verdetto: URB. R2: p1 consegna giallo, arancione, azzurro, viola; p2 viola, arancione, azzurro; p3 viola, azzurro, arancione, giallo. Verdetto: BEB se il messaggio giallo è inviato da p1, non corretta altrimenti. R3: p1 consegna arancione, azzurro, viola; p2 viola, giallo, arancione, azzurro; p3 viola, azzurro, arancione, giallo. Verdetto: URB. R4: p1 consegna arancione, azzurro, viola, giallo; p2 viola, arancione, azzurro; p3 viola, azzurro, arancione. Verdetto: RB se il messaggio giallo è inviato da p1, non corretta altrimenti.](l08-executions)
+Le quattro esecuzioni come sono disegnate nelle slide (da R1 a R4), ciascuna con il suo verdetto sotto. Una freccia spessa è la consegna del messaggio di quel colore, e lo scoppio è il crash di $p_1$.
+
 ## All-Ack uniform reliable broadcast (modello fail-stop, con un perfect failure detector)
 
 ### Perché nell'uniform reliable broadcast un processo non può consegnare un messaggio appena lo riceve?
@@ -44,6 +47,9 @@ Si consideri un sistema di tre processi $\Pi = \{p_1, p_2, p_3\}$ in cui $p_1$ �
 Nel best-effort broadcast o nel reliable broadcast regolare un processo può consegnare un messaggio $m$ all'applicazione appena lo riceve dalla rete. Nell'uniform reliable broadcast questo non è permesso. Se un processo $p$ consegna $m$ subito e va in crash un attimo dopo, $p$ ha consegnato $m$ mentre nessun altro processo può averlo ricevuto: è una violazione diretta dell'uniform agreement. Perciò URB separa il momento in cui un messaggio è ricevuto e ripetuto dal momento in cui è consegnato all'applicazione. Un processo deve tenere $m$ in un insieme `pending` e aspettare di avere le conferme (acknowledgment) che dimostrano che anche tutti i processi corretti hanno ricevuto e ripetuto $m$.
 
 ### Com'è strutturato l'algoritmo All-Ack di uniform reliable broadcast nel modello fail-stop?
+
+![Un riquadro con la scritta URB sopra due riquadri, BEB e Perfect FD P. Sopra URB le frecce URB_Broadcast (m) che entra e URB_Deliver(m) che esce; fra URB e BEB le frecce BEB_Broadcast (m) che scende e BEB_Deliver(m) che sale; una freccia con la scritta Crash (pi) va da Perfect FD in su verso URB.](l08-all-ack-stack)
+L'All-Ack uniform reliable broadcast come modulo. Come il Lazy Reliable Broadcast usa il best-effort broadcast e l'indicazione Crash di $\mathcal{P}$, ma consegna un messaggio solo quando tutti i processi che considera ancora corretti hanno dato il loro ack.
 
 L'algoritmo All-Ack URB funziona nel modello fail-stop, usando un modulo di best-effort broadcast (`beb`) e un perfect failure detector (`P`). Mantiene quattro variabili locali:
 
@@ -107,6 +113,9 @@ upon event exists (s, m) ∈ pending do
 - **No creation (URB3):** un messaggio $m$ è messo in `pending` e consegnato solo se è stato ricevuto con `bebDeliver` come `[DATA, s, m]`. Per la proprietà di no creation di BEB, $m$ deve essere stato inviato in broadcast da $s$.
 - **Uniform agreement (URB4):** per assurdo. Si supponga che un processo $p$ (corretto o guasto) consegni $m$, ma che un processo corretto $p_c$ non consegni mai $m$. Poiché $p$ consegna $m$, la guardia `correct ⊆ ack[m]` era vera sul processo $p$ al momento della consegna. Poiché $p_c$ è un processo corretto, $p_c \in \mathit{correct}$ in ogni istante (per la strong accuracy, un perfect failure detector non rileva mai un processo corretto). Quindi $p_c \in \mathit{ack}[m]$ sul processo $p$. Questo implica che $p_c$ ha eseguito in precedenza `< beb, Broadcast | [DATA, s, m] >`, cioè che $p_c$ ha visto $m$. Ma un processo corretto che vede un messaggio prima o poi lo consegna, come mostrato per la validity: $p_c$ consegna $m$, contro l'ipotesi.
 
+![Sei linee di processo, p0, p1, p2, p3, p5 e p6. p3 invia m e finisce con una stella. p5 riceve m, mostra una freccia spessa con la scritta m, e più tardi finisce con una stella. Sulla linea di p6 una freccia spessa con la scritta m è barrata in rosso.](l08-all-ack-agreement)
+La situazione che la dimostrazione esclude. $p_3$ fa il broadcast di $m$ e va in crash; $p_5$ consegna $m$ (la freccia spessa) e poi va in crash anche lui; il processo corretto $p_6$ non lo consegna mai (la freccia barrata). Per consegnare senza l'ack di $p_6$, a $p_5$ servirebbe che il suo failure detector dichiarasse $p_6$ in crash, cosa che la strong accuracy vieta.
+
 ### Qual è la complessità dell'algoritmo All-Ack URB in messaggi e in ritardi?
 
 - **Complessità in messaggi:**
@@ -133,9 +142,15 @@ Un **quorum** $Q$ in un sistema di $n$ processi è un qualunque sottoinsieme di 
 - **Dimostrazione:** sia $n$ il numero totale di processi. Ogni quorum contiene almeno $\lfloor n/2 \rfloor + 1$ processi. La somma delle dimensioni di due quorum è $|Q_1| + |Q_2| \ge 2(\lfloor n/2 \rfloor + 1) > n$. Se i due quorum non si intersecassero, conterrebbero più di $n$ processi distinti: per il principio dei cassetti, $Q_1$ e $Q_2$ devono avere almeno un processo in comune.
 - **Conseguenza per la tolleranza ai guasti:** sotto l'ipotesi $f < n/2$, l'insieme dei processi corretti di qualunque esecuzione è esso stesso un quorum $Q_{\text{correct}}$. Quindi qualunque quorum $Q_{\text{ack}}$ di conferme raccolto da un processo interseca $Q_{\text{correct}}$ in almeno un processo $p_{\text{intersect}} \in Q_{\text{ack}} \cap Q_{\text{correct}}$. Questo garantisce che qualunque maggioranza di ACK contiene almeno un processo corretto, anche se nessuno sa quali processi sono corretti.
 
+![Sei processi numerati, da 0 a 5, disegnati due volte. Sopra, una cornice tratteggiata con la scritta Quorum 1 racchiude i processi 2, 3, 4 e 5. Sotto, i processi 0 e 2 sono rossi, con la scritta Faulty, e i processi 1, 3, 4 e 5 sono verdi, con la scritta Correct.](l08-quorum)
+I quorum in un sistema di sei processi. Sopra: quattro processi sono una maggioranza, quindi un quorum. Sotto: con due processi guasti (rossi) e quattro corretti (verdi), quattro processi qualsiasi ne comprendono almeno uno verde, quali che siano.
+
 Ne seguono le due idee dell'algoritmo. Prima: se so che un processo corretto ha visto un messaggio, posso consegnarlo in sicurezza. Seconda: se un quorum di processi ha visto un messaggio, almeno uno di loro è corretto, quindi il messaggio si può consegnare in sicurezza.
 
 ### Come si realizza l'algoritmo Majority-Ack URB?
+
+![Due riquadri impilati: URB sopra BEB. Sopra URB le frecce URB_Broadcast (m) che entra e URB_Deliver(m) che esce; fra i riquadri le frecce BEB_Broadcast (m) che scende e BEB_Deliver(m) che sale.](l08-majority-ack-stack)
+Il Majority-Ack uniform reliable broadcast come modulo: sotto ha solo il best-effort broadcast, e nessun failure detector.
 
 ``` Majority-Ack Uniform Reliable Broadcast (fail-silent, f < n/2)
 Module: MajorityAckURB (Majority-Ack Uniform Reliable Broadcast)
@@ -254,6 +269,9 @@ Si consideri un'esecuzione con 4 processi $\Pi = \{p_1, p_2, p_3, p_4\}$. Applic
 - $V(e_1) = [2, 0, 0, 0]$
 - $V(e_2) = [1, 1, 0, 0]$
 - $V(e_3) = [4, 4, 4, 3]$
+
+![Quattro linee di processo, da P1 a P4, con nove messaggi fra loro. Cinque eventi hanno un nome: e1, il secondo evento di P1; e2, il primo evento di P2, che riceve il primo messaggio di P1; e3, l'ultimo evento di P1, che riceve un messaggio da P3; e4 su P2 ed e5 su P4.](l08-vector-exercise)
+L'esecuzione dell'esercizio, dalle slide. Applicando le regole dei vector clock ai suoi eventi, uno dopo l'altro, si ottengono esattamente i tre timestamp elencati qui sopra. La figura nomina anche $e_4$ ed $e_5$, che le tre affermazioni non usano.
 
 Quali delle seguenti affermazioni sono vere?
 

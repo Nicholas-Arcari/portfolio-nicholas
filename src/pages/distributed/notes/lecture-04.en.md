@@ -4,6 +4,9 @@
 
 A FIFO (First-In, First-Out) point-to-point link is a reliable communication abstraction built directly on top of a perfect point-to-point link (PL). It guarantees that the messages sent by a process $p$ to a process $q$ are delivered at $q$ in the exact order in which they were sent by $p$.
 
+![Two stacked boxes: FIFO-Link on top of PP2P-Link (pl). Arrows Send fl and Deliver fl above the first box, arrows Send pl and Deliver pl between the two.](l04-fifo-stack)
+The FIFO link stacked on the perfect link (pl). In the figure Send fl and Deliver fl are the events of the FIFO link, written fifo in the text.
+
 The FIFO link abstraction exposes the two usual events:
 
 - **Request event:** $\langle \text{fifo}, \text{Send} \mid q, m \rangle$ - requests the transmission of message $m$ to the destination process $q$.
@@ -111,6 +114,9 @@ Because the system is asynchronous and messages travel over independent links, n
 
 From Bob's local view, the conversation looks like an unconditional order of his supervisor to make the trade immediately. Bob makes the trade, suffering a financial loss, before Alice's message $m_1$, which gives the context, finally arrives. This happens even if all the channels are FIFO links: FIFO order is fully preserved on each of the links $p_A \to p_B$, $p_M \to p_B$, and $p_S \to p_B$. FIFO links cannot prevent this anomaly, because $m_2$ and $m_4$ come from different senders. When Bob receives the message of Mike, he should know that there is something that causally generated it. To prevent such disasters, we need an ordering abstraction based on causal precedence.
 
+![On the left, under Real order of messages, four messages: Alice, If the price of Apple drops, what we do? Mike, We have to sell Apple and buy Amazon. Alice, Who will do it? Bob's supervisor, Bob will do. On the right, under Bob's local view, only the second and the fourth.](l04-chat)
+The chat as it really went (left) and as Bob sees it (right): the two questions of Alice are still in transit, so the answers of Mike and of the supervisor read like an order.
+
 ### How is Lamport's happened-before relation formally defined?
 
 Leslie Lamport (1978) formalized causal precedence in distributed systems through the happened-before relation, denoted by $\to$. Given the set $E$ of the events of the system, the relation $\to \subseteq E \times E$ is the smallest relation satisfying three rules:
@@ -119,11 +125,17 @@ Leslie Lamport (1978) formalized causal precedence in distributed systems throug
 - **Send-receive ordering (rule 2):** if the event $e_i$ is the sending ($\text{Send}$) of a message $m$ by process $p_a$, and the event $e_j$ is the receipt ($\text{Deliver}$) of the same message $m$ by process $p_b$, then: $$e_i \to e_j$$
 - **Transitivity (rule 3):** if $e_i \to e_j$ and $e_j \to e_k$, then: $$e_i \to e_k$$
 
+![Two process lines, p0 and p1. On p0 a red arrow labelled Local goes from e0 to e1. A red arrow labelled Snd-rcv goes from e1 down to e2 on p1, next to the dashed arrow of the message. On p1 a red arrow labelled Local goes from e2 to e3. A red arc labelled Transitivity goes from e1 to e3.](l04-happened-before)
+The three rules on one execution: $e_0 \to e_1$ and $e_2 \to e_3$ by local ordering, $e_1 \to e_2$ because $e_1$ sends the message (dashed) that $e_2$ receives, and $e_1 \to e_3$ by transitivity.
+
 The relation obtained in this way is a strict partial order on the events (the set of events is a poset).
 
 ### What is concurrency in the context of the happened-before relation?
 
 Two distinct events $e_i$ and $e_j$ are concurrent, written $e_i \parallel e_j$, if neither of them causally precedes the other: $$e_i \parallel e_j \iff \neg(e_i \to e_j) \land \neg(e_j \to e_i)$$ Hence, for any two distinct events of an execution, exactly one of the following holds: $e_i \to e_j$, $e_j \to e_i$, or $e_i \parallel e_j$. Concurrent events are independent actions: no information available at $e_i$ has reached $e_j$, and vice versa. In an asynchronous execution, concurrent events can occur in any relative order in physical time without changing the outcome of the computation.
+
+![The same two process lines with the events e0, e1 on p0 and e2, e3 on p1, joined by the red arrows Local and Snd-rcv. A new event e4 on p0, after e1, is joined to e3 by a green double arrow labelled Concurrent.](l04-concurrent)
+The same execution with one more event: $e_4$ follows $e_1$ on $p_0$, but no chain of arrows joins it to $e_3$ in either direction, so $e_4 \parallel e_3$.
 
 ## Lamport scalar logical clocks
 
@@ -137,6 +149,9 @@ Each process $p_i$ maintains a local integer counter $L_i$, initially $0$. The a
 - **Receive event rule:** upon receiving a message $m$ with attached timestamp $L_m$, process $p_i$ sets its local clock to the maximum of its current value and $L_m$, and then increments the result by $1$ before timestamping the receive event: $$L_i := \max(L_i, L_m) + 1$$
 
 The first rule makes the timestamp grow by one with respect to the previous event of the same process; the second makes the timestamp of a receive event grow by at least one with respect to the corresponding send event. Together they guarantee the clock consistency condition along every causal path.
+
+![Three process lines, p1, p2 and p3, with five, four and five events and seven messages between them. In red, the value of the logical clock at each event: 1, 2, 6, 7, 8 on p1; 2, 3, 7, 9 on p2; 1, 4, 5, 6, 8 on p3. A green curve passes through the first event of p3, the second, third and fourth of p1 and the last of p3.](l04-scalar-example)
+Scalar clocks on an execution of three processes; the events of $p_i$ are $e_i^1, e_i^2, \dots$ and the value of the clock at each event is in red. The green curve follows a causal chain, and along it the timestamps grow: 1, 2, 6, 7, 8. But $e_1^1$ and $e_3^1$ are concurrent and both have timestamp 1, while $e_2^1$ and $e_3^1$ are concurrent with timestamps 2 and 1.
 
 ### Does $L(e) < L(e')$ imply that $e \to e'$?
 
@@ -161,6 +176,9 @@ When $p_i$ generates a local event $e$, it appends $e$ to $\text{Hist}_i[i]$. Wh
 
 With these timestamps an event $e'$ causally follows an event $e$ exactly when the histories of $e'$ contain the histories of $e$: if the timestamp of $e'$ contains $e$, there is a causal path from $e$ to $e'$.
 
+![Two process lines: e0 and e2 on p0, e1, e3 and e4 on p1, with a message from e2 to e3. Above and below, the timestamp of each event written as a pair of histories: for e0, p0 has e0 and p1 nothing; for e2, p0 has e0, e2; for e1, p1 has e1; for e3, p0 has e0, e2 and p1 has e1, e3; for e4, p0 has e0, e2 and p1 has e1, e3, e4.](l04-histories)
+Timestamps as histories on an execution of two processes (the figure writes $L(e)$ for the timestamp of $e$). When $p_1$ receives the message sent at $e_2$, the history of $p_0$ carried by the message enters the timestamp of $e_3$: the timestamps of $e_3$ and $e_4$ contain $e_0$ and $e_2$, which causally precede them, while the timestamp of $e_1$ does not.
+
 ### Why can full event histories be collapsed into a simple array of integers $V_i[1 \dots n]$?
 
 In any execution, process $p_j$ generates its local events in a strict, sequential chain: $\langle e_j^1, e_j^2, e_j^3, \dots \rangle$. Process $p_j$ is the only process of the system that can append new events to its own history. Consequently, the history of $p_j$ known by any process $p_i$ is always a prefix of the local chain of events of $p_j$: $\{e_j^1, e_j^2, \dots, e_j^k\}$. Because a prefix of a sequential chain is uniquely identified by its length $k$, storing the whole set of events $\{e_j^1, \dots, e_j^k\}$ is redundant. Storing the single integer $V_i[j] = k$ preserves all the causal information: one history is a proper prefix of another exactly when it is shorter.
@@ -173,6 +191,9 @@ In any execution, process $p_j$ generates its local events in a strict, sequenti
 
 Thus $V_i[i]$ is the number of events produced by $p_i$, and $V_i[j]$, with $j \ne i$, is the number of events generated by $p_j$ that $p_i$ knows about.
 
+![The same two process lines with a vector at each event: e0 has 1, 0 and e2 has 2, 0 on p0; e1 has 0, 1, e3 has 2, 2 and e4 has 2, 3 on p1. A dashed arrow carries the message from e2 to e3.](l04-vector-two)
+The same execution with vector clocks: each history has become its length. At $e_3$ process $p_1$ takes the maximum of $[0, 1]$ and of the timestamp $[2, 0]$ of the message, then increments its own entry: $[2, 2]$. Here the processes are numbered from 0, so the first entry belongs to $p_0$.
+
 ### How are vector timestamps formally compared to establish causality or concurrency?
 
 Given two vector timestamps $V$ and $V'$ of size $n$:
@@ -182,7 +203,13 @@ Given two vector timestamps $V$ and $V'$ of size $n$:
 - **Strict vector precedence** ($V < V'$): $$V < V' \iff (V \le V') \land (V \ne V')$$
 - **Concurrency** ($V \parallel V'$): $$V \parallel V' \iff \neg(V \le V') \land \neg(V' \le V)$$
 
+![Two pairs of column vectors, V(e) and V(e'). In the first pair, 1, 2, 0 and 1, 2, 2: e precedes e'. In the second pair, 1, 2, 0 and 1, 0, 2: e and e' are concurrent.](l04-vector-compare)
+Two comparisons. Above, $[1, 2, 0] < [1, 2, 2]$: no entry decreases and one grows, so $e \to e'$ (the figure writes it with the arrow $\mapsto$). Below, $[1, 2, 0]$ and $[1, 0, 2]$: the second entry is larger in one vector and the third in the other, so $e \parallel e'$.
+
 With these comparison operators, vector clocks achieve the double implication that characterizes causal precedence exactly: $$e \to e' \iff V(e) < V(e')$$ $$e \parallel e' \iff V(e) \parallel V(e')$$
+
+![Three process lines, P1, P2 and P3, with a column vector under each event; a dash stands for zero. P1: 1,0,0 then 2,0,0 then 3,0,0 then 4,3,2. P2: 2,1,0 then 2,2,2 then 2,3,2. P3: 0,0,1 then 0,0,2 then 3,0,3. Four messages join the events. Below, two comparisons: the vector 0,0,1 is less than 4,3,2, and 4,3,2 and 3,0,3 are not comparable.](l04-vector-example)
+Vector clocks on an execution of three processes; a dash stands for 0, and the events of $P_i$ are written $e_i^1, e_i^2, \dots$ Two comparisons are worked out below the diagram: $[0, 0, 1] < [4, 3, 2]$, so $e_3^1 \to e_1^4$, while $[4, 3, 2]$ and $[3, 0, 3]$ are not comparable, so $e_1^4 \parallel e_3^3$.
 
 The two mechanisms of logical time are used to solve different problems: scalar timestamps are the tool of Lamport's mutual exclusion algorithm, vector timestamps that of causal broadcast.
 
@@ -224,6 +251,9 @@ Consider an asynchronous execution with four processes $\Pi = \{p_1, p_2, p_3, p
 - $p_2$ receives $m_1$, updating its clock to $[1,1,0,0]$, then sends a message to $p_3$, incrementing $V_2[2]$: the message carries $[1,2,0,0]$.
 - $p_4$ sends a message $m_2$ to $p_3$: this is its only event, so the message carries $[0,0,0,1]$.
 - $p_3$ receives the message of $p_2$, updating its clock to $[1,2,1,0]$, and then the message of $p_4$, reaching $[1,2,2,1]$. Finally $p_3$ sends the message $m_3$ to $p_1$, incrementing $V_3[3]$ to $3$: the timestamp on the wire is $V_{\mathit{in}} = [1, 2, 3, 1]$.
+
+![Four process lines, p1 to p4. In red, p1 sends m1 with vector 1,0,0,0 at time t0. p2 receives it, reaching 1,1,0,0, and sends a message with 1,2,0,0 to p3. p4 sends m2 with 0,0,0,1 to p3. p3 receives the two messages, reaching 1,2,1,0 and then 1,2,2,1, and in red sends m3 with 1,2,3,1 to p1, which receives it at time t5 and reaches 2,2,3,1.](l04-sniffer)
+The execution built above; each event carries the value of the vector clock right after it. In red, the two packets seen by the sniffer: $m_1$ leaves $p_1$ at $t_0$ with $[1, 0, 0, 0]$ and $m_3$ enters at $t_5$ with $[1, 2, 3, 1]$. On receiving $m_3$, $p_1$ moves to $[2, 2, 3, 1]$.
 
 ### Is such an execution unique?
 

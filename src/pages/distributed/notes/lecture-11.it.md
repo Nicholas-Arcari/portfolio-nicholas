@@ -32,6 +32,9 @@ Si consideri un'esecuzione con lo scrittore $p_0$ e i lettori $p_1, p_2, p_3$:
 4. Il lettore $p_3$, che non riceve mai l'aggiornamento, legge la sua copia locale e restituisce $\bot$, ora e per sempre.
 5. Il lettore $p_1$, che ha aggiornato la sua copia locale, legge $5$.
 
+![Quattro linee di processo, che partono ognuna dal simbolo bottom. Un riquadro Write(5) sopra la linea di p0 finisce su una stella grande, dove finisce la linea di p0. p0 fa BEBCast(5): una freccia torna su p0, una raggiunge presto p2, una raggiunge tardi p1, e quella verso p3 finisce su una stella piccola prima di arrivare alla sua linea. Frecce rosse con la scritta ACK - 5 vanno da p2 e da p1 verso p0. p1 esegue una lettura che restituisce il simbolo bottom prima di ricevere il valore, e più tardi una lettura che restituisce 5. p2 esegue due letture che restituiscono 5. p3 esegue tre letture che restituiscono il simbolo bottom.](l11-failed-write)
+L'esecuzione come è disegnata nelle slide. Lo scrittore $p_0$ va in crash (la stella grande) prima che `write(5)` ritorni, e il messaggio per $p_3$ va perso (la stella piccola). Da quel momento $p_1$ e $p_2$ leggono 5, mentre $p_3$ continua a leggere $\bot$: sono ammessi entrambi i valori, perché la scrittura fallita è concorrente con tutte queste letture. La prima lettura di $p_1$ restituisce $\bot$ solo perché il valore non gli è ancora arrivato.
+
 Questo comportamento è ammesso dalla consistenza regolare. Poiché la scrittura è fallita nel mezzo della sua esecuzione, è concorrente con tutte le letture successive, e una lettura concorrente con una scrittura può restituire sia il valore vecchio ($\bot$) sia il valore che viene scritto ($5$).
 
 ### Perché ROWA fallisce con un eventually perfect failure detector ($\diamond\mathcal{P}$)?
@@ -45,6 +48,9 @@ Si consideri lo scenario seguente in un sistema di due processi ($p_0$ è lo scr
 3. Il processo $p_0$ aggiorna $\text{correct} := \{p_0\}$, vede di aver ricevuto le conferme di tutti i processi in `correct`, e termina `write(5)` troppo presto.
 4. Dopo che `write(5)` è ritornata, $p_1$ (che è perfettamente vivo) invoca `read()`.
 5. Poiché il messaggio `[WRITE, 5]` è ancora in transito, $p_1$ legge la sua copia locale e restituisce $\bot$.
+
+![Due processi. p1 esegue write(5) e più tardi write(6). Dopo la fine di write(6), p2 esegue una lettura che restituisce 5.](l11-false-suspicion)
+Lo stesso problema come è disegnato nelle slide, con altri nomi e altri valori: lo scrittore è $p_1$, che ha già scritto 5 e ora scrive 6. Durante la seconda scrittura sospetta a torto $p_2$ e ritorna senza la sua conferma; la lettura di $p_2$ comincia dopo la fine di quella scrittura e restituisce ancora 5.
 
 Questo viola la validity del regular register: una lettura che segue una scrittura completata **deve** restituire il valore di quella scrittura (o di una successiva). Restituire $\bot$ dopo che `write(5)` è ritornata è una violazione di safety. Il problema è che l'insieme `correct` può essere sbagliato, quindi lo scrittore può ritornare da una scrittura prima di aver imposto il suo valore agli altri processi.
 
@@ -64,12 +70,18 @@ Due quorum qualunque si intersecano in almeno un processo. Quando il numero di c
 
 Questa intersezione garantisce che un lettore che contatta una maggioranza incontri sempre almeno un processo che ha visto, e memorizzato, il valore dell'ultima scrittura completata.
 
+![Dieci cerchi su due righe. Una cornice tratteggiata arancione con la scritta Write racchiude P1, P2, P3 nella prima riga e P4, P5, P6 nella seconda. Una cornice tratteggiata blu con la scritta Read racchiude P3, P6 e i quattro cerchi a destra, con le scritte P6, P9, P8 e P10. P3 e P6 stanno dentro entrambe le cornici. Una freccia indica P3 con la scritta: Quorums intersect! I will see your write.](l11-quorum-intersection)
+Dieci processi e due quorum di sei: quello che ha confermato una scrittura (la cornice arancione) e quello che risponde a una lettura (la cornice blu). Comunque siano fatti i due quorum, hanno almeno un processo in comune, qui due, e quel processo ha visto la scrittura. Nella slide due cerchi portano la scritta P6: quello a destra sta per P7.
+
 ### Perché leggere la copia locale non basta più, e perché servono i timestamp?
 
 La scrittura comincia come in ROWA: lo scrittore invia il valore in broadcast, e ogni processo che lo riceve lo memorizza e invia una conferma. Poiché i crash non si possono rilevare, però, lo scrittore non può aspettare tutti: ritorna appena ha le conferme di una maggioranza. Questo cambia due cose.
 
 - **La lettura non può essere locale.** Quando la scrittura ritorna, i processi fuori dalla maggioranza che l'ha confermata possono non aver ancora ricevuto il valore, perché i loro messaggi sono lenti. Se uno di loro leggesse la sua copia locale, restituirebbe il valore vecchio dopo la fine della scrittura, e questo non è regolare. Quindi anche il lettore deve chiedere: invia una richiesta in broadcast, e aspetta i valori memorizzati da una maggioranza di processi. Per la proprietà di intersezione, almeno una delle risposte arriva da un processo che ha visto l'ultima scrittura completata.
 - **Al lettore serve un modo per scegliere.** Si supponga che lo scrittore scriva $1$ e poi $2$, e che la seconda scrittura sia confermata da una maggioranza diversa. Un lettore può allora trovare fra le risposte tutti e due i valori, e deve poter dire quale dei due è il più recente. Per questo lo scrittore attacca un **timestamp** (un numero di sequenza) a ogni valore che scrive, e il lettore restituisce il valore con il timestamp più alto fra quelli che ha ricevuto.
+
+![Due copie della stessa immagine con dieci cerchi su due righe. Nella prima riga i primi tre cerchi contengono 1, il quarto porta la scritta P6 e il quinto contiene 2; nella seconda riga tutti e cinque contengono 2. Una cornice tratteggiata arancione con la scritta Write value 1 racchiude i tre cerchi di sinistra di entrambe le righe. Cornici tratteggiate verdi con la scritta Write value 2 racchiudono tutta la seconda riga e l'ultimo cerchio della prima. Nella seconda copia una cornice tratteggiata magenta con la scritta Read= 1 or 2? racchiude i tre cerchi di sinistra di entrambe le righe.](l11-two-writes-read)
+Dieci processi dopo due scritture. Sopra: la scrittura di 1 è stata confermata dai sei processi di sinistra (la cornice arancione), la scrittura di 2 dai cinque della seconda riga e dall'ultimo della prima (le cornici verdi); ogni cerchio mostra il valore che il processo ha alla fine. Sotto: una lettura che riceve le risposte dei sei processi di sinistra (la cornice magenta) trova tre volte 1 e tre volte 2. I valori da soli non dicono quale sia il più recente.
 
 La maggioranza che risponde si chiama insieme dei **testimoni** del valore, e può essere diversa per ogni operazione. L'algoritmo si chiama Majority Voting perché i processi di una maggioranza, per così dire, votano per il valore del registro.
 
@@ -134,6 +146,9 @@ upon event < pl, Deliver | q, [VALUE, r, ts', v'] > such that r = rid do
 
 L'identificatore `rid` fa per le letture ciò che `wts` fa per le scritture. Senza di lui, le risposte in ritardo a una vecchia lettura potrebbero essere contate fra le risposte a una lettura nuova, che potrebbe allora ritornare senza aver sentito una maggioranza fresca.
 
+![Tre linee di processo, p1, p2 e p3. Su p1 una prima operazione fra le lettere I e R, con un cerchio v=5, sn=1; cerchi v=5, sn=1 anche su p2 e su p3. Un'ellisse punteggiata arancione con la scritta Write Quorum write(5) racchiude i cerchi di p1 e p2. Su p1 una seconda operazione fra I e R, con un cerchio v=6, sn=2; una seconda ellisse punteggiata arancione con la scritta Write Quorum write(6) arriva a un cerchio v=6, sn=2 su p3. Su p2 un'operazione fra I e R con un cerchio verde v=5, sn=1; un'ellisse punteggiata verde con la scritta Read Quorum, con una lettura che restituisce 5, racchiude i cerchi v=5, sn=1 di p2 e p3 ed è unita a quell'operazione da una linea.](l11-majority-scenario)
+Un'esecuzione con tre processi, come è disegnata nelle slide: $p_1$ è lo scrittore, I segna l'invocazione di un'operazione e R il suo ritorno, e sn è il timestamp. La prima scrittura memorizza la coppia (timestamp, valore) $(1, 5)$ e ritorna con le conferme di $p_1$ e $p_2$ (l'ellisse punteggiata). La seconda memorizza $(2, 6)$ e ritorna con quelle di $p_1$ e $p_3$. Nel frattempo $p_2$ legge: la maggioranza che risponde, $p_2$ e $p_3$, ha ancora $(1, 5)$, quindi la lettura restituisce 5, cosa ammessa perché la lettura è concorrente con la seconda scrittura.
+
 ### Quali sono la complessità in messaggi, la complessità in passi e la resilienza dell'algoritmo Majority Voting?
 
 - **Scrittura, messaggi:** al più $2N$ messaggi ($N$ per il broadcast più $N$ conferme).
@@ -167,6 +182,9 @@ Le tre condizioni di consistenza del corso sono:
   - ogni lettura restituisce il valore della scrittura più recente che la precede in $G$ (il valore iniziale, se non ce n'è nessuna).
 - **Linearizability (atomic consistency):** un'esecuzione è linearizzabile (atomica) se ogni operazione $O$ sembra avere effetto in modo istantaneo in un qualche momento fra la sua invocazione e il suo ritorno, cioè dentro l'intervallo $[\text{inv}(O), \text{ret}(O)]$. Questo momento è il **punto di linearizzazione** dell'operazione. Le operazioni, prese nell'ordine dei loro punti di linearizzazione, devono formare un'esecuzione sequenziale corretta: ogni lettura restituisce il valore dell'ultima scrittura il cui punto di linearizzazione viene prima del suo.
 
+![Tre linee di processo sopra un asse con la scritta Global time. Su p0 un riquadro Write(5). Su p1 tre letture in sequenza: le prime due restituiscono il simbolo bottom, la terza restituisce 5. Su p2 una lettura che restituisce il simbolo bottom e si sovrappone alla fine della scrittura. Da ogni riquadro una freccia verticale dello stesso colore scende fino all'asse: nell'ordine, le frecce delle prime due letture di p1 e della lettura di p2, segnate ognuna con il simbolo bottom, poi la freccia della scrittura, segnata con 5, poi la freccia della terza lettura di p1, segnata con 5.](l11-linearization-points)
+Un'esecuzione linearizzabile: $p_0$ scrive 5, $p_1$ esegue tre letture e $p_2$ una. Ogni freccia colorata segna il punto di linearizzazione di un'operazione, dentro il suo intervallo, e lo riporta in basso sull'asse del tempo globale. Lette in quell'ordine, le operazioni formano un'esecuzione sequenziale corretta: tre letture restituiscono $\bot$, poi viene la scrittura, poi una lettura restituisce 5.
+
 La sequenza $G$ della sequential consistency è fittizia: non deve rispettare l'ordine in cui le operazioni di processi diversi avvengono nel tempo reale. Basta che esista. La sequential consistency dà a ogni processo l'illusione di usare una memoria unica, a cui si accede un'operazione alla volta: un processo che vede solo il registro non può distinguere un'esecuzione sequenzialmente consistente da una in cui gli accessi sono davvero serializzati con un lock, anche se nessuno prende alcun lock.
 
 ### Quali relazioni ci sono fra consistenza regolare, sequenziale e atomica?
@@ -179,6 +197,9 @@ La sequenza $G$ della sequential consistency è fittizia: non deve rispettare l'
 
 Quindi la consistenza atomica è la più forte delle tre: implica entrambe le altre, mentre le altre due non si implicano a vicenda, e nessuna delle due implica quella atomica.
 
+![Tre riquadri. In alto, Atomic consistency / (Linearizability). In basso, Sequential consistency a sinistra e Regular a destra. Due frecce con la scritta Implies vanno dal riquadro in alto a ciascuno dei due in basso. Fra i due riquadri in basso una doppia freccia tagliata da una barra.](l11-consistency-relations)
+Le relazioni fra le tre condizioni: la consistenza atomica implica entrambe le altre, mentre la consistenza sequenziale e quella regolare non sono confrontabili (la doppia freccia barrata).
+
 ### Perché regular consistency e sequential consistency non sono confrontabili?
 
 - **Un'esecuzione sequenzialmente consistente ma non regolare:** il processo $p_1$ scrive $5$. Dopo che la scrittura si è completata, il processo $p_2$ legge e ottiene $\bot$; un terzo processo $p_3$ legge $5$. L'esecuzione non è regolare, perché la lettura di $p_2$ non è concorrente con la scrittura e dovrebbe restituire $5$. È però sequenzialmente consistente: nella sequenza globale `read() → ⊥`, `write(5)`, `read() → 5` ogni lettura restituisce il valore giusto, e nessun ordine locale è violato, perché le tre operazioni appartengono a tre processi diversi. La sequenza è diversa da ciò che è avvenuto nel tempo reale, ma questo è ammesso.
@@ -187,6 +208,9 @@ Quindi la consistenza atomica è la più forte delle tre: implica entrambe le al
   - `read() → 5`, `write(5)`, `read() → ⊥`: la prima lettura non può restituire $5$ prima della scrittura, e la seconda non può restituire $\bot$ dopo.
   - `read() → 5`, `read() → ⊥`, `write(5)`: la prima lettura non può restituire $5$ prima della scrittura.
 
+![Due diagrammi. Nel primo, tre linee del tempo: sulla prima un riquadro Write(5) segnato con il numero 2; sulla seconda una lettura che restituisce il simbolo bottom, che comincia dopo la fine della scrittura ed è segnata con il numero 1; sulla terza un riquadro Read()=5, che si sovrappone all'inizio della scrittura ed è segnato con il numero 3. Nel secondo, due linee del tempo: su p0 un riquadro Write(5); su p1 una lettura che restituisce 5 e si sovrappone all'inizio della scrittura, seguita da una lettura che restituisce il simbolo bottom e si sovrappone alla sua fine.](l11-not-comparable)
+Le due esecuzioni. Sopra, quella sequenzialmente consistente ma non regolare: i numeri danno la posizione di ogni operazione nella sequenza globale, dove la lettura che restituisce $\bot$ viene per prima anche se nel tempo reale comincia dopo la fine della scrittura. Sotto, quella regolare ma non sequenzialmente consistente: entrambe le letture di $p_1$ si sovrappongono alla scrittura di $p_0$, e restituiscono prima 5 e poi $\bot$.
+
 ### Perché la consistenza atomica è strettamente più forte delle altre due?
 
 Ci sono esecuzioni che sono sia regolari sia sequenzialmente consistenti, e tuttavia non atomiche. Il processo $p_0$ scrive $5$. Il processo $p_1$ esegue tre letture in sequenza, che restituiscono $\bot$, $5$ e $5$; le prime due sono concorrenti con la scrittura. Il processo $p_2$ esegue una lettura, che comincia dopo la fine della seconda lettura di $p_1$, mentre la scrittura è ancora in corso, e che restituisce $\bot$.
@@ -194,6 +218,9 @@ Ci sono esecuzioni che sono sia regolari sia sequenzialmente consistenti, e tutt
 - **Regolare:** sì. La lettura di $p_2$ è concorrente con la scrittura, quindi può restituire $\bot$.
 - **Sequenzialmente consistente:** sì, con la sequenza globale in cui $p_2$ legge $\bot$, $p_1$ legge $\bot$, $p_0$ scrive $5$, e $p_1$ legge $5$ due volte.
 - **Atomica:** no. La seconda lettura di $p_1$ ha restituito $5$, quindi il punto di linearizzazione della scrittura viene prima della fine di quella lettura. La lettura di $p_2$ comincia dopo: il suo punto di linearizzazione viene dopo quello della scrittura, e dovrebbe restituire $5$.
+
+![Tre linee di processo. Su p0 un riquadro Write(5). Su p1 tre letture in sequenza: la prima restituisce il simbolo bottom, la seconda e la terza restituiscono 5; le prime due si sovrappongono alla scrittura. Su p2 una lettura che restituisce il simbolo bottom: comincia dopo la fine della seconda lettura di p1 e prima della fine della scrittura. Due linee verticali segnano l'inizio della scrittura e la fine della seconda lettura di p1, con la scritta: The lin. point of Write(5) should be between this two instants of time (since p1 sees the value in the second read). Una freccia indica la lettura di p2 con la scritta: This implies that p2 has to see 5! Not linearizable.](l11-not-atomic)
+L'esecuzione come è disegnata nelle slide. La seconda lettura di $p_1$ restituisce 5, quindi il punto di linearizzazione della scrittura cade fra l'invocazione della scrittura e la fine di quella lettura (le due linee verticali). La lettura di $p_2$ comincia dopo la seconda linea: il suo punto di linearizzazione viene dopo quello della scrittura, e dovrebbe restituire 5, non $\bot$.
 
 ## Composizionalità delle condizioni di consistenza
 
@@ -216,6 +243,9 @@ Si consideri il controesempio classico con due registri ($X$, $Y$) e due process
 
 - Il processo $p_0$ esegue `write_X(5)`, poi `write_X(8)`, poi `read_Y() → 8`.
 - Il processo $p_1$ esegue `write_Y(8)`, poi `write_Y(5)`, poi `read_X() → 5`.
+
+![Due linee del tempo. Sulla prima, nell'ordine: Write(5) on X, Write(8) on X, Read(Y)=8. Sulla seconda, nell'ordine: Write(8) on Y, Write(5) on Y, Read(X)=5. Le operazioni delle due linee sono disegnate una sopra l'altra.](l11-not-compositional)
+L'esecuzione con entrambi i registri: $p_0$ sulla prima linea e $p_1$ sulla seconda, ognuno con le sue tre operazioni in ordine.
 
 Prendendo i registri uno alla volta:
 
@@ -247,6 +277,9 @@ p2: --------------------------------------------------------------[ read5 ]-----
 p3: ---------------[      read2      ]-------[  read3   ]----------------------->
 p4: ----------------------[ read1 ]------------[        read4         ]--------->
 ```
+
+![Quattro linee del tempo. Su P1: write(1), write(2) e write(3), che finisce su una stella. Su P2: read5, dopo la stella. Su P3: read2, che comincia durante write(1) e finisce durante write(2), e read3, che comincia verso la fine di write(2) e finisce durante write(3). Su P4: read1, che comincia dopo write(1) e finisce durante write(2), dentro read2, e read4, che comincia fra write(2) e write(3) e finisce dopo la stella, dopo l'inizio di read5.](l11-exercise-execution)
+La stessa esecuzione come è disegnata nelle slide, dove i processi sono scritti P1, P2, P3 e P4; la stella segna il crash dello scrittore durante `write(3)`.
 
 Una parentesi quadra segna l'invocazione o il ritorno di un'operazione, e `X` segna il crash dello scrittore. In particolare:
 

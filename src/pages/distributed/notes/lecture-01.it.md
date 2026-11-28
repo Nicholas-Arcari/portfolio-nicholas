@@ -70,6 +70,9 @@ Il **problema del consenso** è una primitiva fondamentale del calcolo distribui
 2. **Validity:** il valore deciso $v$ deve essere stato proposto da almeno un processo.
 3. **Termination:** ogni processo corretto prima o poi decide un valore.
 
+![Sette riquadri, da Proc. 0 a Proc. 6, ciascuno con la scritta Abort o Com. (commit), collegati da frecce a un lungo riquadro con la scritta Bus.](l01-agreement-bus)
+Calcolatori ridondanti su un bus condiviso, lo scenario del progetto SIFT: ognuno parte con il suo valore, abort o commit, e tutti devono arrivare allo stesso.
+
 ### Perché un protocollo con un solo messaggio fallisce nel problema dei due generali?
 
 Si considerino due generali, Alice ($p_0$) e Bob ($p_1$), su due colline separate che dominano un forte nemico. Devono accordarsi per attaccare insieme ($1$) o ritirarsi ($0$). Comunicano con un messaggero a piedi su un canale inaffidabile, in cui i messaggi possono essere intercettati o persi.
@@ -149,6 +152,9 @@ Un **sistema** è fatto di un insieme statico $\Pi$ di $n$ processi con identit�
 
 I processi comunicano scambiandosi messaggi su un grafo di comunicazione orientato $G = (\Pi, E)$, dove $\Pi$ è l'insieme dei processi (i vertici) e $E \subseteq \Pi \times \Pi$ è l'insieme dei collegamenti punto-punto orientati (gli archi). Salvo diversa indicazione, il grafo di comunicazione $G$ si assume **completo** (una clique): ogni processo $p_i$ può inviare messaggi direttamente a qualunque processo $p_j$.
 
+![Sei processi, da p0 a p5, disegnati come cerchi: ogni coppia è unita da una linea. Una freccia rossa con una busta va da p0 a p3.](l01-communication-graph)
+Un grafo di comunicazione completo con sei processi: ogni coppia di processi è unita da un collegamento (una linea vale per le due direzioni). Il messaggio in rosso viaggia sul collegamento da $p_0$ a $p_3$.
+
 ### Che cos'è un modello di processo?
 
 Formalmente, un processo $p_j \in \Pi$ è modellato come un **automa di input/output (una macchina a stati)**, eventualmente infinito, caratterizzato da:
@@ -159,6 +165,9 @@ Formalmente, un processo $p_j \in \Pi$ è modellato come un **automa di input/ou
 - Un buffer di uscita $\mathit{OutBuf}_j$, modellato come un multiinsieme che contiene i messaggi in viaggio generati da $p_j$, cioè inviati ma non ancora consegnati.
 
 Lo stato di un processo è la sua memoria interna insieme al contenuto dei suoi due buffer.
+
+![Un riquadro con la scritta Process 1. Sopra, una freccia che esce (Output Y) e una che entra (Input X). Sotto, due buffer pieni di buste, InBuffer e OutBuffer, appoggiati su una barra con la scritta Link.](l01-process-automaton)
+Un processo come automa di input/output. Sopra, gli eventi scambiati con lo strato superiore: l'input X e l'output Y. Sotto, lo strato dei collegamenti: i messaggi da inviare finiscono nel buffer di uscita, e quelli consegnati dal collegamento aspettano nel buffer di ingresso.
 
 ### Che cos'è un messaggio?
 
@@ -185,9 +194,15 @@ In un modello asincrono le transizioni del sistema sono guidate da due tipi fond
 1. **Passo di esecuzione locale** $\mathit{Exec}(i)$: il processo $p_i$ esegue un passo della sua macchina a stati. $\mathit{Exec}(i)$ è **sempre abilitato** in qualunque configurazione $C_t$.
 2. **Consegna di un messaggio** $\mathit{Del}(m, i, j)$: sposta il messaggio $m = \langle i, j, \text{payload} \rangle$ da $\mathit{OutBuf}_i$ a $\mathit{InBuf}_j$. $\mathit{Del}(m, i, j)$ è **abilitato** nella configurazione $C_t$ se e solo se $m \in \mathit{OutBuf}_i$ in $C_t[i]$.
 
+![Due riquadri, ciascuno con Process 1 e Process 2 e i loro buffer di ingresso e di uscita. Nel primo, con la scritta Event: Exec(1), un messaggio m' è nel buffer di uscita di Process 1. Nel secondo, con la scritta Event: Del(m',1,2), è nel buffer di ingresso di Process 2.](l01-events)
+I due tipi di evento, uno dopo l'altro. Sopra, dopo $\mathit{Exec}(1)$: $p_1$ ha fatto un passo, è passato allo stato $q'$ e ha lasciato nel suo buffer di uscita il messaggio $m'$ per $p_2$. Sotto, dopo $\mathit{Del}(m', 1, 2)$: la consegna ha spostato $m'$ nel buffer di ingresso di $p_2$.
+
 ### Che cos'è un'esecuzione?
 
 Un'**esecuzione** $E$ è una sequenza infinita che alterna configurazioni ed eventi: $$E = (C_0, e_0, C_1, e_1, C_2, e_2, \dots, C_t, e_t, C_{t+1}, \dots)$$ tale che, per ogni $t \ge 0$, l'evento $e_t$ è abilitato nella configurazione $C_t$ e $C_{t+1}$ è esattamente la configurazione che si ottiene applicando $e_t$ a $C_t$.
+
+![Tre linee orizzontali, una per ciascuno fra p0, p1 e p2, con il tempo che scorre verso destra. Sulle linee sono segnati gli eventi da e0 a e9, frecce punteggiate portano fra loro i messaggi m' e m'', e tre linee verticali tratteggiate hanno le etichette C0, C1 e C2.](l01-execution)
+Un'esecuzione disegnata nello spazio e nel tempo: una linea per processo, con il tempo che scorre verso destra. Ogni evento sta sulla linea del suo processo, una freccia punteggiata segue un messaggio dal passo che lo invia alla sua consegna, e le linee verticali tratteggiate segnano le configurazioni. Qui $e_0 = \mathit{Exec}(1)$ invia $m'$ e $e_1 = \mathit{Del}(m', 1, 2)$ lo consegna a $p_2$, portando il sistema da $C_0$ a $C_1$ e poi a $C_2$.
 
 ### Chi decide gli eventi di un'esecuzione?
 
@@ -207,6 +222,9 @@ La **vista locale** (o esecuzione locale) del processo $p_i$ in un'esecuzione $E
 
 Se due esecuzioni globali distinte $E_A$ ed $E_B$ hanno la stessa proiezione sul processo $p_i$: $$E_A|_{p_i} = E_B|_{p_i}$$ allora il processo $p_i$ **non può distinguere** $E_A$ da $E_B$. Di conseguenza $p_i$ compie esattamente le stesse transizioni di stato locali e produce gli stessi output in entrambe le esecuzioni.
 
+![Due diagrammi spazio-tempo con quattro processi, da p0 a p3, e gli stessi eventi: e0 ed e1 per un messaggio m da p0 a p1, e2 ed e3 per un messaggio m' da p3 a p2. Nel primo diagramma viene prima il messaggio m, nel secondo viene prima il messaggio m'.](l01-indistinguishable)
+Due esecuzioni con gli stessi eventi in ordine diverso. Sopra, prima $p_0$ invia $m$ a $p_1$ ($e_0$, $e_1$), poi $p_3$ invia $m'$ a $p_2$ ($e_2$, $e_3$); sotto, i due scambi avvengono nell'ordine opposto. La proiezione su $p_1$ è la stessa in entrambe, e così quella su $p_2$: nessuno dei due processi può dire quale delle due esecuzioni sia avvenuta.
+
 Una prima conseguenza è un teorema: nel modello asincrono nessun algoritmo distribuito è in grado di ricostruire l'esecuzione del sistema, cioè di stabilire in quale ordine, nel tempo reale, sono avvenuti gli eventi di processi diversi. Più in generale, gli argomenti di indistinguibilità sono la tecnica di dimostrazione fondamentale per i limiti inferiori e i risultati di impossibilità nei sistemi distribuiti.
 
 ## Modelli di guasto: crash-stop e bizantino
@@ -223,6 +241,9 @@ I protocolli distribuiti si valutano rispetto a due classi principali di guasti 
   - Evento formale $\mathit{Byz}(j)$: dopo di esso il processo $p_j$ può deviare in modo arbitrario dall'algoritmo che gli è assegnato, perché i suoi passi $\mathit{Exec}(j)$ non seguono più il suo automa.
   - Può inviare messaggi falsificati o in conflitto, corrompere il proprio stato locale, inviare valori diversi a processi diversi o accordarsi con altri processi bizantini.
   - Gli algoritmi bizantini assumono un avversario attivo che controlla fino a $f$ processi, e per raggiungere il consenso servono $n \ge 3f + 1$ processi.
+
+![Due diagrammi spazio-tempo della stessa esecuzione con i processi p0, p1 e p2. Nel primo la linea di p1 finisce con una stella, e un messaggio successivo verso p1 finisce in una seconda stella. Nel secondo p1 porta un contrassegno di avviso con la scritta Do nothing.](l01-failures)
+I due modelli di guasto sulla stessa esecuzione. Sopra, crash-stop: alla stella $p_1$ va in crash e la sua linea finisce; il messaggio che $p_2$ gli invia più tardi (seconda stella) non verrà mai elaborato. Sotto, bizantino: dal contrassegno in poi $p_1$ non segue più il suo automa. Qui semplicemente non fa nulla, ma qualunque comportamento è ammesso.
 
 Un processo che in un'esecuzione non subisce guasti si dice **corretto**; altrimenti è **guasto** (*faulty*). Nessun processo sa in anticipo chi è corretto. Il numero massimo di processi che possono guastarsi in un'esecuzione si indica con $f$ e di solito è limitato (per esempio $f \le n - 1$), mentre non si fa mai alcuna ipotesi su *quando* avviene un guasto.
 

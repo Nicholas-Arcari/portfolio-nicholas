@@ -15,6 +15,9 @@ Per modellare con rigore un collegamento di comunicazione nella pila software di
 - **Evento di richiesta (ingresso del collegamento):** $\text{send}(q, m)$ - generato dallo strato superiore per chiedere la trasmissione del messaggio $m$ al processo di destinazione $q$.
 - **Evento di indicazione (uscita del collegamento):** $\text{deliver}(p, m)$ - generato dall'astrazione del collegamento per avvisare lo strato superiore che il messaggio $m$ è stato ricevuto dal processo sorgente $p$.
 
+![Un riquadro con la scritta Fair-lossy link, una freccia che entra, Send, e una che esce, Deliver.](l02-link-interface)
+Un collegamento come blocco fra gli strati software. Lo strato superiore lo invoca con un evento di richiesta (Send, la freccia che entra), e il collegamento notifica un arrivo con un evento di indicazione (Deliver, la freccia che esce). Il fair-lossy link della prossima sezione ha esattamente questa interfaccia.
+
 ### Perché si eliminano le probabilità dai modelli formali di sistema?
 
 Nella pratica ingegneristica i guasti di un collegamento si descrivono con un tasso di perdita probabilistico $P_R$. Inserire distribuzioni di probabilità esplicite nelle dimostrazioni di correttezza richiede però strumenti matematici pesanti (come i limiti di Chernoff o l'analisi delle catene di Markov), che complicano il ragionamento deterministico. Nella teoria del calcolo distribuito le probabilità vengono eliminate e sostituite con proprietà che parlano di sequenze infinite. Se un messaggio è ritrasmesso infinite volte su un canale con probabilità di perdita $P_R < 1$, la probabilità che tutte le copie vadano perse, $(P_R)^k$, tende a $0$ quando il numero di ritrasmissioni $k \to \infty$. Scambiare i limiti probabilistici con un'affermazione sulle ritrasmissioni infinite fa valere le dimostrazioni per qualunque collegamento fisico, purché $P_R < 1$.
@@ -111,6 +114,9 @@ Uno stubborn link fornisce l'evento di richiesta $\text{SL.send}(q, m)$ e l'even
 
 ### Come funziona l'algoritmo dello stubborn link sopra un fair-lossy link?
 
+![Due riquadri impilati: Stubborn link (sl) sopra Fair-lossy link (fll). Le frecce Send sl e Deliver sl sopra il primo riquadro, le frecce Send fll e Deliver fll fra i due.](l02-stubborn-stack)
+Lo stubborn link (sl) impilato sul fair-lossy link: riceve le richieste dello strato superiore (Send sl) e passa in alto le consegne (Deliver sl), usando i due eventi dello strato sotto. La figura abbrevia il fair-lossy link in fll, lo pseudo-codice in `fl`.
+
 ``` Retransmit Forever: uno stubborn link sopra un fair-lossy link
 Module: StubbornPointToPointLink, instance sl
 Uses:   FairLossyLink, instance fl
@@ -186,6 +192,9 @@ Un perfect link fornisce l'evento di richiesta $\text{PL.send}(q, m)$ e l'evento
 In $\mathrm{PL}1$ anche il destinatario deve essere corretto: se $q$ va in crash prima di consegnare $m$, nessun algoritmo può farglielo consegnare. In $\mathrm{PL}2$ i messaggi si assumono unici: se l'applicazione invia due volte lo stesso messaggio, la seconda copia è trattata come un duplicato e non viene consegnata.
 
 ### Come funziona l'algoritmo del perfect link sopra uno stubborn link?
+
+![Tre riquadri impilati: PP2P-Link (pl) in alto, Stubborn link (sl) in mezzo, Fair-lossy link (fll) in basso; ogni coppia è unita da una freccia Send che scende e una freccia Deliver che sale.](l02-perfect-stack)
+L'intera pila dei collegamenti punto-punto. Il perfect link (pl, PP2P-Link nella figura) toglie i duplicati consegnati dallo stubborn link (sl), che a sua volta continua a ritrasmettere sul fair-lossy link (fll nella figura, `fl` nello pseudo-codice).
 
 ``` Eliminate Duplicates: un perfect link sopra uno stubborn link
 Module: PerfectPointToPointLink, instance pl

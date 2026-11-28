@@ -167,6 +167,9 @@ The system model is partial synchrony, with crash failures and perfect point-to-
 - **Suspect** (`suspect | p_i`): notifies the upper layer that process $p_i$ is suspected to have crashed.
 - **Restore** (`restore | p_i`): notifies the upper layer that process $p_i$ is no longer suspected (a previous suspicion was a false alarm caused by network delays).
 
+![Two stacked boxes: Eventually Perfect FD on top of Perfect Point-to-point Link. Above the first box two arrows going out, Suspect (pi) and Restore (pi); between the boxes the arrows pp2pSend (msg) going down and pp2pDeliver(msg) going up.](l06-epfd-stack)
+The eventually perfect failure detector as a module: towards the upper layer it has the two indications Suspect and Restore, and below it uses the events of the perfect point-to-point links (pp2pSend and pp2pDeliver in the figure).
+
 Crucially, in our failure model processes **crash-stop** (they never recover after a crash). A restore event indicates that the failure detector made a mistake during an asynchronous phase, **not** that a crashed process came back to life.
 
 ### What formal properties define the eventually perfect failure detector ($\diamond\mathcal{P}$)?
@@ -291,9 +294,15 @@ The abstraction is considered only for crash-stop processes.
 - **Eventual detection (liveness):** either there is no correct process, or some correct process is eventually elected as the leader.
 - **Accuracy (safety):** if a process $p_i$ is the leader, then all the previously elected leaders have crashed. In particular, a new leader can never be elected while the previous one is still alive.
 
+![Three process lines crossed by five vertical dotted lines; next to each line, the leader that the process has elected. At first the sets are empty, then all three show p0. The line of p0 stops. Then p1 shows p1 while p2 still shows p0. Finally p2 shows p2.](l06-leader-not-allowed)
+An execution that leader election does not allow; the set next to a line is the leader elected by that process. Everybody elects $p_0$, which then crashes (its line stops). $p_1$ elects itself while $p_2$ still has $p_0$, and so far nothing is wrong. But then $p_2$ elects $p_2$ while $p_1$, elected before, is alive: accuracy is violated.
+
 ### How is leader election implemented using a perfect failure detector ($\mathcal{P}$)?
 
 In a synchronous system with a perfect failure detector $\mathcal{P}$, every process maintains a local set `suspected` containing all the crashed processes. Processes elect the process with the maximum rank (the highest identifier) in $\Pi \setminus \mathit{suspected}$. The algorithm is called monarchical leader election:
+
+![Two stacked boxes: Leader Election LE on top of Perfect FD P. An arrow labelled Crash (pi) goes from the lower box to the upper one, and an arrow labelled Leader (pi) goes out of the upper box.](l06-le-stack)
+Leader election built on the perfect failure detector: the only input of the module is the indication Crash of $\mathcal{P}$, and its output is the indication Leader.
 
 ``` Monarchical leader election
 Module:
@@ -344,7 +353,13 @@ Its properties are:
 
 $\Omega$ ensures that eventually all correct processes elect the same correct process as their leader. Before that, leaders may change in an arbitrary way and for an arbitrary period of time, and several leaders may be elected in the same period without having crashed. Once a unique leader is determined and does not change anymore, we say that the leader has stabilized.
 
+![Two runs with four process lines each, marked with trust events; a cross is a crash. Run 1: P1 trusts P1 and then P3; P2 trusts P2 and crashes; P3 trusts P3 twice and then crashes; the fourth process trusts P4 and then P3. Run 2: P1 trusts P1 and then P4; P2 trusts P2 and crashes; P3 trusts P3, then P1, and crashes; P4 trusts P4 and then P1. A table says: eventual accuracy not verified in Run 1 and verified in Run 2; eventual agreement verified in Run 1 and not verified in Run 2.](l06-omega-runs)
+Two runs of an eventual leader detector with four processes; a cross marks a crash. In Run 1 the two processes that stay alive end up trusting $P_3$, which has crashed: they agree, but eventual accuracy does not hold. In Run 2 they end up trusting $P_4$ and $P_1$, two correct processes but not the same one: eventual accuracy holds, eventual agreement does not. In Run 1 the last line belongs to $P_4$, although the figure labels it P2.
+
 ### How is the eventual leader detector ($\Omega$) implemented using an eventually perfect failure detector ($\diamond\mathcal{P}$)?
+
+![Two stacked boxes: Eventual Leader Election Omega on top of Eventually Perfect FD. Two arrows, Suspect (pi) and Restore (pi), go from the lower box to the upper one, and an arrow labelled Trust (pi) goes out of the upper box.](l06-omega-stack)
+The eventual leader detector built on $\diamond\mathcal{P}$: it follows the indications Suspect and Restore, and announces the process it trusts with Trust.
 
 In a partially synchronous system we use $\diamond\mathcal{P}$, and obtain $\Omega$ directly with a deterministic rule on the processes that $\diamond\mathcal{P}$ does not suspect: trust the one with the highest identifier. Because $\diamond\mathcal{P}$ can suspect processes wrongly and then issue restore events, the module updates the leader dynamically using $\mathit{max\_rank}(\Pi \setminus \mathit{suspected})$:
 
@@ -398,4 +413,10 @@ The abstractions seen so far give three models, which differ in the ability to d
 - **Fail-noisy:** an eventually perfect failure detector $\diamond\mathcal{P}$ (or the eventual leader detector $\Omega$) is available: the detection is "noisy", because it can make mistakes for a finite time before becoming accurate. $\diamond\mathcal{P}$ can be built in an eventually synchronous system.
 - **Fail-silent:** no failure detector is available. With perfect links only, the system is asynchronous, and crashes cannot be detected.
 
+![Three boxes one above the other, joined by upward arrows. Fail Silent contains Perfect Link. Fail Noisy contains Perfect Link and the eventually perfect failure detector. Fail Stop contains Perfect Link and P. On the left an arrow pointing down says Stronger; on the right, Fail-noisy implies Fail-silent and Fail-stop implies Fail-noisy.](l06-three-models)
+The three models as sets of abstractions. All of them have perfect links; fail-noisy adds $\diamond\mathcal{P}$ and fail-stop adds $\mathcal{P}$. Going down, the assumptions get stronger: a fail-stop system is also fail-noisy, and a fail-noisy system is also fail-silent.
+
 The models are included one in the other, exactly like the synchronous, eventually synchronous and asynchronous models: a fail-stop system is also fail-noisy, and a fail-noisy system is also fail-silent. The inclusion between the sets of solvable problems goes in the opposite direction: every problem solvable in the fail-silent model is solvable in the fail-noisy model, and every problem solvable in the fail-noisy model is solvable in the fail-stop model. Finally, a synchronous system is stronger than a fail-stop one: in a synchronous system $\mathcal{P}$ can be built, but there are problems, such as clock synchronization, that need synchrony and cannot be solved with a perfect failure detector alone.
+
+![Two diagrams of nested rectangles. In the first, titled Set of solvable problems, Fail Silent is inside Fail Noisy, which is inside Fail Stop; a note says that the set of problems solvable in fail-stop includes the problems solvable in the other models. In the second, Fail Stop is inside Synch, and a dot labelled Clock Synchronization lies inside Synch but outside Fail Stop.](l06-solvable-problems)
+The sets of solvable problems. Above: what can be solved in the fail-silent model can be solved in the fail-noisy one, and what can be solved there can be solved in the fail-stop one. Below: the synchronous model solves even more, for instance clock synchronization, which a perfect failure detector alone does not give.

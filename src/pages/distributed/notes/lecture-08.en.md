@@ -37,6 +37,9 @@ Consider a system of three processes $\Pi = \{p_1, p_2, p_3\}$ in which $p_1$ is
 - **Execution 4:** $p_1$ (faulty) delivers $\{m_{\text{orange}}, m_{\text{blue}}, m_{\text{purple}}, m_{\text{yellow}}\}$ and crashes. The correct processes $p_2$ and $p_3$ both deliver $\{m_{\text{purple}}, m_{\text{orange}}, m_{\text{blue}}\}$.
   - **Classification: regular reliable broadcast (RB), but not URB**, and only if $m_{\text{yellow}}$ was broadcast by the faulty process $p_1$. The two correct processes deliver the same set, so regular agreement holds, but the faulty process delivered a message that no correct process delivers, so uniform agreement is violated. Again, if $m_{\text{yellow}}$ had been broadcast by a correct process, validity would be violated.
 
+![Four executions with three processes, R1 to R4; thick coloured arrows are deliveries and p1 always ends in a red burst. R1: p1 delivers orange, blue, purple; p2 purple, orange, blue; p3 purple, blue, orange. Verdict: URB. R2: p1 delivers yellow, orange, blue, purple; p2 purple, orange, blue; p3 purple, blue, orange, yellow. Verdict: BEB if the yellow message is sent by p1, non-correct otherwise. R3: p1 delivers orange, blue, purple; p2 purple, yellow, orange, blue; p3 purple, blue, orange, yellow. Verdict: URB. R4: p1 delivers orange, blue, purple, yellow; p2 purple, orange, blue; p3 purple, blue, orange. Verdict: RB if the yellow message is sent by p1, non-correct otherwise.](l08-executions)
+The four executions as drawn in the slides (R1 to R4), each with its verdict below. A thick arrow is the delivery of the message of that colour, and the burst is the crash of $p_1$.
+
 ## All-Ack uniform reliable broadcast (fail-stop model, with a perfect failure detector)
 
 ### Why can a process not deliver a message as soon as it receives it in uniform reliable broadcast?
@@ -44,6 +47,9 @@ Consider a system of three processes $\Pi = \{p_1, p_2, p_3\}$ in which $p_1$ is
 In best-effort broadcast or in regular reliable broadcast, a process can deliver a message $m$ to the application as soon as it receives it from the network. In uniform reliable broadcast this is not allowed. If a process $p$ delivers $m$ immediately and crashes a moment later, $p$ has delivered $m$ while no other process may have received it: this directly violates uniform agreement. Therefore, URB separates the moment in which a message is received and relayed from the moment in which it is delivered to the application. A process must keep $m$ in a set `pending` and wait until it has the confirmations (acknowledgments) proving that all the correct processes have also received and relayed $m$.
 
 ### How is the All-Ack uniform reliable broadcast algorithm structured in the fail-stop model?
+
+![A box labelled URB on top of two boxes, BEB and Perfect FD P. Above URB the arrows URB_Broadcast (m) going in and URB_Deliver(m) going out; between URB and BEB the arrows BEB_Broadcast (m) going down and BEB_Deliver(m) going up; an arrow labelled Crash (pi) goes from Perfect FD up to URB.](l08-all-ack-stack)
+All-Ack uniform reliable broadcast as a module. Like Lazy Reliable Broadcast it uses best-effort broadcast and the indication Crash of $\mathcal{P}$, but it delivers a message only when all the processes it still considers correct have acknowledged it.
 
 The All-Ack URB algorithm works in the fail-stop model, using a best-effort broadcast module (`beb`) and a perfect failure detector (`P`). It maintains four local variables:
 
@@ -107,6 +113,9 @@ upon event exists (s, m) ∈ pending do
 - **No creation (URB3):** a message $m$ is placed in `pending` and delivered only if it was received via `bebDeliver` as `[DATA, s, m]`. By the no creation property of BEB, $m$ must have been broadcast by $s$.
 - **Uniform agreement (URB4):** by contradiction. Suppose a process $p$ (correct or faulty) delivers $m$, but a correct process $p_c$ never delivers $m$. Since $p$ delivers $m$, the guard `correct ⊆ ack[m]` was true at process $p$ at the moment of the delivery. Since $p_c$ is a correct process, $p_c \in \mathit{correct}$ at all times (by strong accuracy, a perfect failure detector never detects a correct process). Therefore, $p_c \in \mathit{ack}[m]$ at process $p$. This implies that $p_c$ previously executed `< beb, Broadcast | [DATA, s, m] >`, that is, $p_c$ has seen $m$. But a correct process that sees a message eventually delivers it, as shown for validity: $p_c$ delivers $m$, contradicting the assumption.
 
+![Six process lines, p0, p1, p2, p3, p5 and p6. p3 sends m and ends at a star. p5 receives m, shows a thick arrow labelled m, and later ends at a star. On the line of p6 a thick arrow labelled m is crossed out in red.](l08-all-ack-agreement)
+The situation that the proof excludes. $p_3$ broadcasts $m$ and crashes; $p_5$ delivers $m$ (the thick arrow) and then crashes too; the correct process $p_6$ never delivers it (the crossed-out arrow). To deliver without the acknowledgment of $p_6$, $p_5$ would need its failure detector to declare $p_6$ crashed, which strong accuracy forbids.
+
 ### What is the complexity of the All-Ack URB algorithm in messages and in delays?
 
 - **Message complexity:**
@@ -133,9 +142,15 @@ A **quorum** $Q$ in a system of $n$ processes is any subset of processes that co
 - **Proof:** let $n$ be the total number of processes. Each quorum contains at least $\lfloor n/2 \rfloor + 1$ processes. The sum of the sizes of two quorums is $|Q_1| + |Q_2| \ge 2(\lfloor n/2 \rfloor + 1) > n$. If the two quorums did not intersect, they would contain more than $n$ distinct processes: by the pigeonhole principle, $Q_1$ and $Q_2$ must share at least one process.
 - **Consequence for fault tolerance:** under the assumption $f < n/2$, the set of correct processes of any execution is itself a quorum $Q_{\text{correct}}$. Therefore, any quorum $Q_{\text{ack}}$ of acknowledgments gathered by a process intersects $Q_{\text{correct}}$ in at least one process $p_{\text{intersect}} \in Q_{\text{ack}} \cap Q_{\text{correct}}$. This guarantees that any majority of ACKs contains at least one correct process, even though nobody knows which processes are correct.
 
+![Six numbered processes, 0 to 5, drawn twice. Above, a dashed frame labelled Quorum 1 encloses the processes 2, 3, 4 and 5. Below, the processes 0 and 2 are red, with the word Faulty, and the processes 1, 3, 4 and 5 are green, with the word Correct.](l08-quorum)
+Quorums in a system of six processes. Above: four processes are a majority, hence a quorum. Below: with two faulty processes (red) and four correct ones (green), any four processes include at least one green one, whichever they are.
+
 The two ideas of the algorithm follow. First: if I know that one correct process has seen a message, I can deliver it safely. Second: if a quorum of processes has seen a message, at least one of them is correct, so the message is safe to deliver.
 
 ### How is the Majority-Ack URB algorithm implemented?
+
+![Two stacked boxes: URB on top of BEB. Above URB the arrows URB_Broadcast (m) going in and URB_Deliver(m) going out; between the boxes the arrows BEB_Broadcast (m) going down and BEB_Deliver(m) going up.](l08-majority-ack-stack)
+Majority-Ack uniform reliable broadcast as a module: only best-effort broadcast below it, and no failure detector.
 
 ``` Majority-Ack Uniform Reliable Broadcast (fail-silent, f < n/2)
 Module: MajorityAckURB (Majority-Ack Uniform Reliable Broadcast)
@@ -254,6 +269,9 @@ Consider an execution with 4 processes $\Pi = \{p_1, p_2, p_3, p_4\}$. After app
 - $V(e_1) = [2, 0, 0, 0]$
 - $V(e_2) = [1, 1, 0, 0]$
 - $V(e_3) = [4, 4, 4, 3]$
+
+![Four process lines, P1 to P4, with nine messages between them. Five events are named: e1, the second event of P1; e2, the first event of P2, which receives the first message of P1; e3, the last event of P1, which receives a message from P3; e4 on P2 and e5 on P4.](l08-vector-exercise)
+The execution of the exercise, from the slides. Applying the vector clock rules to its events, one after the other, gives exactly the three timestamps listed above. The figure also names $e_4$ and $e_5$, which the three statements do not use.
 
 Which of the following statements are true?
 

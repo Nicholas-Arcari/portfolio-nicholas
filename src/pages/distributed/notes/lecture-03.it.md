@@ -60,6 +60,9 @@ Per modellare la sincronia parziale senza esporre nelle dimostrazioni limiti di 
 - Esistono un tempo $T < \infty$, sconosciuto ai processi, e un limite sul ritardo $\Delta > 0$ tali che, per ogni tempo reale $t \ge T$, ogni messaggio inviato da un processo corretto al tempo $t$ è consegnato entro il tempo $t + \Delta$: dopo $T$ il sistema è sincrono, e lo resta per sempre.
 - Il tempo $T$ è solo un costrutto teorico per le dimostrazioni: poiché $T$ è finito, qualunque finestra di sincronia di cui un algoritmo ha bisogno per avanzare (per esempio $1\text{ hour}$ o $10\text{ hours}$ di ritardi stabili e limitati) esiste di sicuro dopo $T$.
 
+![Una curva del ritardo dei messaggi nel tempo che attraversa una linea orizzontale punteggiata con la scritta Threshold. I tratti sopra la linea sono segnati async, un tratto sotto è segnato sync, e dopo un punto T sull'asse del tempo la curva resta sotto la linea.](l03-eventual-synchrony)
+Il ritardo dei messaggi nel tempo in un sistema sincrono prima o poi. Finché la curva sta sopra la soglia (Threshold) il sistema si comporta in modo asincrono (async), finché sta sotto in modo sincrono (sync); dal tempo $T$ in poi il ritardo resta sotto la soglia per sempre. La soglia è il limite $\Delta$ della definizione.
+
 ### Che relazione c'è fra le esecuzioni dei tre modelli di sincronia?
 
 Siano $E_{\text{Sync}}$, $E_{\text{EvSync}}$ ed $E_{\text{Async}}$ gli insiemi di tutte le esecuzioni valide rispettivamente del modello sincrono, di quello sincrono prima o poi e di quello asincrono. Sono legati per inclusione: $$E_{\text{Sync}} \subset E_{\text{EvSync}} \subset E_{\text{Async}}$$
@@ -75,6 +78,9 @@ Siano $P_{\text{Async}}$, $P_{\text{EvSync}}$ e $P_{\text{Sync}}$ gli insiemi de
 - Nel modello asincrono l'avversario ha il più grande insieme di esecuzioni fra cui scegliere per mettere in difficoltà un algoritmo, e questo riduce i problemi risolvibili a un insieme piccolo ($P_{\text{Async}}$).
 - Nel modello sincrono l'insieme ristretto di esecuzioni permette di risolvere la classe più ampia di problemi ($P_{\text{Sync}}$), compreso il consenso deterministico.
 - Nel modello sincrono prima o poi ($P_{\text{EvSync}}$) si possono risolvere praticamente tutti i problemi risolvibili nei sistemi sincroni, con la sola restrizione che non si può garantire alcun limite al tempo necessario per avanzare.
+
+![A sinistra: tre rettangoli uno dentro l'altro, Sync dentro Eventual-Sync dentro Async. A destra: tre ovali uno dentro l'altro, Async dentro E-Sync dentro Sync.](l03-model-inclusions)
+Le due inclusioni una accanto all'altra. A sinistra, gli insiemi delle esecuzioni: ogni esecuzione sincrona è anche sincrona prima o poi, e ogni esecuzione sincrona prima o poi è anche asincrona. A destra, gli insiemi dei problemi risolvibili, dove l'ordine si rovescia: ciò che si risolve nel modello asincrono si risolve anche negli altri due.
 
 ## Sincronizzazione degli orologi e orologi fisici
 
@@ -122,6 +128,9 @@ Il **drift** (deriva) è il progressivo disallineamento di un orologio dal tempo
 - **Orologio veloce:** $\frac{d\,\mathrm{HT}_i(t)}{dt} > 1$. L'orologio va più veloce del tempo reale (per esempio misura $2\text{ hours}$ quando è passata solo $1\text{ hour}$ di tempo reale).
 - **Orologio lento:** $\frac{d\,\mathrm{HT}_i(t)}{dt} < 1$. L'orologio va più lento del tempo reale (per esempio misura $30\text{ minutes}$ quando è passata $1\text{ hour}$ di tempo reale).
 
+![Un grafico del tempo hardware in funzione del tempo reale con tre rette dall'origine: una blu ripida, Fast clock, con derivata maggiore di 1; una diagonale nera, Perfect clock, con derivata uguale a 1; una marrone meno ripida, Slow clock, con derivata minore di 1.](l03-drift-rate)
+Il tempo hardware in funzione del tempo reale per tre orologi: l'orologio perfetto segue la diagonale, un orologio veloce sale più ripido e uno lento meno. La figura scrive $H(t)$ per l'orologio hardware.
+
 Per esempio, un drift rate di 2 microsecondi al secondo significa che l'orologio avanza di 1 secondo più 2 microsecondi per ogni secondo di tempo reale. A differenza dello skew, che si può misurare una volta e correggere, la deriva fa accumulare l'errore nel tempo: per questo gli orologi vanno sincronizzati di continuo.
 
 ### Che cosa fa variare nel tempo la deriva di un orologio fisico?
@@ -143,6 +152,9 @@ Anche se due orologi corretti $C_1$ e $C_2$ sono perfettamente sincronizzati al 
 - L'orologio $C_2$ è sempre lento, alla minima velocità ammessa: $\frac{dC_2}{dt} = 1 - \rho$.
 
 Dopo un intervallo di tempo reale di lunghezza $\Delta t = t_1 - t_0$, le letture dei due orologi sono: $$C_1(t_1) = (1 + \rho) \Delta t$$ $$C_2(t_1) = (1 - \rho) \Delta t$$ Sottraendo $C_2(t_1)$ da $C_1(t_1)$ si ottiene lo skew massimo accumulato: $$\text{Skew}(t_1) = |C_1(t_1) - C_2(t_1)| = ((1 + \rho) - (1 - \rho)) \Delta t = 2 \rho \Delta t$$ Per tenere lo skew sotto una soglia desiderata $\delta_{\max}$, i processi **devono** eseguire un protocollo di risincronizzazione degli orologi a intervalli $\Delta t$ che soddisfano: $$\Delta t \le \frac{\delta_{\max}}{2\rho}$$
+
+![Una linea del tempo con due tacche. Al tempo 0, Clock 1 e Clock 2 sono uniti da una freccia con la scritta Perfect sync. Al tempo t uguale a Delta diviso 2 rho, Clock 1 segna Delta diviso 2 rho più Delta mezzi e Clock 2 segna Delta diviso 2 rho meno Delta mezzi: la differenza è Delta.](l03-skew-bound)
+Il caso peggiore su una linea del tempo, con $\Delta$ nel ruolo dello skew massimo voluto $\delta_{\max}$. I due orologi sono perfettamente sincronizzati al tempo 0; l'orologio 1 avanza al ritmo $1 + \rho$ e l'orologio 2 al ritmo $1 - \rho$, quindi al tempo $t = \Delta / 2\rho$ le loro letture differiscono esattamente di $\Delta$. Gli orologi vanno sincronizzati di nuovo prima di allora.
 
 ### Che cos'è la proprietà di monotonia degli orologi software?
 
@@ -190,6 +202,9 @@ L'**algoritmo di Cristian** è un algoritmo di sincronizzazione esterna basato s
 
 **Accuratezza.** Sia $\mathit{min}$ il tempo minimo di trasmissione di un messaggio. La risposta non può aver viaggiato per meno di $\mathit{min}$, né per più di $T_{\mathit{round}} - \mathit{min}$ (la richiesta ha impiegato almeno $\mathit{min}$). In entrambi i casi estremi l'errore della stima $T_{\mathit{round}}/2$ ha la stessa ampiezza, quindi l'accuratezza dell'algoritmo è $$\pm \left( \frac{T_{\mathit{round}}}{2} - \mathit{min} \right)$$
 
+![Due linee orizzontali, p sopra e S sotto, con due percorsi di richiesta e risposta fra gli stessi punti di partenza e di arrivo su p. In rosso, una richiesta breve e una risposta lunga; in blu, una richiesta lunga e una risposta breve. Sotto, dei segmenti indicano min, RTT/2 e RTT.](l03-cristian-accuracy)
+I due casi estremi dietro l'accuratezza dell'algoritmo di Cristian; RTT è il tempo di andata e ritorno $T_{\mathit{round}}$. In rosso, la richiesta $m_r$ impiega il tempo minimo e la risposta $m_t$ tutto il resto; in blu (con le etichette verdi), il contrario. Il processo $p$ misura solo l'andata e ritorno, quindi non può distinguere i due casi: supponendo che la risposta abbia impiegato la metà, sbaglia al più di $T_{\mathit{round}}/2 - \mathit{min}$, in un senso o nell'altro.
+
 L'algoritmo funziona, in senso probabilistico, anche in un sistema asincrono, ma la sincronizzazione si ottiene solo se i tempi di andata e ritorno sono piccoli rispetto all'accuratezza richiesta. Il time server è un singolo punto di guasto, per cui Cristian suggerisce di usare un gruppo di time server sincronizzati e di interrogarne più d'uno insieme. Poiché i server possono anche essere guasti o malevoli, servono ridondanza e autenticazione.
 
 ### Come funziona l'algoritmo di Berkeley?
@@ -203,6 +218,9 @@ L'**algoritmo di Berkeley** (Gusella e Zatti, 1989) è un algoritmo di sincroniz
 
 **Esempio.** Il master segna le 3:05, e gli altri orologi segnano le 2:55 ($p_1$), le 3:00 ($p_2$) e le 3:25 ($p_3$). Le differenze sono $\Delta p_m = 0$, $\Delta p_1 = -10$, $\Delta p_2 = -5$ e $\Delta p_3 = +20$ minuti: $p_3$ è troppo lontano dal master ed è considerato guasto. La media è $\mathit{avg} = (0 - 10 - 5)/3 = -5$, e le correzioni sono $-5$ per il master, $+5$ per $p_1$, $0$ per $p_2$ e $-25$ per $p_3$: tutti gli orologi convergono alle 3:00.
 
+![Tre disegni di un orologio master collegato da un bus a tre orologi slave. Nel primo il master segna 3:05 e gli slave 2:55, 3:00 e 3:25, con le differenze 0, -10, -5 e +20 sulle frecce e il terzo slave separato da una linea tratteggiata. Nel secondo le frecce portano le correzioni -5, +5, 0 e -25. Nel terzo tutti e quattro gli orologi segnano 3:00.](l03-berkeley)
+L'esempio in tre passi, da sinistra a destra; Slave 1, 2 e 3 sono $p_1$, $p_2$ e $p_3$. Il master raccoglie le differenze (0, -10, -5 e +20 minuti) e lascia fuori il terzo slave, il cui orologio è troppo lontano dal suo. Poi invia le correzioni (-5, +5, 0 e -25). Una volta applicate, tutti gli orologi segnano 3:00.
+
 L'accuratezza del protocollo dipende dal tempo massimo di andata e ritorno: il master ignora i valori di orologio il cui scambio ha richiesto più di un tempo massimo. Se il master va in crash se ne elegge un altro. Scartare i valori troppo diversi dagli altri rende inoltre l'algoritmo tollerante ai processi che inviano valori sbagliati.
 
 ### Che cos'è il Network Time Protocol (NTP)?
@@ -215,6 +233,12 @@ In un grafo arbitrario la sincronizzazione può seguire un albero, in cui un ser
 
 - **Skew globale:** il massimo skew possibile fra due nodi qualunque del grafo.
 - **Skew locale:** il massimo skew possibile fra due vicini.
+
+![Lo stesso grafo di dieci nodi disegnato due volte. A sinistra, con il titolo Tree like, un nodo rosso con la scritta Server e un insieme di archi rossi che formano un albero che raggiunge ogni nodo, con la scritta Server imposes its clock. A destra, con il titolo Fully distributed, il grafo semplice con la scritta Adjust the clocks based on your neighbours.](l03-graph-synchronization)
+Due modi di sincronizzare gli orologi sullo stesso grafo. A sinistra, ad albero: un server impone il suo orologio lungo gli archi di un albero ricoprente (in rosso). A destra, completamente distribuito: ogni nodo regola il suo orologio guardando i vicini.
+
+![Lo stesso grafo due volte, con un valore di orologio scritto in ogni nodo: 4, 5, 3, 4, 2, 2, 1, 4, 4, 2. A sinistra due frecce rosse indicano i nodi con 5 e 1, con la scritta Global skew 4. A destra due frecce rosse indicano due nodi adiacenti con 4 e 2, con la scritta Local skew 2.](l03-skew-global-local)
+I numeri nei nodi sono valori di orologio. A sinistra, il global skew: la differenza più grande fra due nodi qualsiasi, qui $5 - 1 = 4$. A destra, il local skew: la differenza più grande fra due vicini, qui $4 - 2 = 2$.
 
 ## Ripasso di un esercizio sui collegamenti
 

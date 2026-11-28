@@ -32,6 +32,9 @@ Assume by contradiction that there exists a deterministic algorithm $\mathcal{A}
 
 The same argument works for any $n$ with $f \ge n/2$: it is enough to split the processes into two groups of at most $f$ processes each, which play the roles of $p_1$ and $p_2$, and to slow down all the messages between the two groups.
 
+![Two executions with four processes. In the first, p2 and p3 end at a star at the beginning; p0 sends m to itself and to p1, a cloud labelled Execution follows, and then p0 and p1 each show a thick arrow labelled m. A note says: at some time t you have to deliver without having received any message from p2 and p3. In the second, a dotted line labelled Partitioned separates p0 and p1 from p2 and p3, which stay alive; p0 and p1 show the thick arrows and then end at a star. A note says that once p0 and p1 are dead their messages are not guaranteed to be delivered, so p2 and p3 will never deliver the message.](l09-urb-impossibility)
+The two executions of the proof with four processes, split into the groups $\{p_0, p_1\}$ and $\{p_2, p_3\}$; the cloud stands for whatever the algorithm does. Above, the first execution: $p_2$ and $p_3$ crash at the beginning, so $p_0$ and $p_1$ must deliver $m$ at some time without hearing from them. Below, the second one: $p_2$ and $p_3$ are alive, but all the messages between the two groups are slow. $p_0$ and $p_1$ cannot tell the difference: they deliver $m$ and then crash, and $p_2$ and $p_3$ never deliver it.
+
 ### Why does the quorum requirement ($f < n/2$) circumvent this impossibility result?
 
 When $f < n/2$, the set of correct processes is a strict majority $Q_C \subseteq \Pi$, with $|Q_C| \ge \lfloor n/2 \rfloor + 1$. In a quorum-based protocol, a process $p_i$ is allowed to deliver a message $m$ only after collecting the acknowledgments of a majority quorum $Q_1$.
@@ -45,6 +48,9 @@ Because any two quorums overlap in at least one process, and the number of fault
 ### What are ordered communications?
 
 Reliable broadcast says nothing about the order in which messages are delivered, and this can cause anomalies in many applications: a server that delivers "cancel my reservation" before "reserve a seat" cancels a reservation that has never been made. Ordered communications define guarantees on the order of the deliveries inside a group of processes. There are three types of ordering: deliveries can respect the FIFO order of the corresponding broadcasts, their causal order, or a total order (the last one is treated after consensus). Ordering is orthogonal to reliability: a reliable ordered communication is obtained by adding one or more ordering properties to a reliable broadcast.
+
+![Two lines, client and server. The client sends reserve a seat and then cancel my reservation; the two arrows cross, and the second message reaches the server first. The server sends the client a message Prices 15% off. A blue note says: the server cancelled a reservation that has never been done.](l09-order-anomaly)
+A client sends two messages, and the second overtakes the first: the server receives the cancellation before the reservation, and cancels a reservation that has never been made. In the meantime the server sends the client a message of its own.
 
 ### What is the definition and the interface of FIFO-order reliable broadcast?
 
@@ -67,7 +73,13 @@ A FIFO-order reliable broadcast primitive over a set of processes $\Pi = \{p_1, 
 
 The FIFO property is orthogonal to the reliability guarantees: the broadcast can be regular or uniform, and an execution can be FIFO without being regular or uniform.
 
+![Four process lines, each with a colour: P1 green, P2 red, P3 blue, P4 orange. Curved arrows mark the broadcasts: m1 by P1, m2 and m3 by P2, m4 and m5 by P3, m6, m7 and m8 by P4. Coloured dots mark the deliveries. P1 delivers m1 and ends at a cross. P2 delivers m2, m1, m4, m6, m7, m3, m8, m5. P3 delivers m4, m5, m6, m7, m8, m2, m3, m1. P4 delivers m1, m6, m7, m8, m2, m4, m3, m5.](l09-fifo-example)
+An execution of FIFO-order reliable broadcast with four processes; each process has a colour, a curved arrow is a broadcast, and a coloured dot is the delivery of a message of that colour. $P_1$ broadcasts $m_1$ and crashes, $P_2$ broadcasts $m_2$ and $m_3$, $P_3$ broadcasts $m_4$ and $m_5$, and $P_4$ broadcasts $m_6$, $m_7$ and $m_8$. The three correct processes deliver the eight messages in three different orders, but each of them delivers the messages of one sender in the order in which they were broadcast.
+
 ### How is FIFO-order reliable broadcast implemented using sequence numbers?
+
+![Two stacked boxes: FIFO Broadcast on top of RB. Above the first box the arrows FIFO_Broadcast (m) going in and FIFO_Deliver(m) going out; between the boxes the arrows Broadcast (m) going down and Deliver(m) going up.](l09-fifo-stack)
+FIFO broadcast as a module on top of reliable broadcast: it adds a sequence number to the messages it hands down, and puts back in order the ones that come up before delivering them.
 
 FIFO-order reliable broadcast is built on top of a regular reliable broadcast (`rb`) or of a uniform reliable broadcast (`urb`), by attaching a monotonically increasing local sequence number $\mathit{lsn}$ to every broadcast message, and by keeping the messages delivered out of order in a set `pending` until all the messages of that sender with smaller sequence numbers have been delivered.
 
@@ -143,6 +155,9 @@ Consider the blackboard example of a **distributed ledger of bank accounts**. A 
 11. Process $p_3$ looks at its local ledger: $p_0$ currently has $0$. $p_3$ rejects the transaction $T_4$ **as invalid**, because the balance of $p_0$ would become negative.
 12. The anomaly arises because $T_4$ was causally generated by $T_3$ ($T_3 \to T_4$), but $p_3$ delivered $T_4$ before $T_3$. FIFO broadcast cannot prevent it, because $T_3$ was broadcast by $p_1$ while $T_4$ was broadcast by $p_0$. A **causal order broadcast** primitive is needed, which preserves causality across different senders.
 
+![Four process lines with their initial balances: p0 has 3, p1 has 10, p2 and p3 have 0. Thin double arrows mark the broadcasts and thick arrows the deliveries of four transactions; red arrows follow the money. p0 broadcasts T(3,p0,p1), delivered by p1. p1 broadcasts T(5,p1,p2), delivered by p2, and T(6,p1,p0), delivered by p0. p0 then broadcasts T(3,p0,p3). p3 delivers T(5,p1,p2), T(3,p0,p1) and finally T(3,p0,p3), with the note: for p3 p0 balance is 0, invalid. A legend explains the three kinds of arrow.](l09-ledger-fifo)
+The example as drawn in the slides: a thin double arrow is the broadcast of a transaction, a thick arrow its delivery, and the red arrows follow the money. $p_3$ delivers $T_4 = T(3, p_0, p_3)$ without having delivered $T_3 = T(6, p_1, p_0)$: for $p_3$ the balance of $p_0$ is 0, and the transaction is invalid. In the figure $p_1$ broadcasts $T_2 = T(5, p_1, p_2)$ before it delivers $T_1 = T(3, p_0, p_1)$, so these two are concurrent: nothing changes for the anomaly.
+
 ### What is the definition of causal delivery?
 
 Causal order is an extension of Lamport's happened-before relation to broadcast messages. A message $m_1$ may have potentially caused a message $m_2$, written $m_1 \to m_2$, if any of the following holds:
@@ -151,11 +166,17 @@ Causal order is an extension of Lamport's happened-before relation to broadcast 
 2. Some process $p_j$ delivered $m_1$ and subsequently broadcast $m_2$.
 3. There exists a message $m'$ such that $m_1 \to m'$ and $m' \to m_2$ (transitivity).
 
+![Three small diagrams with the processes p, q and r. In (a), p broadcasts m1 and then m2. In (b), p broadcasts m1 and q, after receiving it, broadcasts m2. In (c), p broadcasts m1, q receives it and broadcasts m', and r receives m' and broadcasts m2.](l09-causal-rules)
+The three cases with three processes $p$, $q$ and $r$: (a) $p$ broadcasts $m_1$ and then $m_2$; (b) $q$ delivers $m_1$ and then broadcasts $m_2$; (c) $q$ delivers $m_1$ and broadcasts $m'$, and $r$ delivers $m'$ and broadcasts $m_2$.
+
 Causal-order reliable broadcast has the properties CRB1-CRB4, which are the four properties of reliable broadcast, plus:
 
 - **CRB5 (causal delivery):** for any message $m_1$ that potentially caused a message $m_2$, that is, $m_1 \to m_2$, no process delivers $m_2$ unless it has already delivered $m_1$.
 
 Like FIFO broadcast, causal broadcast can be regular or uniform. Causal delivery implies FIFO delivery, because of the first rule.
+
+![The same four process lines and transactions. A dashed frame labelled Concurrent encloses the broadcasts of T(3,p0,p1) and T(5,p1,p2). On the line of p3 a second dashed frame encloses the deliveries of T(3,p0,p1) and T(5,p1,p2); then p3 delivers T(6,p1,p0) and finally T(3,p0,p3). A note says: this is also OK.](l09-ledger-causal)
+The same example under causal order. $T(3, p_0, p_1)$ and $T(5, p_1, p_2)$ are concurrent (the dashed frame at the top), so $p_3$ may deliver them in either order. But $T(6, p_1, p_0)$ potentially caused $T(3, p_0, p_3)$, so $p_3$ delivers it first, and the last transaction is valid.
 
 ### How is No-Waiting Causal Reliable Broadcast implemented using the full history of messages?
 
@@ -205,6 +226,9 @@ Upon Event: rbDeliver(p_j, [DATA, m_past, m]):
   - `delivered := delivered ∪ {m}`: marks the message $m$ itself as delivered.
   - `if (p_j, m) ∉ past then: past := past || [(p_j, m)]`: appends $(p_j, m)$ to the local list $\mathit{past}$ of $p_i$. The test matters for the sender, which has already appended its own message when it broadcast it.
   - `trigger crbDeliver(p_j, m)`: delivers the message $m$ to the upper layer.
+
+![Three process lines; thick blue arrows are deliveries and blue boxes are notes. p1 broadcasts m1 and delivers it. p3 receives m1 and delivers it, with the note: p1, m1 is added to past. p3 then broadcasts m2, with the note: p1, m1 is sent together with m2. p1 delivers m2, with the note: p1 is already aware of p1, m1 so it just delivers m2. p2 receives m2 first and delivers m1 and then m2, with the note: p2 is not aware of p1, m1 but it got it through m2, so it will deliver both m1 and m2. Later m1 reaches p2, with the note: p2 already delivered m2 so it discards it.](l09-no-waiting-example)
+No-Waiting causal broadcast with three processes; a thick arrow is a delivery. $p_1$ broadcasts $m_1$; $p_3$ delivers it, adds it to its past, and then broadcasts $m_2$, which travels together with $m_1$. $p_1$ already knows $m_1$ and just delivers $m_2$. $p_2$ receives $m_2$ before $m_1$: it finds $m_1$ in the past carried by $m_2$ and delivers both, $m_1$ first. When the original $m_1$ finally arrives, $p_2$ discards it: it has already delivered it together with $m_2$.
 
 ### What are the space limits of No-Waiting Causal Broadcast, and how does garbage collection solve them?
 
@@ -261,6 +285,9 @@ The garbage collection, however, does not put a bound on the size of $\mathit{pa
 
 Instead of sending the full history of messages ($\mathit{past}$), **Waiting Causal Reliable Broadcast** replaces the history lists with compact **vector clocks** $V[1 \dots N]$ of size $n$. Each process $p_i$ maintains a vector clock $V_i[1 \dots N]$, where $V_i[j]$ is the number of messages broadcast by process $p_j$ that $p_i$ has delivered. The algorithm needs no failure detector: it works in the fail-silent model.
 
+![Two stacked boxes: Causal Order Broadcast on top of RB. Above the first box the arrows CO_Broadcast (m) going in and CO_Deliver(m) going out; between the boxes the arrows Broadcast (m) going down and Deliver(m) going up.](l09-waiting-stack)
+Causal-order broadcast as a module on top of reliable broadcast. The waiting algorithm needs nothing else below it.
+
 ``` Waiting Causal Reliable Broadcast
 # Algorithm 3: Waiting Causal Reliable Broadcast (Vector Clock Approach)
 # Implemented on process p_i using Reliable Broadcast (rb)
@@ -312,6 +339,9 @@ When a message arrives whose timestamp is not yet covered by $V$, the process de
 4. The message $m_2$ is faster than $m_1$ and reaches process $p_2$ first. The vector of $p_2$ is still $[0, 0, 0]$, and $[1, 0, 0] \le [0, 0, 0]$ is false: $m_2$ waits in $\mathit{pending}$.
 5. Eventually $m_1$ reaches $p_2$: $[0, 0, 0] \le [0, 0, 0]$, so $p_2$ delivers $m_1$ and its vector becomes $[1, 0, 0]$.
 6. Now the condition holds for $m_2$ too: $p_2$ delivers $m_2$ and increments the component of $p_3$, so its vector becomes $[1, 0, 1]$.
+
+![Three process lines with column vectors next to them, all starting from 0, 0, 0; thick blue arrows are deliveries. p1 broadcasts m1 and delivers it, reaching 1, 0, 0. p3 delivers m1, reaching 1, 0, 0, broadcasts m2 and delivers it, reaching 1, 0, 1. p1 delivers m2, reaching 1, 0, 1. At p2, m2 arrives first, shown with a dotted vector 1, 0, 0 and a dashed arrow to a later point; then m1 arrives and p2 delivers it, reaching 1, 0, 0, and then delivers m2, reaching 1, 0, 1. A note says: when m2 arrives V2 greater than m.VC, then p2 delays the delivery.](l09-waiting-example)
+The execution described above, as drawn in the slides; next to each line, the vector of the process before and after its deliveries (the thick arrows). At $p_2$ the message $m_2$ arrives first, with the timestamp $[1, 0, 0]$ (the dotted vector), which the vector $[0, 0, 0]$ of $p_2$ does not cover: the dashed arrow postpones the delivery until $m_1$ has been delivered. The note in the figure writes this comparison the other way round.
 
 The vectors of this algorithm are similar to the vector clocks of Lecture 4, but they are not updated in the same way: a process increments a component when it **delivers** a message, not when it broadcasts one, and it increments its own component only when it delivers its own message. This is why the separate counter $\mathit{lsn}$ is needed. A process can broadcast two messages one right after the other, before delivering the first one itself: with $\mathit{lsn}$ the first message carries $0$ and the second one carries $1$ in the component of the sender, while a plain copy of $V$ would give the same timestamp to both, and the order between them would be lost.
 

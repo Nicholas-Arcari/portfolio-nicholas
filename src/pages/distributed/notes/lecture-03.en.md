@@ -60,6 +60,9 @@ To model partial synchrony without exposing specific timing bounds in the proofs
 - There exist a time $T < \infty$, unknown to the processes, and a delay bound $\Delta > 0$ such that for all real times $t \ge T$, every message sent by a correct process at time $t$ is delivered by time $t + \Delta$: after $T$ the system is synchronous, and it stays synchronous forever.
 - The time $T$ is purely a theoretical construct for the proofs: because $T$ is finite, any window of synchrony that an algorithm needs in order to make progress (e.g., $1\text{ hour}$ or $10\text{ hours}$ of stable bounded delays) is guaranteed to exist after $T$.
 
+![A curve of the message delay over time crossing a horizontal dotted line labelled Threshold. The stretches above the line are marked async, a stretch below it is marked sync, and after a point T on the time axis the curve stays below the line.](l03-eventual-synchrony)
+The delay of the messages over time in an eventually synchronous system. While the curve is above the threshold the system behaves asynchronously (async), while it is below it behaves synchronously (sync); from the time $T$ on, the delay stays below the threshold forever. The threshold is the bound $\Delta$ of the definition.
+
 ### What is the relationship between system executions across the three synchrony models?
 
 Let $E_{\text{Sync}}$, $E_{\text{EvSync}}$, and $E_{\text{Async}}$ denote the sets of all valid executions of the synchronous, eventually synchronous, and asynchronous models, respectively. They are related by inclusion: $$E_{\text{Sync}} \subset E_{\text{EvSync}} \subset E_{\text{Async}}$$
@@ -75,6 +78,9 @@ Let $P_{\text{Async}}$, $P_{\text{EvSync}}$, and $P_{\text{Sync}}$ denote the se
 - In the asynchronous model, the adversary has the largest set of executions to choose from in order to disrupt an algorithm, which restricts the solvable problems to a small set ($P_{\text{Async}}$).
 - In the synchronous model, the constrained set of executions allows solving the largest class of problems ($P_{\text{Sync}}$), including deterministic consensus.
 - In the eventually synchronous model ($P_{\text{EvSync}}$), virtually all the problems solvable in synchronous systems can be solved, with the sole restriction that no bound on the time needed to make progress can be guaranteed.
+
+![Left: three nested rectangles, Sync inside Eventual-Sync inside Async. Right: three nested ovals, Async inside E-Sync inside Sync.](l03-model-inclusions)
+The two inclusions side by side. Left, the sets of executions: every synchronous execution is also eventually synchronous, and every eventually synchronous one is also asynchronous. Right, the sets of solvable problems, where the order is reversed: what can be solved in the asynchronous model can be solved in the other two as well.
 
 ## Clock synchronization and physical hardware clocks
 
@@ -122,6 +128,9 @@ The **clock skew** is the absolute difference between the readings of two softwa
 - **Fast clock:** $\frac{d\,\mathrm{HT}_i(t)}{dt} > 1$. The clock ticks faster than real time (e.g., it measures $2\text{ hours}$ when only $1\text{ hour}$ of real time has elapsed).
 - **Slow clock:** $\frac{d\,\mathrm{HT}_i(t)}{dt} < 1$. The clock ticks slower than real time (e.g., it measures $30\text{ minutes}$ when $1\text{ hour}$ of real time has elapsed).
 
+![A plot of hardware time against real time with three straight lines from the origin: a steep blue one, Fast clock, with derivative greater than 1; a black diagonal, Perfect clock, with derivative equal to 1; a flatter brown one, Slow clock, with derivative less than 1.](l03-drift-rate)
+Hardware time against real time for three clocks: the perfect clock follows the diagonal, a fast clock rises more steeply and a slow one less. The figure writes $H(t)$ for the hardware clock.
+
 For example, a drift rate of 2 microseconds per second means that the clock advances by 1 second plus 2 microseconds for every second of real time. Unlike the skew, which can be measured once and corrected, the drift makes the error accumulate over time: this is why clocks must be synchronized again and again.
 
 ### What causes physical clock drift to vary dynamically over time?
@@ -143,6 +152,9 @@ Even if two correct clocks $C_1$ and $C_2$ are perfectly synchronized at real ti
 - Clock $C_2$ is constantly slow at the minimum allowed rate: $\frac{dC_2}{dt} = 1 - \rho$.
 
 After a real-time interval of length $\Delta t = t_1 - t_0$, the readings of the two clocks are: $$C_1(t_1) = (1 + \rho) \Delta t$$ $$C_2(t_1) = (1 - \rho) \Delta t$$ Subtracting $C_2(t_1)$ from $C_1(t_1)$ yields the maximum accumulated skew: $$\text{Skew}(t_1) = |C_1(t_1) - C_2(t_1)| = ((1 + \rho) - (1 - \rho)) \Delta t = 2 \rho \Delta t$$ To keep the clock skew below a target threshold $\delta_{\max}$, processes **must** run a clock re-synchronization protocol at intervals $\Delta t$ satisfying: $$\Delta t \le \frac{\delta_{\max}}{2\rho}$$
+
+![A time line with two marks. At time 0, Clock 1 and Clock 2 are joined by an arrow labelled Perfect sync. At time t equal to Delta over 2 rho, Clock 1 reads Delta over 2 rho plus Delta over 2 and Clock 2 reads Delta over 2 rho minus Delta over 2: their difference is Delta.](l03-skew-bound)
+The worst case on a time line, with $\Delta$ in the role of the target skew $\delta_{\max}$. The two clocks are perfectly synchronized at time 0; clock 1 runs at rate $1 + \rho$ and clock 2 at rate $1 - \rho$, so at time $t = \Delta / 2\rho$ their readings differ by exactly $\Delta$. The clocks have to be synchronized again before then.
 
 ### What is the monotonicity property of software clocks?
 
@@ -190,6 +202,9 @@ Clocks that are internally synchronized are not necessarily externally synchroni
 
 **Accuracy.** Let $\mathit{min}$ be the minimum transmission time of a message. The reply cannot have travelled for less than $\mathit{min}$, nor for more than $T_{\mathit{round}} - \mathit{min}$ (the request took at least $\mathit{min}$). In both extreme cases the error of the estimate $T_{\mathit{round}}/2$ has the same size, so the accuracy of the algorithm is $$\pm \left( \frac{T_{\mathit{round}}}{2} - \mathit{min} \right)$$
 
+![Two horizontal lines, p above and S below, with two request and reply paths between the same start and end points on p. In red, a short request and a long reply; in blue, a long request and a short reply. Segments below mark min, RTT/2 and RTT.](l03-cristian-accuracy)
+The two extreme cases behind the accuracy of Cristian's algorithm; RTT is the round-trip time $T_{\mathit{round}}$. In red, the request $m_r$ takes the minimum time and the reply $m_t$ all the rest; in blue (with green labels), the opposite. The process $p$ only measures the round trip, so it cannot tell the two cases apart: by assuming that the reply took half of it, it is wrong by at most $T_{\mathit{round}}/2 - \mathit{min}$, in one direction or the other.
+
 The algorithm also works, probabilistically, in an asynchronous system, but the synchronization is achieved only if the round-trip times are small with respect to the required accuracy. The time server is a single point of failure, so Cristian suggests using a group of synchronized time servers and asking several of them at the same time. Since servers may also be faulty or malicious, redundancy and authentication are needed.
 
 ### How does the Berkeley algorithm work?
@@ -203,6 +218,9 @@ The **Berkeley algorithm** (Gusella and Zatti, 1989) is an internal synchronizat
 
 **Example.** The master reads 3:05, and the other clocks read 2:55 ($p_1$), 3:00 ($p_2$) and 3:25 ($p_3$). The differences are $\Delta p_m = 0$, $\Delta p_1 = -10$, $\Delta p_2 = -5$ and $\Delta p_3 = +20$ minutes: $p_3$ is too far from the master and is considered faulty. The average is $\mathit{avg} = (0 - 10 - 5)/3 = -5$, and the corrections are $-5$ for the master, $+5$ for $p_1$, $0$ for $p_2$ and $-25$ for $p_3$: all the clocks converge to 3:00.
 
+![Three drawings of a master clock connected by a bus to three slave clocks. In the first, the master reads 3:05 and the slaves 2:55, 3:00 and 3:25, with the differences 0, -10, -5 and +20 on the arrows and the third slave set apart by a dashed line. In the second, the arrows carry the corrections -5, +5, 0 and -25. In the third, all four clocks read 3:00.](l03-berkeley)
+The example in three steps, from left to right; Slave 1, 2 and 3 are $p_1$, $p_2$ and $p_3$. The master collects the differences (0, -10, -5 and +20 minutes) and leaves out the third slave, whose clock is too far from its own. It then sends the corrections (-5, +5, 0 and -25). Once they are applied, all the clocks read 3:00.
+
 The accuracy of the protocol depends on the maximum round-trip time: the master ignores the clock values whose round trip took longer than a maximum. If the master crashes, another master is elected. Discarding the values that differ too much from the others also makes the algorithm tolerant to processes that send wrong values.
 
 ### What is the Network Time Protocol (NTP)?
@@ -215,6 +233,12 @@ In an arbitrary graph, synchronization can follow a tree, in which a server impo
 
 - **Global skew:** the maximum possible skew between any two nodes of the graph.
 - **Local skew:** the maximum possible skew between two neighbors.
+
+![The same graph of ten nodes drawn twice. On the left, titled Tree like, a red node labelled Server and a set of red edges forming a tree that reaches every node, with the words Server imposes its clock. On the right, titled Fully distributed, the plain graph with the words Adjust the clocks based on your neighbours.](l03-graph-synchronization)
+Two ways of synchronizing the clocks on the same graph. Left, tree-like: a server imposes its clock along the edges of a spanning tree (in red). Right, fully distributed: each node adjusts its clock by looking at its neighbors.
+
+![The same graph twice, with a clock value written in each node: 4, 5, 3, 4, 2, 2, 1, 4, 4, 2. On the left two red arrows point at the nodes with 5 and 1, with the words Global skew 4. On the right two red arrows point at two adjacent nodes with 4 and 2, with the words Local skew 2.](l03-skew-global-local)
+The numbers in the nodes are clock values. Left, the global skew: the largest difference between any two nodes, here $5 - 1 = 4$. Right, the local skew: the largest difference between two neighbors, here $4 - 2 = 2$.
 
 ## Recap of an exercise on links
 
