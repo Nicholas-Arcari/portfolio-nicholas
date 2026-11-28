@@ -1,0 +1,1 @@
+import{j as o}from"./react-Bazz6KG_.js";import{H as r}from"./HomeworkShell-dbWm9YsP.js";import"./index-5FnjlOQk.js";import"./romeDate-XskaA9i7.js";import"./StatisticsLayout-H6_Ga9Qk.js";import"./masterDetails-YqY-oqJH.js";const a=()=>o.jsx(r,{slug:"homework-8"});export{a as default};
