@@ -112,7 +112,7 @@ async function main() {
         await visit(page, base, route);
         await page.addScriptTag({ content: AXE });
         const violations = await page.evaluate(async () => {
-          const result = await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } });
+          const result = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } });
           return result.violations.map((v) => `${v.id} x${v.nodes.length} (${v.nodes[0].target.join(' ').slice(-60)})`);
         });
         violations.forEach((v) => report(`[axe ${theme}] ${route}`, v));

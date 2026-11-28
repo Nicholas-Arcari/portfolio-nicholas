@@ -7,7 +7,7 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 export default defineConfig([
   globalIgnores(['dist']),
   {
-    files: ['**/*.{js,jsx}'],
+    files: ['**/*.{js,jsx}', 'build/**/*.mjs'],
     extends: [
       js.configs.recommended,
       reactHooks.configs.flat.recommended,
@@ -26,9 +26,11 @@ export default defineConfig([
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
     },
   },
-  // Gli script della build girano in Node, non nel browser
+  // Gli script della build girano in Node, non nel browser; quelli dei
+  // controlli (.mjs) anche nel browser, nelle funzioni che eseguono dentro le
+  // pagine
   {
-    files: ['build/**/*.js'],
+    files: ['build/**/*.{js,mjs}'],
     languageOptions: {
       globals: globals.node,
     },
