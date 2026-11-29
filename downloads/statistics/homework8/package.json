@@ -1,0 +1,15 @@
+{
+  "name": "homework8-statistics",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Homework #8 - Statistics: correlation and regression, the least squares functional, the two regression lines and r as the geometric mean of the regression coefficients.",
+  "author": "Nicholas Arcari",
+  "type": "commonjs",
+  "main": "homework8.js",
+  "scripts": {
+    "start": "node homework8.js"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}

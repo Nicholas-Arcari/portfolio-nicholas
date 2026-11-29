@@ -1,1 +1,0 @@
-import"./rolldown-runtime-9C0vUP4u.js";import{p as e,t}from"./react-BjN7MaVH.js";import{t as n}from"./HomeworkShell-DiO00A4i.js";e();var r=t(),i=()=>(0,r.jsx)(n,{slug:`homework-8`});export{i as default};
