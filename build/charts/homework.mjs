@@ -13,6 +13,8 @@
 
 // le righe in cui cercare i punti dei dati da trascinare dell'HW4: sopra la loro retta, dal basso in su
 const DRAG_ROWS = Array.from({ length: 52 }, (_, i) => 0.36 - i * 0.006);
+// e quelle dei punti dell'HW8 (all'apertura gli 11 di Anscombe I): tutta l'altezza del grafico, dall'alto in basso
+const POINT_ROWS = Array.from({ length: 81 }, (_, i) => 0.1 + i * 0.01);
 
 export const HOMEWORK = [
   {
@@ -140,5 +142,24 @@ export const HOMEWORK = [
       { type: 'wheel', title: '1.11', section: 'hw7-speed', chart: 0 },
     ],
     sources: [{ kind: 'editor', title: 'l\'editor della prior', section: 'hw7-try-prior', site: 'canvas.hw7-editor', zip: 'canvas.editor' }],
+  },
+  {
+    id: 'hw8',
+    name: 'HW8',
+    route: '/statistics/homework-8',
+    zip: 'homework8',
+    anchors: ['hw8-conclusion'],
+    charts: 18,
+    zoomable: 17,
+    checks: 77,
+    steps: [
+      { type: 'slider', title: '2.2, la pendenza', section: 'hw8-try-line', chart: 0 },
+      { type: 'slider', title: '2.3, rho', section: 'hw8-try-rho', chart: 0 },
+      { type: 'slider', title: '3.2, il rumore', section: 'hw8-try-cpa', chart: 0 },
+      { type: 'box', title: '3.2, le 256 ipotesi', section: 'hw8-try-cpa', chart: 0 },
+      { type: 'wheel', title: '2.7, Galton', section: 'hw8-mean', chart: 0 },
+      { type: 'choice', title: '3.1, Spearman', section: 'hw8-nslkdd', button: '^Spearman$' },
+    ],
+    sources: [{ kind: 'drag', title: 'i punti da trascinare', section: 'hw8-try-points', site: 'canvas.hw7-editor', zip: 'canvas.editor', zoomAt: [0.5, 0.5], rows: POINT_ROWS }],
   },
 ];

@@ -32,7 +32,8 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
  * la libreria importa e che finiscono dentro di lei (i parametri della
  * consegna dell'Exercise 1, la lista di parole di BIP-39 dell'Exercise 2, il
  * corpus dell'Homework #2, i record di NSL-KDD dell'Homework #6, gli SMS e
- * NSL-KDD dell'Homework #7; gli Homework #3, #4 e #5 non ne hanno). `ui`
+ * NSL-KDD dell'Homework #7, le colonne numeriche di NSL-KDD dell'Homework #8;
+ * gli Homework #3, #4 e #5 non ne hanno). `ui`
  * sono i moduli dell'interfaccia comuni a piu' homework, uniti ad app.js
  * prima di view.js: il kit dei grafici interattivi (chartkit), nell'ordine
  * in cui dipendono l'uno dall'altro.
@@ -132,6 +133,17 @@ export const HOMEWORKS = [
     ui: CHARTKIT,
     contents: 'Data and computations: the SMS Spam Collection (5,574 SMS) and four columns plus the source bytes of NSL-KDD (KDDTest+), the four kinds of convergence\n * with their counterexamples, exact Kolmogorov distances, Berry-Esseen, Slutsky, the delta method, Glivenko-Cantelli and the MLE, sqrt(n) and alarms in bursts,\n * heavy tails, conditional probability, Bayes on alarms, a Bayesian network, Wald\'s sequential test, Beta posteriors on a grid, coverage of intervals,\n * naive Bayes filters, Bernstein-von Mises, birthday collisions, xoshiro128** and SplitMix64, charts with labels and toggling legends,\n * and command line (node homework7.js [options]).',
     description: 'Homework #7 - Statistics: the modes of convergence and the role of sqrt(n); conditional probability, Bayes\' theorem and statistical inference.',
+  },
+  {
+    number: '8',
+    name: 'Homework #8',
+    source: 'hw8',
+    library: 'homework8.js',
+    global: 'Homework8',
+    inner: ['nslkdd.js'],
+    ui: CHARTKIT,
+    contents: 'Data and computations: 14 numerical columns of NSL-KDD (KDDTest+), Anscombe\'s quartet and Galton\'s heights, covariance and r with compensated\n * two-pass sums, Welford and the plain sums, the exact check of r^2 = byx bxy with BigInt, Spearman and Kendall (Knight), the exact density of r\n * (Fisher, Hotelling) and Fisher\'s z, the t tests, the least squares functional and its level curves, regression towards the mean,\n * correlation power analysis on simulated AES traces, xoshiro128** and SplitMix64, charts with labels and toggling legends,\n * the points to drag, and command line (node homework8.js [options]).',
+    description: 'Homework #8 - Statistics: correlation and regression, the least squares functional, the two regression lines and r as the geometric mean of the regression coefficients.',
   },
 ];
 

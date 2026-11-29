@@ -56,6 +56,7 @@ const Theory4 = lazy(() => import('./pages/statistics/theory/Theory4'));
 const Theory5 = lazy(() => import('./pages/statistics/theory/Theory5'));
 const Theory6 = lazy(() => import('./pages/statistics/theory/Theory6'));
 const Theory7 = lazy(() => import('./pages/statistics/theory/Theory7'));
+const Theory8 = lazy(() => import('./pages/statistics/theory/Theory8'));
 
 function App() {
   return (
@@ -113,6 +114,7 @@ function App() {
                 <Route path="/statistics/homework-5/theory" element={<Theory5 />} />
                 <Route path="/statistics/homework-6/theory" element={<Theory6 />} />
                 <Route path="/statistics/homework-7/theory" element={<Theory7 />} />
+                <Route path="/statistics/homework-8/theory" element={<Theory8 />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
             </Suspense>

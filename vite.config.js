@@ -85,14 +85,15 @@ export default defineConfig({
         // Lo stesso per i dati degli homework di Statistics: il testo di Alice
         // nel Paese delle Meraviglie dell'Homework #2 (il corpus della
         // crittanalisi del cifrario di Cesare), i record di NSL-KDD
-        // dell'Homework #6 e, nel #7, gli SMS della SMS Spam Collection e la
-        // sua versione di NSL-KDD (circa 900 KB in tutto). Ognuno nel suo
+        // dell'Homework #6, nel #7 gli SMS della SMS Spam Collection e la
+        // sua versione di NSL-KDD, nell'#8 le colonne numeriche di NSL-KDD
+        // (circa 1,35 MB in tutto). Ognuno nel suo
         // file, scaricato insieme alla pagina ma tenuto in cache quando
         // cambiano solo il codice o i testi. I sorgenti restano gli stessi, e
         // con loro la copia d'archivio (build/homework-standalone.js).
         manualChunks(id) {
           if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) return 'react';
-          const dataset = id.match(/[\\/]src[\\/]pages[\\/]statistics[\\/](hw2a|hw6|hw7)[\\/](corpus|smsspam|nslkdd)\.js$/);
+          const dataset = id.match(/[\\/]src[\\/]pages[\\/]statistics[\\/](hw2a|hw6|hw7|hw8)[\\/](corpus|smsspam|nslkdd)\.js$/);
           if (dataset) return `${dataset[1]}-${dataset[2]}`;
           return undefined;
         },

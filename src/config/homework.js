@@ -120,17 +120,15 @@ export const STATISTICS_HOMEWORK = [
     due: '2026-11-26T21:00:00+01:00',
   },
   {
-    // in preparazione: la consegna non e' ancora arrivata, la pagina dice
-    // soltanto che e' in preparazione (Homework8.jsx)
     slug: 'homework-8',
     name: 'Homework #8',
     type: 'homework',
-    theory: false,
+    theory: true,
     description: {
-      it: 'In preparazione.',
-      en: 'In preparation.',
+      it: 'La correlazione e la regressione: covarianza, r come coseno, i suoi limiti e la sua legge nel campione, Spearman e Kendall; il funzionale dei minimi quadrati F(a, b) risolto con le derivate e completando i quadrati, le due rette di regressione e la verifica che r è la media geometrica dei coefficienti, anche in aritmetica esatta. Su dati simulati, sui vostri punti, su NSL-KDD, Anscombe e Galton, e nella correlation power analysis su AES.',
+      en: 'Correlation and regression: covariance, r as a cosine, its limits and its law in the sample, Spearman and Kendall; the least squares functional F(a, b) solved with derivatives and by completing the squares, the two regression lines and the check that r is the geometric mean of the coefficients, also in exact arithmetic. On simulated data, on your own points, on NSL-KDD, Anscombe and Galton, and in correlation power analysis on AES.',
     },
-    completed: null,
+    completed: '2026-11-28T23:59:00+01:00',
     due: '2026-12-03T21:00:00+01:00',
   },
   {
