@@ -1,0 +1,15 @@
+{
+  "name": "homework9-statistics",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Homework #9 - Statistics: the Poisson process, simulated and tested, with the laws of its gaps and arrival times proved, on simulated and real arrivals; regression with a parabola, R^2 and when it equals r^2.",
+  "author": "Nicholas Arcari",
+  "type": "commonjs",
+  "main": "homework9.js",
+  "scripts": {
+    "start": "node homework9.js"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}
