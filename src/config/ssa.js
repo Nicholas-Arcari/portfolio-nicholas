@@ -243,4 +243,44 @@ export const SSA_LECTURES = [
       it: 'Più riferimenti allo stesso oggetto: utili, ma pericolosi, perché codice esterno a un oggetto può cambiarne la rappresentazione interna attraverso un alias (representation exposure), come nel difetto di getSigners del JDK 1.1.1. Due rimedi dalla sicurezza basata sul linguaggio: sistemi di tipi per il controllo degli alias (campi rep, ownership, universe, tipi confinati) e l\'immutabilità, con le sue sottigliezze: campi final, thread e costruttori che lasciano sfuggire this.',
     },
   },
+  {
+    n: 23,
+    slug: 'lecture-23',
+    file: 'lecture-23',
+    title: { en: 'Sandboxing', it: 'Sandboxing' },
+    description: {
+      en: 'Limiting at run time what each part of a system may do. Compartmentalisation, classic OS access control and why it is not enough: a huge TCB, complex policies, no control inside a process. Code-based access control in Java and .NET (protection domains, permissions, policy files) enforced by stack walking, with its modifiers and a TOCTOU pitfall. Then hardware sandboxing for unsafe languages: secure enclaves, Intel SGX and execution-aware memory protection.',
+      it: 'Limitare a tempo di esecuzione ciò che ogni parte di un sistema può fare. La compartimentazione, il controllo degli accessi classico del sistema operativo e perché non basta: una TCB enorme, politiche complesse, nessun controllo dentro un processo. Il controllo degli accessi basato sul codice di Java e .NET (domini di protezione, permessi, policy file) applicato dallo stack walking, con i suoi modificatori e una trappola TOCTOU. Poi la sandbox hardware per i linguaggi unsafe: enclave sicure, Intel SGX e la protezione della memoria execution-aware.',
+    },
+  },
+  {
+    n: 24,
+    slug: 'lecture-24',
+    file: 'lecture-24',
+    title: { en: 'Testing', it: 'Testing' },
+    description: {
+      en: 'How the testing that every project already pays for can serve security. Eight kinds of testing, roughly in the order of development, each with what it can catch: scenario testing with abuse and misuse cases, specification testing, in-line testing with assertions and its costs, unit testing, human interaction testing, integration testing, acceptance testing, and final testing of the whole program with random or grammar-generated input, where fuzzing comes from.',
+      it: 'Come il testing che ogni progetto già paga può servire alla sicurezza. Otto tipi di test, più o meno nell\'ordine dello sviluppo, ognuno con ciò che può scoprire: test di scenario con abuse case e misuse case, test della specifica, test in linea con le asserzioni e i loro costi, test di unità, test dell\'interazione umana, test di integrazione, test di accettazione e test finale dell\'intero programma con input casuali o generati da una grammatica, da cui nasce il fuzzing.',
+    },
+  },
+  {
+    n: 25,
+    slug: 'lecture-25',
+    file: 'lecture-25',
+    title: { en: 'Fuzzy Testing', it: 'Fuzzy testing' },
+    description: {
+      en: 'Generating test inputs automatically and watching for failures. Test suites, oracles and code coverage, why security testing needs negative test cases (the goto fail bug), and fuzzing: from random inputs to mutation-based and generation-based fuzzing of file formats and protocols, whitebox fuzzing with symbolic execution and SMT solvers as in Microsoft\'s SAGE, and evolutionary fuzzing guided by coverage as in afl.',
+      it: 'Generare automaticamente gli input di test e osservare i fallimenti. Test suite, oracoli e copertura del codice, perché il testing di sicurezza ha bisogno di casi di test negativi (il bug goto fail), e il fuzzing: dagli input casuali al fuzzing basato su mutazioni e su generazione per formati di file e protocolli, il fuzzing whitebox con esecuzione simbolica e solver SMT come in SAGE di Microsoft, e il fuzzing evolutivo guidato dalla copertura come in afl.',
+    },
+  },
+  {
+    n: 26,
+    slug: 'lecture-26',
+    file: 'lecture-26',
+    title: { en: 'Program Verification', it: 'Verifica dei programmi' },
+    description: {
+      en: 'Proving that a program satisfies a property in all its executions, not only in those a test tries. What verification needs (a formal semantics, a specification language, a program logic and a tool), assertions, pre- and postconditions and loop invariants, why loops, the heap and concurrency make it hard, verification condition generation, JML for Java, and verifying the verifiers: a formal semantics of the JVM in the Coq theorem prover.',
+      it: 'Dimostrare che un programma soddisfa una proprietà in tutte le sue esecuzioni, non solo in quelle che un test prova. Che cosa serve alla verifica (una semantica formale, un linguaggio di specifica, una logica dei programmi e uno strumento), asserzioni, precondizioni, postcondizioni e invarianti di ciclo, perché cicli, heap e concorrenza la rendono difficile, la generazione delle condizioni di verifica, JML per Java, e la verifica dei verificatori: una semantica formale della JVM nel dimostratore Coq.',
+    },
+  },
 ];
