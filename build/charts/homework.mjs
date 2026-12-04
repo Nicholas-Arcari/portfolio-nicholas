@@ -13,7 +13,7 @@
 
 // le righe in cui cercare i punti dei dati da trascinare dell'HW4: sopra la loro retta, dal basso in su
 const DRAG_ROWS = Array.from({ length: 52 }, (_, i) => 0.36 - i * 0.006);
-// e quelle dei punti dell'HW8 (all'apertura gli 11 di Anscombe I): tutta l'altezza del grafico, dall'alto in basso
+// e quelle dei punti dell'HW8 e dell'HW9 (all'apertura gli 11 di Anscombe I e II): tutta l'altezza del grafico, dall'alto in basso
 const POINT_ROWS = Array.from({ length: 81 }, (_, i) => 0.1 + i * 0.01);
 
 export const HOMEWORK = [
@@ -161,5 +161,25 @@ export const HOMEWORK = [
       { type: 'choice', title: '3.1, Spearman', section: 'hw8-nslkdd', button: '^Spearman$' },
     ],
     sources: [{ kind: 'drag', title: 'i punti da trascinare', section: 'hw8-try-points', site: 'canvas.hw7-editor', zip: 'canvas.editor', zoomAt: [0.5, 0.5], rows: POINT_ROWS }],
+  },
+  {
+    id: 'hw9',
+    name: 'HW9',
+    route: '/statistics/homework-9',
+    zip: 'homework9',
+    anchors: ['hw9-conclusion'],
+    // 28 grafici del kit e la parabola da trascinare
+    charts: 29,
+    players: 2,
+    checks: 65,
+    steps: [
+      { type: 'slider', title: '1.2, l\'intensità', section: 'hw9-simulation' },
+      { type: 'slider', title: 'prova dal vivo, l\'intensità', section: 'hw9-try-live', chart: 0 },
+      { type: 'box', title: '1.3, gli interarrivi', section: 'hw9-interarrival', chart: 0, tip: true },
+      { type: 'choice', title: '1.4, k = 50', section: 'hw9-arrival', button: '^k = 50$' },
+      { type: 'wheel', title: '2.1, NSL-KDD', section: 'hw9-dataset', chart: 0, tip: true },
+      { type: 'slider', title: 'prova R² = r², la curvatura', section: 'hw9-try-equality' },
+    ],
+    sources: [{ kind: 'drag', title: 'la parabola da trascinare', section: 'hw9-try-parabola', site: 'canvas.hw7-editor', zip: 'canvas.editor', zoomAt: [0.5, 0.5], rows: POINT_ROWS }],
   },
 ];

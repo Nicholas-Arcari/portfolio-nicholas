@@ -145,6 +145,17 @@ export const HOMEWORKS = [
     contents: 'Data and computations: 14 numerical columns of NSL-KDD (KDDTest+), Anscombe\'s quartet and Galton\'s heights, covariance and r with compensated\n * two-pass sums, Welford and the plain sums, the exact check of r^2 = byx bxy with BigInt, Spearman and Kendall (Knight), the exact density of r\n * (Fisher, Hotelling) and Fisher\'s z, the t tests, the least squares functional and its level curves, regression towards the mean,\n * correlation power analysis on simulated AES traces, xoshiro128** and SplitMix64, charts with labels and toggling legends,\n * the points to drag, and command line (node homework8.js [options]).',
     description: 'Homework #8 - Statistics: correlation and regression, the least squares functional, the two regression lines and r as the geometric mean of the regression coefficients.',
   },
+  {
+    number: '9',
+    name: 'Homework #9',
+    source: 'hw9',
+    library: 'homework9.js',
+    global: 'Homework9',
+    inner: ['../hw8/nslkdd.js', 'lab.js'],
+    ui: CHARTKIT,
+    contents: 'Data and computations: the connection arrivals of the laboratory of the thesis (Zeek conn.log of twenty benign hosts and of nmap -T4 and -T1),\n * 14 numerical columns of NSL-KDD (KDDTest+), Anscombe\'s quartet and Galton\'s heights; the Poisson process by exponential gaps, by a Poisson count\n * with uniform times and by a Bernoulli grid, its repetitions, superposition and thinning; Kolmogorov\'s exact law (Durbin\'s matrix), Lilliefors by\n * simulation, Ljung-Box, the index of dispersion and the chi-square fit; least squares polynomials by Householder QR on the centred x, orthogonal\n * polynomials, R^2 and r^2 with the partial correlation, the F test, exact rational checks with BigInt, condition numbers; xoshiro128** and\n * SplitMix64, charts with labels and toggling legends, the points to drag, and command line (node homework9.js [options]).',
+    description: 'Homework #9 - Statistics: the Poisson process, simulated and tested, with the laws of its gaps and arrival times proved, on simulated and real arrivals; regression with a parabola, R^2 and when it equals r^2.',
+  },
 ];
 
 const folderOf = (hw) => `homework${hw.number}`;

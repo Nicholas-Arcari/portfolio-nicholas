@@ -1264,6 +1264,11 @@ body.dark-mode .hw1-scroll {
 .hw1-compact tr.is-empty td {
     color: #aaa;
 }
+/* le tabelle con molte colonne di numeri (Homework #9): sui telefoni non si
+   schiacciano fino a spezzare le cifre, scorrono di lato nel loro riquadro */
+.hw1-compact.hw9-wide {
+    min-width: 40em;
+}
 .hw1-figure-wide {
     margin: 0.5em 0 1.5em;
 }

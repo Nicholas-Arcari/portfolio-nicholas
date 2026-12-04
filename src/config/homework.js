@@ -132,6 +132,18 @@ export const STATISTICS_HOMEWORK = [
     due: '2026-12-03T21:00:00+01:00',
   },
   {
+    slug: 'homework-9',
+    name: 'Homework #9',
+    type: 'homework',
+    theory: true,
+    description: {
+      it: 'Il processo di Poisson simulato in tre modi, dalle sue tre definizioni: le leggi dei tempi di interarrivo e di arrivo, Exp(λ) e Gamma(k, λ), confrontate con quelle empiriche e dimostrate; sovrapposizione, diradamento e gli arrivi veri del laboratorio della tesina. Poi la regressione con una parabola: R², le due parabole, quando R² coincide con r² (con dimostrazione e verifica esatta) e il test F.',
+      en: 'The Poisson process simulated in three ways, from its three definitions: the laws of the interarrival and arrival times, Exp(λ) and Gamma(k, λ), compared with the empirical ones and proved; superposition, thinning and the real arrivals of the thesis laboratory. Then regression with a parabola: R², the two parabolas, when R² equals r² (with a proof and an exact check) and the F test.',
+    },
+    completed: '2026-12-04T23:59:00+01:00',
+    due: '2026-12-10T21:00:00+01:00',
+  },
+  {
     // progetto di gruppo: The Anomaly Guard. Il codice sta nel suo repository;
     // la pagina ne mostra la demo pubblicata (Project1.jsx)
     slug: 'project-1',
