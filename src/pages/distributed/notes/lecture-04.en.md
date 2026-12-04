@@ -99,6 +99,9 @@ The three properties of the perfect link hold directly, because the algorithm us
 
 Physical clock synchronization algorithms try to make distributed clocks agree on a common value, but they rest on an estimate of the transmission delay, which in many systems is hard to obtain with good precision, and which is not available at all in an asynchronous system. For many applications, moreover, it is not important *when* things happened but *in which order* they happened. The goal is therefore a way of timestamping events that follows the intuitive notion of causality, without using physical time.
 
+![Two space-time diagrams with three process lines, p0, p1 and p2, and a time axis. Each event is a small upward arrow inside a dashed circle. Above, five events, one on p0, two on p1 and two on p2, whose circles do not overlap. Below, the same events and one more on p0, whose circle overlaps in time the circle of the second event of p1 and that of the second event of p2: a blue dotted outline joins it to the first, a red dotted outline to the second.](l04-timestamp-order)
+Ordering events with the timestamps of synchronized physical clocks. The small arrow is the timestamp of an event, and the dashed circle around it is the error of the synchronization: the event really happened at some time inside the circle. Above, no two circles overlap in time, so the order of the timestamps is the real order. Below, the circle of the new event of $p_0$ overlaps those of an event of $p_1$ and of an event of $p_2$ (the dotted outlines): for each of these pairs the real order may be the opposite of the order of the timestamps.
+
 ### Why is FIFO ordering insufficient to prevent causal misinterpretation in distributed applications?
 
 FIFO ordering only preserves the order along a single point-to-point link between one sender and one receiver. It gives no guarantee across several senders, or along a conversation that involves more than two processes.
@@ -148,6 +151,9 @@ Each process $p_i$ maintains a local integer counter $L_i$, initially $0$. The a
 - **Local / send event rule:** before executing a local event or sending a message, process $p_i$ increments its local clock: $$L_i := L_i + 1$$ When sending a message $m$, process $p_i$ attaches its updated timestamp $L_i$ to it: $(m, L_i)$.
 - **Receive event rule:** upon receiving a message $m$ with attached timestamp $L_m$, process $p_i$ sets its local clock to the maximum of its current value and $L_m$, and then increments the result by $1$ before timestamping the receive event: $$L_i := \max(L_i, L_m) + 1$$
 
+![Two process lines: e0 and e2 on p0, e1, e3 and e4 on p1, with a dashed message from e2 to e3. Above the line of p0 the values of its clock: L0 = 0 at the start, L0 = 1 at e0, L0 = 2 at e2. Below the line of p1 the values of its clock: L1 = 0 at the start, L1 = 1 at e1, L1 = 3 at e3, L1 = 4 at e4.](l04-scalar-rules)
+The two rules on an execution of two processes. Every event increments the clock of its process: 1 at $e_0$ and 2 at $e_2$ on $p_0$, 1 at $e_1$ on $p_1$. The message sent at $e_2$ carries the timestamp 2, so at the receive event $e_3$ the clock of $p_1$ becomes $\max(1, 2) + 1 = 3$, and $e_4$ gets 4.
+
 The first rule makes the timestamp grow by one with respect to the previous event of the same process; the second makes the timestamp of a receive event grow by at least one with respect to the corresponding send event. Together they guarantee the clock consistency condition along every causal path.
 
 ![Three process lines, p1, p2 and p3, with five, four and five events and seven messages between them. In red, the value of the logical clock at each event: 1, 2, 6, 7, 8 on p1; 2, 3, 7, 9 on p2; 1, 4, 5, 6, 8 on p3. A green curve passes through the first event of p3, the second, third and fourth of p1 and the last of p3.](l04-scalar-example)
@@ -178,6 +184,9 @@ With these timestamps an event $e'$ causally follows an event $e$ exactly when t
 
 ![Two process lines: e0 and e2 on p0, e1, e3 and e4 on p1, with a message from e2 to e3. Above and below, the timestamp of each event written as a pair of histories: for e0, p0 has e0 and p1 nothing; for e2, p0 has e0, e2; for e1, p1 has e1; for e3, p0 has e0, e2 and p1 has e1, e3; for e4, p0 has e0, e2 and p1 has e1, e3, e4.](l04-histories)
 Timestamps as histories on an execution of two processes (the figure writes $L(e)$ for the timestamp of $e$). When $p_1$ receives the message sent at $e_2$, the history of $p_0$ carried by the message enters the timestamp of $e_3$: the timestamps of $e_3$ and $e_4$ contain $e_0$ and $e_2$, which causally precede them, while the timestamp of $e_1$ does not.
+
+![Four process lines, p0, p1, p2 and, after an ellipsis, a last one without a name. A thick red path starts at the event e on p0, goes down to p1, runs along p1, goes down to p2, runs along p2 up to the event eu, and goes down to the event e' on the last line. Next to eu the formula T(eu) = (..., e, ...), and next to e' the formula T(e') = (..., e, ...).](l04-causal-path)
+Why the containment means causality (this figure writes $T(e)$ for the timestamp of $e$). The event $e$ enters the history of $p_0$ and travels with the messages: every event along the red path, such as $e_u$, has $e$ in its timestamp, and so does $e'$. Conversely, the only way in which $e$ can end up in the timestamp of $e'$ is a chain of messages and local steps like the red one, that is, a causal path from $e$ to $e'$.
 
 ### Why can full event histories be collapsed into a simple array of integers $V_i[1 \dots n]$?
 

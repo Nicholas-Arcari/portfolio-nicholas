@@ -153,6 +153,9 @@ Consider a system with three processes, $\Pi = \{p_1, p_2, p_3\}$. For readabili
 
 In a fully synchronous system, the perfect failure detector ($\mathcal{P}$) uses a fixed timeout, large enough to cover the maximum delay of a request and of its reply, to detect crashes with full accuracy and completeness. In an asynchronous system, on the contrary, a perfect failure detector cannot be implemented: a crashed process is indistinguishable from a very slow one.
 
+![Two space-time diagrams with the processes p0 and p1, in which p0 sends requests to p1 and p1 answers. On the left, after two exchanges p1 crashes, at a star; the next two requests of p0 get no answer, and on the line of p0 a green box says 1 is Dead. On the right there is no star: the answers of p1 to the last two requests are dashed arrows that travel very slowly and have not arrived yet, and on the line of p0 a red box says 1 is Dead.](l06-slow-or-crashed)
+Two different executions that $p_0$ cannot tell apart. On the left $p_1$ crashes (the star) and stops answering: after a while $p_0$ declares it dead, and it is right (the green box). On the right $p_1$ is alive, but its answers (dashed) are very slow: up to that moment $p_0$ has seen exactly what it saw on the left, so it makes the same decision, which this time is wrong (the red box). Without a bound on the delays, no timeout can separate the two cases.
+
 Real networks like the Internet are **partially synchronous** (or **eventually synchronous**):
 
 - The network may experience arbitrary, unbounded message delays for an unknown period.

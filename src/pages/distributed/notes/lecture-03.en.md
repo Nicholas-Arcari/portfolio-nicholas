@@ -32,6 +32,9 @@ The choice of the system model involves a fundamental trade-off between algorith
   - **Positive aspect:** maximum computational power. Almost all non-trivial distributed problems, including consensus, total order broadcast, and atomic commit, are solvable.
   - **Negative aspect:** restricted real-world coverage. Truly synchronous networks are rare and expensive to build: in practice they are custom-built local area networks (LANs) under direct engineering control. Public networks like the Internet are not synchronous, and even dedicated enterprise networks can experience unexpected asynchronous periods because of router crashes, congestion, or broadcast storms. To escape the asynchrony of the Internet, major cloud providers like Google deploy private, dedicated transoceanic fiber-optic cables between their data centers (e.g., between the US, the UK, and the Netherlands), to obtain predictable, bounded latency.
 
+![A vertical double arrow between the words Asynchronous, at the top, and Synchronous, at the bottom. Next to Asynchronous, in red, Agreement Impossible and a lot of other things, and in green, Models Everything. Next to Synchronous, in green, Almost everything is possible, and in red, Models only restricted networks.](l03-model-axis)
+The two ends of the trade-off, with the positive aspect in green and the negative one in red: the asynchronous model describes every network but makes agreement impossible, the synchronous model makes almost every problem solvable but describes only a few networks.
+
 ### How does the Internet illustrate partial synchrony in practice?
 
 Under normal operating conditions, a network utility like `ping google.com` shows predictable round-trip times (RTT) well below a typical threshold (e.g., $50\text{ ms}$). However, because of transient congestion, link re-routing, or bufferbloat, the latency can abruptly jump to $700\text{ ms}$ or more, a 14-fold increase. An eventually synchronous model formalizes this "synchronous most of the time, but occasionally asynchronous" behavior.
@@ -226,6 +229,9 @@ The accuracy of the protocol depends on the maximum round-trip time: the master 
 ### What is the Network Time Protocol (NTP)?
 
 The **Network Time Protocol (NTP)** is the time service of the Internet: it synchronizes clients with UTC, and it is the external synchronization algorithm that ordinary computers use. It obtains reliability through redundant servers and redundant paths, and it is scalable thanks to a hierarchy: the primary servers are connected directly to UTC sources, the secondary servers are synchronized with the primary ones, and so on down to the lowest level, the computers of the users.
+
+![A tree of six oval nodes on three levels: one node marked 1 at the top, two nodes marked 2 below it, and three nodes marked 3 at the bottom, two under the first node 2 and one under the second. Arrows go from each node to the nodes below it.](l03-ntp-hierarchy)
+The hierarchy of NTP as a tree; the number in a node is its level. The server of level 1 is a primary server, connected directly to a UTC source; the servers of level 2 are synchronized with it, and those of level 3, the lowest in this example, with the servers of level 2.
 
 ### What changes when the communication graph is not complete?
 

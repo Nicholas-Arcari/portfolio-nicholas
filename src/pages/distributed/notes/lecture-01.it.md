@@ -187,6 +187,9 @@ Un'**esecuzione asincrona** è caratterizzata dall'assenza totale di limiti sui 
 
 Una **configurazione** $C_t$ cattura lo stato globale istantaneo dell'intero sistema al passo $t$. È un vettore di $n$ componenti, una per processo: $$C_t = \langle C_t[0], C_t[1], \dots, C_t[n-1] \rangle$$ dove ogni componente $C_t[j]$ è lo stato completo del processo $p_j$, cioè il suo stato interno insieme ai suoi buffer: $$C_t[j] = (q_j, \mathit{InBuf}_j, \mathit{OutBuf}_j)$$
 
+![La formula di una configurazione C0 con le tre componenti (q0, {}, {}), (q1, {m}, {}) e (q2, {}, {}), sopra tre riquadri grigi, Process 0, Process 1 e Process 2, ognuno con il suo stato interno, q_0, q_1 e q_2, e sotto due buffer, InBuffer a sinistra e OutBuffer a destra. Tutti i buffer sono vuoti tranne l'InBuffer di Process 1, che contiene una busta segnata m.](l01-configuration)
+Una configurazione di un sistema di tre processi: la componente di $p_1$ è $(q_1, \{m\}, \{\})$, perché il messaggio $m$ è nel suo buffer di ingresso e il suo buffer di uscita è vuoto, mentre gli altri due processi hanno entrambi i buffer vuoti.
+
 ### Quando un evento è abilitato in una configurazione?
 
 In un modello asincrono le transizioni del sistema sono guidate da due tipi fondamentali di eventi:
@@ -244,6 +247,9 @@ I protocolli distribuiti si valutano rispetto a due classi principali di guasti 
 
 ![Due diagrammi spazio-tempo della stessa esecuzione con i processi p0, p1 e p2. Nel primo la linea di p1 finisce con una stella, e un messaggio successivo verso p1 finisce in una seconda stella. Nel secondo p1 porta un contrassegno di avviso con la scritta Do nothing.](l01-failures)
 I due modelli di guasto sulla stessa esecuzione. Sopra, crash-stop: alla stella $p_1$ va in crash e la sua linea finisce; il messaggio che $p_2$ gli invia più tardi (seconda stella) non verrà mai elaborato. Sotto, bizantino: dal contrassegno in poi $p_1$ non segue più il suo automa. Qui semplicemente non fa nulla, ma qualunque comportamento è ammesso.
+
+![Due rettangoli uno dentro l'altro: quello interno ha la scritta Crash-stop Failure, quello esterno Byzantine Failure.](l01-failure-inclusion)
+I due modelli sono uno dentro l'altro: fermarsi per sempre è uno dei comportamenti arbitrari che un processo bizantino può avere, quindi un guasto crash-stop è un caso particolare di guasto bizantino.
 
 Un processo che in un'esecuzione non subisce guasti si dice **corretto**; altrimenti è **guasto** (*faulty*). Nessun processo sa in anticipo chi è corretto. Il numero massimo di processi che possono guastarsi in un'esecuzione si indica con $f$ e di solito è limitato (per esempio $f \le n - 1$), mentre non si fa mai alcuna ipotesi su *quando* avviene un guasto.
 

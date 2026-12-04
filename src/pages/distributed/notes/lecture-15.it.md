@@ -8,6 +8,9 @@ In un sistema sincrono l'esecuzione si può organizzare come una sequenza di **r
 - Poiché i ritardi dei messaggi sono limitati ($\Delta$), tutti i messaggi inviati all'inizio di $\text{Round}_k$ arrivano a destinazione prima che $\text{Round}_k$ finisca e $\text{Round}_{k+1}$ cominci.
 - L'unico modo in cui un processo $p_j$ può non ricevere in $\text{Round}_k$ il messaggio di un processo $p_i$ è che $p_i$ vada in crash durante quel round. Se $p_i$ va in crash mentre sta inviando, il suo messaggio può raggiungere un sottoinsieme arbitrario $Q \subset \Pi$ dei processi, e i processi rimanenti $\Pi \setminus Q$ non ricevono nulla da $p_i$ in quel round.
 
+![Quattro linee di processo, p0, p1, p2 e, dopo dei puntini, un'ultima senza nome. Piccole frecce segnano su ogni linea l'inizio del round r e del round r+1, negli stessi istanti per tutti. All'inizio del round r, frecce rosse vanno da p0 agli altri tre processi, e frecce verdi salgono a p0 da p2 e dall'ultimo processo; tutte arrivano prima dell'inizio del round r+1. All'inizio del round r+1 una freccia rossa va da p0 a p2 e una verde dall'ultimo processo a p0.](l15-rounds)
+I round in una figura delle slide, dove si chiamano $r$ e $r + 1$: tutti i processi cominciano un round nello stesso istante (le piccole frecce), e ogni messaggio inviato all'inizio di un round arriva prima che cominci il round successivo.
+
 In questo modello il tempo si conta in round: il numero di round di un algoritmo è la sua complessità in passi.
 
 ### Che cos'è un full information protocol (FIP), e perché lo si usa per mostrare i limiti inferiori?

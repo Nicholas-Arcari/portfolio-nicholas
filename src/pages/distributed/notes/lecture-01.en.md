@@ -187,6 +187,9 @@ An **asynchronous execution** is characterized by the complete absence of timing
 
 A **configuration** $C_t$ captures the instantaneous global state of the entire system at step $t$. It is a vector of $n$ components, one per process: $$C_t = \langle C_t[0], C_t[1], \dots, C_t[n-1] \rangle$$ where each component $C_t[j]$ is the complete state of process $p_j$, its internal state along with its buffers: $$C_t[j] = (q_j, \mathit{InBuf}_j, \mathit{OutBuf}_j)$$
 
+![The formula of a configuration C0 with the three components (q0, {}, {}), (q1, {m}, {}) and (q2, {}, {}), above three grey boxes, Process 0, Process 1 and Process 2, each with its internal state, q_0, q_1 and q_2, and two buffers below it, InBuffer on the left and OutBuffer on the right. All the buffers are empty except the InBuffer of Process 1, which holds an envelope marked m.](l01-configuration)
+A configuration of a system of three processes: the component of $p_1$ is $(q_1, \{m\}, \{\})$, because the message $m$ is in its input buffer and its output buffer is empty, while the other two processes have both buffers empty.
+
 ### When is an event enabled in a configuration?
 
 Two fundamental types of events drive system transitions in an asynchronous model:
@@ -244,6 +247,9 @@ Distributed protocols are evaluated under two main classes of process failures:
 
 ![Two space-time diagrams of the same execution with processes p0, p1 and p2. In the first, the line of p1 ends at a star, and a later message towards p1 ends at a second star. In the second, p1 carries a warning mark with the words Do nothing.](l01-failures)
 The two failure models on the same execution. Above, crash-stop: at the star $p_1$ crashes and its line ends; the message that $p_2$ sends to it later (second star) will never be processed. Below, Byzantine: from the mark onwards $p_1$ no longer follows its automaton. Here it simply does nothing, but any behavior is allowed.
+
+![Two nested rectangles: the inner one is labelled Crash-stop Failure, the outer one Byzantine Failure.](l01-failure-inclusion)
+The two models are one inside the other: stopping forever is one of the arbitrary behaviors that a Byzantine process may show, so a crash-stop failure is a particular case of a Byzantine failure.
 
 A process that does not experience a failure in an execution is called **correct**; otherwise, it is **faulty**. No process knows in advance who is correct. The maximum number of processes that can fail in an execution is denoted by $f$ and is usually bounded (for instance, $f \le n - 1$), whereas no assumption is ever made on *when* a failure happens.
 

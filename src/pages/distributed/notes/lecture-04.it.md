@@ -99,6 +99,9 @@ Le tre proprietà del perfect link valgono direttamente, perché l'algoritmo usa
 
 Gli algoritmi di sincronizzazione degli orologi fisici cercano di far concordare orologi distribuiti su un valore comune, ma poggiano su una stima del ritardo di trasmissione, che in molti sistemi è difficile ottenere con buona precisione e che in un sistema asincrono non è disponibile affatto. Per molte applicazioni, poi, non conta *quando* le cose sono successe ma *in che ordine* sono successe. L'obiettivo è quindi un modo di dare un timestamp agli eventi che segua la nozione intuitiva di causalità, senza usare il tempo fisico.
 
+![Due diagrammi spazio-tempo con tre linee di processo, p0, p1 e p2, e un asse del tempo. Ogni evento è una piccola freccia verso l'alto dentro un cerchio tratteggiato. Sopra, cinque eventi, uno su p0, due su p1 e due su p2, i cui cerchi non si sovrappongono. Sotto, gli stessi eventi e uno in più su p0, il cui cerchio si sovrappone nel tempo al cerchio del secondo evento di p1 e a quello del secondo evento di p2: un contorno punteggiato blu lo unisce al primo, un contorno punteggiato rosso al secondo.](l04-timestamp-order)
+Ordinare gli eventi con i timestamp di orologi fisici sincronizzati. La piccola freccia è il timestamp di un evento, e il cerchio tratteggiato intorno è l'errore della sincronizzazione: l'evento è avvenuto davvero in un istante dentro il cerchio. Sopra, nessuna coppia di cerchi si sovrappone nel tempo, quindi l'ordine dei timestamp è l'ordine reale. Sotto, il cerchio del nuovo evento di $p_0$ si sovrappone a quelli di un evento di $p_1$ e di un evento di $p_2$ (i contorni punteggiati): per ognuna di queste coppie l'ordine reale può essere l'opposto dell'ordine dei timestamp.
+
 ### Perché l'ordinamento FIFO non basta a evitare fraintendimenti causali nelle applicazioni distribuite?
 
 L'ordinamento FIFO conserva l'ordine solo lungo un singolo collegamento punto-punto fra un mittente e un destinatario. Non dà alcuna garanzia fra più mittenti, né lungo una conversazione che coinvolge più di due processi.
@@ -148,6 +151,9 @@ Ogni processo $p_i$ mantiene un contatore intero locale $L_i$, inizialmente $0$.
 - **Regola dell'evento locale o di invio:** prima di eseguire un evento locale o di inviare un messaggio, il processo $p_i$ incrementa il proprio orologio locale: $$L_i := L_i + 1$$ Quando invia un messaggio $m$, il processo $p_i$ gli attacca il proprio timestamp aggiornato $L_i$: $(m, L_i)$.
 - **Regola dell'evento di ricezione:** quando riceve un messaggio $m$ con timestamp $L_m$, il processo $p_i$ porta il proprio orologio locale al massimo fra il suo valore corrente e $L_m$, e poi incrementa il risultato di $1$ prima di dare il timestamp all'evento di ricezione: $$L_i := \max(L_i, L_m) + 1$$
 
+![Due linee di processo: e0 ed e2 su p0, e1, e3 ed e4 su p1, con un messaggio tratteggiato da e2 a e3. Sopra la linea di p0 i valori del suo orologio: L0 = 0 all'inizio, L0 = 1 in e0, L0 = 2 in e2. Sotto la linea di p1 i valori del suo orologio: L1 = 0 all'inizio, L1 = 1 in e1, L1 = 3 in e3, L1 = 4 in e4.](l04-scalar-rules)
+Le due regole su un'esecuzione di due processi. Ogni evento incrementa l'orologio del suo processo: 1 in $e_0$ e 2 in $e_2$ su $p_0$, 1 in $e_1$ su $p_1$. Il messaggio inviato in $e_2$ porta il timestamp 2, quindi all'evento di ricezione $e_3$ l'orologio di $p_1$ diventa $\max(1, 2) + 1 = 3$, e $e_4$ riceve 4.
+
 La prima regola fa crescere il timestamp di uno rispetto all'evento precedente dello stesso processo; la seconda fa crescere il timestamp di un evento di ricezione di almeno uno rispetto al corrispondente evento di invio. Insieme garantiscono la condizione di coerenza dell'orologio lungo ogni cammino causale.
 
 ![Tre linee di processo, p1, p2 e p3, con cinque, quattro e cinque eventi e sette messaggi fra loro. In rosso, il valore dell'orologio logico a ogni evento: 1, 2, 6, 7, 8 su p1; 2, 3, 7, 9 su p2; 1, 4, 5, 6, 8 su p3. Una curva verde passa per il primo evento di p3, il secondo, il terzo e il quarto di p1 e l'ultimo di p3.](l04-scalar-example)
@@ -178,6 +184,9 @@ Con questi timestamp un evento $e'$ segue causalmente un evento $e$ esattamente 
 
 ![Due linee di processo: e0 ed e2 su p0, e1, e3 ed e4 su p1, con un messaggio da e2 a e3. Sopra e sotto, il timestamp di ogni evento scritto come coppia di storie: per e0, p0 ha e0 e p1 niente; per e2, p0 ha e0, e2; per e1, p1 ha e1; per e3, p0 ha e0, e2 e p1 ha e1, e3; per e4, p0 ha e0, e2 e p1 ha e1, e3, e4.](l04-histories)
 I timestamp come storie su un'esecuzione di due processi (la figura scrive $L(e)$ per il timestamp di $e$). Quando $p_1$ riceve il messaggio inviato in $e_2$, la storia di $p_0$ portata dal messaggio entra nel timestamp di $e_3$: i timestamp di $e_3$ e di $e_4$ contengono $e_0$ ed $e_2$, che li precedono causalmente, mentre il timestamp di $e_1$ no.
+
+![Quattro linee di processo, p0, p1, p2 e, dopo dei puntini, un'ultima senza nome. Un percorso rosso spesso parte dall'evento e su p0, scende su p1, corre lungo p1, scende su p2, corre lungo p2 fino all'evento eu, e scende all'evento e' sull'ultima linea. Accanto a eu la formula T(eu) = (..., e, ...), e accanto a e' la formula T(e') = (..., e, ...).](l04-causal-path)
+Perché il contenimento significa causalità (questa figura scrive $T(e)$ per il timestamp di $e$). L'evento $e$ entra nella storia di $p_0$ e viaggia con i messaggi: ogni evento lungo il percorso rosso, come $e_u$, ha $e$ nel proprio timestamp, e così $e'$. Viceversa, l'unico modo in cui $e$ può finire nel timestamp di $e'$ è una catena di messaggi e di passi locali come quella rossa, cioè un cammino causale da $e$ a $e'$.
 
 ### Perché le storie complete degli eventi si possono ridurre a un semplice array di interi $V_i[1 \dots n]$?
 

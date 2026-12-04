@@ -153,6 +153,9 @@ Si consideri un sistema con tre processi, $\Pi = \{p_1, p_2, p_3\}$. Per leggibi
 
 In un sistema del tutto sincrono il perfect failure detector ($\mathcal{P}$) usa un timeout fisso, abbastanza grande da coprire il ritardo massimo di una richiesta e della sua risposta, per rilevare i crash con piena accuratezza e completezza. In un sistema asincrono, al contrario, un perfect failure detector non si può realizzare: un processo in crash è indistinguibile da uno molto lento.
 
+![Due diagrammi spazio-tempo con i processi p0 e p1, in cui p0 invia richieste a p1 e p1 risponde. A sinistra, dopo due scambi p1 va in crash, a una stella; le due richieste successive di p0 non ricevono risposta, e sulla linea di p0 un riquadro verde dice 1 is Dead. A destra non c'è la stella: le risposte di p1 alle ultime due richieste sono frecce tratteggiate che viaggiano molto lentamente e non sono ancora arrivate, e sulla linea di p0 un riquadro rosso dice 1 is Dead.](l06-slow-or-crashed)
+Due esecuzioni diverse che $p_0$ non può distinguere. A sinistra $p_1$ va in crash (la stella) e smette di rispondere: dopo un po' $p_0$ lo dichiara morto, e ha ragione (il riquadro verde). A destra $p_1$ è vivo, ma le sue risposte (tratteggiate) sono molto lente: fino a quel momento $p_0$ ha visto esattamente ciò che vedeva a sinistra, quindi prende la stessa decisione, che questa volta è sbagliata (il riquadro rosso). Senza un limite ai ritardi, nessun timeout può separare i due casi.
+
 Le reti reali come Internet sono **parzialmente sincrone** (o **sincrone prima o poi**):
 
 - La rete può avere ritardi dei messaggi arbitrari e illimitati per un periodo sconosciuto.

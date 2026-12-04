@@ -32,6 +32,9 @@ La scelta del modello di sistema comporta un compromesso fondamentale fra potenz
   - **Aspetto positivo:** massima potenza di calcolo. Quasi tutti i problemi distribuiti non banali, fra cui il consenso, il total order broadcast e l'atomic commit, sono risolvibili.
   - **Aspetto negativo:** copertura limitata del mondo reale. Le reti davvero sincrone sono rare e costose da costruire: in pratica sono reti locali (LAN) costruite su misura e sotto controllo diretto. Le reti pubbliche come Internet non sono sincrone, e anche le reti aziendali dedicate possono avere periodi asincroni inattesi per crash di router, congestione o broadcast storm. Per sfuggire all'asincronia di Internet, i grandi fornitori di cloud come Google posano cavi transoceanici in fibra ottica privati e dedicati fra i loro data center (per esempio fra Stati Uniti, Regno Unito e Paesi Bassi), per avere una latenza prevedibile e limitata.
 
+![Una doppia freccia verticale fra le parole Asynchronous, in alto, e Synchronous, in basso. Accanto ad Asynchronous, in rosso, Agreement Impossible and a lot of other things, e in verde, Models Everything. Accanto a Synchronous, in verde, Almost everything is possible, e in rosso, Models only restricted networks.](l03-model-axis)
+I due estremi del compromesso, con l'aspetto positivo in verde e quello negativo in rosso: il modello asincrono descrive qualsiasi rete ma rende impossibile l'accordo, il modello sincrono rende risolvibile quasi ogni problema ma descrive solo poche reti.
+
 ### In che modo Internet mostra in pratica la sincronia parziale?
 
 In condizioni normali, uno strumento di rete come `ping google.com` mostra tempi di andata e ritorno (RTT) prevedibili e ben sotto una soglia tipica (per esempio $50\text{ ms}$). Tuttavia, per una congestione passeggera, un cambio di instradamento o il bufferbloat, la latenza può salire di colpo a $700\text{ ms}$ o più, 14 volte tanto. Un modello sincrono prima o poi formalizza questo comportamento "sincrono quasi sempre, ma ogni tanto asincrono".
@@ -226,6 +229,9 @@ L'accuratezza del protocollo dipende dal tempo massimo di andata e ritorno: il m
 ### Che cos'è il Network Time Protocol (NTP)?
 
 Il **Network Time Protocol (NTP)** è il servizio di tempo di Internet: sincronizza i client con UTC, ed è l'algoritmo di sincronizzazione esterna che usano i normali computer. Ottiene affidabilità con server e percorsi ridondanti, ed è scalabile grazie a una gerarchia: i server primari sono collegati direttamente a sorgenti UTC, i server secondari sono sincronizzati con i primari, e così via fino al livello più basso, i computer degli utenti.
+
+![Un albero di sei nodi ovali su tre livelli: un nodo segnato 1 in alto, due nodi segnati 2 sotto di esso, e tre nodi segnati 3 in basso, due sotto il primo nodo 2 e uno sotto il secondo. Le frecce vanno da ogni nodo ai nodi sotto di esso.](l03-ntp-hierarchy)
+La gerarchia di NTP come albero; il numero in un nodo è il suo livello. Il server di livello 1 è un server primario, collegato direttamente a una sorgente UTC; i server di livello 2 sono sincronizzati con esso, e quelli di livello 3, il più basso in questo esempio, con i server di livello 2.
 
 ### Che cosa cambia quando il grafo di comunicazione non è completo?
 

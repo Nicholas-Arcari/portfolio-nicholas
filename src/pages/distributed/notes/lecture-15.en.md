@@ -8,6 +8,9 @@ In a synchronous system the execution can be organized as a sequence of **rounds
 - Because the delays of the messages are bounded ($\Delta$), all the messages sent at the beginning of $\text{Round}_k$ arrive at their destinations before $\text{Round}_k$ ends and $\text{Round}_{k+1}$ begins.
 - The only way in which a process $p_j$ can fail to receive in $\text{Round}_k$ the message of a process $p_i$ is that $p_i$ crashes during that round. If $p_i$ crashes while it is sending, its message may reach an arbitrary subset $Q \subset \Pi$ of the processes, and the remaining processes $\Pi \setminus Q$ receive nothing from $p_i$ in that round.
 
+![Four process lines, p0, p1, p2 and, after an ellipsis, a last one without a name. Small arrows mark on every line the beginning of round r and of round r+1, at the same times for all. At the beginning of round r, red arrows go from p0 to the other three processes, and green arrows go up to p0 from p2 and from the last process; all of them arrive before the beginning of round r+1. At the beginning of round r+1 a red arrow goes from p0 to p2 and a green one from the last process to p0.](l15-rounds)
+The rounds in a picture of the slides, where they are called $r$ and $r + 1$: all the processes begin a round at the same time (the small arrows), and every message sent at the beginning of a round arrives before the next round begins.
+
 In this model time is counted in rounds: the number of rounds of an algorithm is its step complexity.
 
 ### What is a full information protocol (FIP), and why is it used to show lower bounds?
