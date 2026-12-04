@@ -155,6 +155,10 @@ An operation as an interval on the timeline of the process that invokes it: the 
 ### What are the assumptions on distributed registers?
 
 - **Sequential access of each process:** the operations invoked by the same process $p_i$ are sequential. A process $p_i$ never invokes a new operation $O_2$ while its previous operation $O_1$ is still pending. Different processes, instead, can invoke operations at the same time.
+
+![Two timelines of the same process p0. On the first, a box Operation1 followed, after its end, by a box Operation2. On the second, the box Operation2 begins before the end of the box Operation1; a red line crosses the overlap, with the words NOT POSSIBLE.](l10-sequential-process)
+Sequential access. Above, $p_0$ invokes its second operation after the first one has returned. Below, the second operation would begin while the first one is still pending: a process never does this.
+
 - **Integer values:** for simplicity a register stores positive integers, and it is initialized to a default value $v_0 = 0$ (or $\bot$). This is not a restriction, because anything can be encoded with numbers.
 - **Unique written values:** every write writes a different value (in practice this is obtained by attaching a local sequence number or a timestamp to the value written).
 
@@ -181,6 +185,9 @@ Before implementing a register, one has to say what a read must return. If the a
 
 The difficulty comes with concurrency and with failures. If a read overlaps a write, should it return the old value or the new one? And if the writer crashes in the middle of a write, the write stays concurrent with every later read: what can those reads return? A **semantics** (a consistency condition) answers these questions, by restricting the set of the allowed executions. The course considers three of them: regular consistency, sequential consistency, and linearizability (also called atomic consistency). This lecture starts with the regular one.
 
+![Four small executions with two processes, p1 and p2; writes are red bars and reads are green bars. First: p1 performs write(5), then p2 a read that returns 5, then p2 write(8), then p1 a read that returns 8, one after the other. Second: after write(5) by p1, a read of p1 with a question mark as its result overlaps write(8) by p2. Third: write(5) by p1 and write(8) by p2 overlap, and a read of p1 with a question mark follows them. Fourth: after write(5) by p1, write(8) by p2 ends in a burst that marks a crash, and a read of p1 with a question mark follows.](l10-why-semantics)
+Why a semantics is needed. Above, the accesses are serialized and nobody fails: every read returns the last value written. In the other three executions the result of the read is not obvious: the read overlaps a write (middle left), two writes overlap each other (middle right), or the writer crashes during the write (below).
+
 ### How are registers classified?
 
 Registers are classified by the number of processes that are allowed to write ($X$) and to read ($Y$), and they are denoted as $(X,Y)$ registers:
@@ -188,6 +195,9 @@ Registers are classified by the number of processes that are allowed to write ($
 - **$(1,1)$ register:** one writer and one reader. Exactly one process $p_w$, known in advance, can write, and exactly one process $p_r$ can read.
 - **$(1,N)$ register:** one writer and many readers. Exactly one process $p_w$, known in advance, can write, and all the $N$ processes can read.
 - **$(N,N)$ register:** many writers and many readers. All the $N$ processes of the system can both read and write.
+
+![Three boxes side by side, each with an arrow Write entering from above and an arrow Read leaving upwards. Register (1,1): P1 (writer) and P2 (reader). Register (1,N): P1 (writer) and P1, P2, ..., Pn (readers). Register (N,N): P1, P2, ..., Pn (writers) and P1, P2, ..., Pn (readers).](l10-register-kinds)
+The three kinds of register: who may write, above the arrow that enters the register, and who may read, above the arrow that leaves it.
 
 It is important to note that the pair $(X,Y)$ only says who may invoke the operations, not how many processes the system has: a $(1,1)$ register can live in a system of 100 processes. All the processes take part in the protocol (they store a copy of the value, and they relay and acknowledge messages), and this is what lets the register tolerate failures: a correct reader can complete its reads even if the writer has crashed. Who the writer is, is decided before the algorithm starts, like the ranks of the processes; if the writer crashes, nobody takes its place.
 
@@ -261,6 +271,9 @@ The delicate point is when the write may return. If it returned right after the 
 
 ![Three process lines, each starting with the bottom symbol. A box Write(5) spans the line of p0. p0 does BEBCast(5): one arrow comes back to p0, one reaches p2 early and one reaches p1 late; at each arrival the value 5 is written. Red arrows labelled ACK - 5 go from p2 and from p1 back to p0. Before receiving the value, p1 performs a read that returns the bottom symbol; after receiving it, p2 performs a read that returns 5. Where the second red arrow arrives the box of the write ends, with the note: Return from write when everyone (correct) acked.](l10-rowa-write)
 A write of ROWA with three processes, which all start from $\bot$. The writer $p_0$ broadcasts 5; each process stores the value when it receives it and answers with an acknowledgment (the red arrows), and the write returns when the acknowledgments of all the processes have arrived. The two reads fall inside the write: $p_1$ has not received the value yet and returns $\bot$, $p_2$ has received it and returns 5. Both are allowed, because they are concurrent with the write.
+
+![Three process lines, p0, p1 and p2, each starting with the bottom symbol. On p0 a box Write(5); below it the label BEBCast(5), from which three arrows leave: one comes back to p0, where the value 5 is marked at the end of the box, one reaches p2 early and one reaches p1 late; the value 5 is marked at each arrival. On p1 a box Read that returns the bottom symbol lies after the end of the box Write(5) and before the arrival of 5 at p1.](l10-early-return)
+The problem in a picture of the slides. The writer $p_0$ broadcasts 5 and returns from the write as soon as it delivers its own message. The copy for $p_1$ is still travelling: the read of $p_1$ begins after the end of the write and returns $\bot$, which a regular register does not allow.
 
 ``` Read-One Write-All: (1, N) regular register
 Module:

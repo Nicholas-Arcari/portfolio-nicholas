@@ -196,6 +196,9 @@ In a $(1,1)$ atomic register (one writer and one reader $p_r$):
 
 Two even simpler ideas do not work. If the reader asked only the writer, a read would never terminate after a crash of the writer, because without a failure detector the reader would wait forever. Symmetrically, if the writer sent the value only to the reader and waited for its acknowledgment, a write would never terminate after a crash of the reader. Waiting for a majority is what guarantees termination.
 
+![Three process lines, p0, p1 and p2, each starting with the bottom symbol. From p0, at the label P2P send(5), an arrow marked 5 goes to p1; from p1 a red arrow marked ack goes back to p0. Nothing reaches p2.](l14-two-message-pattern)
+The second idea in a picture of the slides: the writer $p_0$ sends the value only to the reader $p_1$, with a point-to-point message, and waits for its acknowledgment, two messages per write. If $p_1$ crashes, the acknowledgment never arrives and the write never terminates.
+
 ### Why can the request identifiers be omitted in the fail-stop model with $\mathcal{P}$, while they are necessary in the fail-silent model with quorums?
 
 - **Fail-stop model with a perfect failure detector ($\mathcal{P}$), Read-One Write-All:**

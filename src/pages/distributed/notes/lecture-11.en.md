@@ -191,6 +191,10 @@ The sequence $G$ of sequential consistency is fictional: it does not have to res
 
 - **Atomic consistency $\implies$ sequential consistency:** every linearizable execution is sequentially consistent, because the linearization points, taken in order, define a global sequence $G$ that respects the local order of every process.
 - **Atomic consistency $\implies$ regular consistency:** every linearizable execution is regular. The linearization point of a write falls inside the write, so a read that starts after the end of the write has its linearization point after that of the write, and it cannot return an older value. A read that is concurrent with the write returns the old value or the new one, according to the position of its linearization point, and both are allowed by the regular semantics.
+
+![Two process lines. On p0 a box Write(5); on p1 a box Read=5 that begins during the write and ends after it. A vertical red line crosses the box Write(5), before the beginning of the read.](l11-atomic-regular)
+The intuition in a picture of the slides. The red line is the linearization point of the write: it falls inside the write, and from that instant on every read sees the new value. The read of $p_1$ begins after the line, so it returns 5 even though the write has not returned yet.
+
 - **Regular consistency and sequential consistency are not comparable:**
   - Regular consistency $\nRightarrow$ sequential consistency.
   - Sequential consistency $\nRightarrow$ regular consistency.
@@ -298,6 +302,9 @@ The exercise asks for all the values that each read can return, first if the reg
 - `read3` can return $1$, $2$ or $3$. It is concurrent with `write(2)` and with `write(3)`, and the last write completed before it is `write(1)`.
 - `read4` can return $2$ or $3$. The last write completed before it is `write(2)`, and it is concurrent with `write(3)`.
 - `read5` can return $2$ or $3$. The writer crashed during `write(3)`, so this write never returns, and it is concurrent with every operation that follows.
+
+![The execution of the exercise with four thick vertical lines: at the end of write(1), at the beginning of write(2), at the end of write(2) and at the beginning of write(3). Notes written in the figure: Read2 intersects two writes, it can return bottom, 1, 2. Read1 intersects one write, so it can return 1, 2. Read3 intersects two writes, read 1, 2, 3. Read4 3 or 2. Read5 3 or 2.](l11-exercise-regular)
+The solution for the regular register as drawn in the slides (where $\bot$ is typed as `\bot`). The vertical lines mark the end of `write(1)`, the beginning and the end of `write(2)`, and the beginning of `write(3)`: for each read it is enough to see which writes its box crosses, and which is the last write that ends before it.
 
 ### Which values can the reads return if the register is atomic?
 

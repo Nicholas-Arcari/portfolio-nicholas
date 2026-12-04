@@ -262,16 +262,29 @@ Upon event < p, Crash | p_k > do:
 ![Six process lines, p0, p1, p2, p3, p5 and p6. p3 sends m and its line ends at a star; one arrow reaches p2. Above the line of p2 the words FD Crash p3 come before the arrival; then a thick arrow labelled m and three arrows leaving p2 towards the other processes, with the words Check original sender p3 is dead: Re-broadcast.](l07-lazy-rb-run)
 A run of Lazy Reliable Broadcast with six processes. $p_3$ broadcasts $m$ and crashes at once (the star): only the copy for $p_2$ leaves. When it arrives, $p_2$ has already been told of the crash by the failure detector (FD), so it delivers $m$ (the thick arrow) and relays it to everybody. This is case 2 of the proof.
 
+![Six process lines, p0, p1, p2, p3, p5 and p6. p3 sends m and its line ends at a star; one arrow reaches p5, which delivers m, marked by a thick arrow. Then the words FD Crash p3 appear on the line of p5, and p5 sends m again: one arrow reaches p2, another one stops halfway, and the line of p5 ends at a star. On the line of p2 the words FD Crash p3 come before the arrival of m; p2 delivers m, marked by a thick arrow, and three arrows leave p2 towards the other processes, with the words Check original sender p3 is dead: Re-broadcast.](l07-lazy-rb-relay)
+Another run, in which both relay rules are used. $p_3$ broadcasts $m$ and crashes, and only $p_5$ receives it: $p_5$ delivers $m$ before knowing of the crash, and relays it when the failure detector reports the crash (case 3 of the proof). But $p_5$ crashes too while relaying, and its copy reaches only $p_2$: since $p_2$ already knows that the origin $p_3$ is dead, it delivers $m$ and relays it in turn (case 2). The check is made on the origin of the message and not on the process that relays it, precisely because a relay can crash as well.
+
 **What reliable broadcast guarantees and what it does not.** Let $\mathit{DELMSG}(p)$ be the set of messages delivered by $p$. With reliable broadcast, any two correct processes $p$ and $p'$ have $\mathit{DELMSG}(p) = \mathit{DELMSG}(p')$. There is no relationship, instead, between the sets of two faulty processes, nor between the set of a correct process and that of a faulty one. And there is no guarantee on the order in which messages are delivered.
+
+![Six process lines, p0, p1, p2, p3, p5 and p6. p3 sends m and p5 sends m': for each of them one arrow reaches the other process, and the remaining arrows stop right after leaving. p3 delivers m' and p5 delivers m, marked by small upward arrows; then both lines end at a star. The lines of p0, p1, p2 and p6 have no events.](l07-faulty-only)
+A run that regular reliable broadcast allows. $p_3$ broadcasts $m$ and $p_5$ broadcasts $m'$; each of the two receives and delivers the message of the other, and then both crash. No copy reaches the other processes (the short arrows): $m$ and $m'$ are delivered only by faulty processes, and the correct ones never deliver them. Agreement is not violated, because it only binds the correct processes.
 
 **Complexity of Lazy Reliable Broadcast.** Time is measured in message delays (communication steps): we pretend that every message takes one time unit to be delivered. This assumption is used only to evaluate performance, never for correctness.
 
 - **Message complexity:**
   - **Best case (no crashes):** $O(N)$ messages. The origin $s$ performs 1 BEB ($N$ point-to-point messages), and no relay takes place.
   - **Worst case (the origin crashes):** $O(N^2)$ messages. The origin $s$ crashes: up to $N-1$ correct processes detect the crash and each of them relays with a BEB ($N \times N = N^2$ messages).
+
+![Six process lines, p0, p1, p2, p3, p5 and p6. p3 sends m and its line ends at a star; one arrow reaches p5, which delivers m, marked by a thick arrow. After the words FD Crash p3, p5 sends m to all the other processes. On each of the lines of p0, p1, p2 and p6 the words FD Crash p3 come before the arrival of m, and after it two short arrows labelled m leave the process.](l07-lazy-rb-messages)
+The worst case for the number of messages. The origin $p_3$ crashes after reaching only $p_5$, which relays $m$ to everybody as soon as it learns of the crash. Every other process receives $m$ when it already knows that $p_3$ is dead, so it relays $m$ as well (the pairs of short arrows): every process that is alive performs a broadcast.
+
 - **Latency (message delays):**
   - **Best case:** 1 message delay.
   - **Worst case:** $O(N)$ message delays. It happens with a chain of crashes: $s = p_1$ sends $m$ only to $p_2$ and crashes; $p_2$ delivers $m$, sends $m$ only to $p_3$ and crashes; $p_3$ delivers $m$, sends $m$ only to $p_4$ and crashes, and so on, creating a chain of $N-1$ hops.
+
+![Six process lines, p0, p1, p2, p3, p5 and p6, crossed by two vertical dotted lines that mark an interval labelled 1 unit. At the first dotted line p3 sends m: one arrow goes to each of the other processes and a curved one comes back to p3 itself, and all of them arrive at the second dotted line.](l07-lazy-rb-one-step)
+The best case for the latency: nobody crashes, and the only broadcast is the one of the origin $p_3$. Every process receives $m$ after one time unit.
 
 ![Six process lines, p0, p1, p2, p3, p5 and p6, crossed by vertical dotted lines that mark five intervals labelled 1 unit. p6 sends m to p5 and ends at a star. p5, after the words Crash p6, sends m to p3 and ends at a star. In the same way p3 sends m to p2, p2 to p1 and p1 to p0, each ending at a star.](l07-lazy-rb-chain)
 The worst case for the latency: a chain of crashes. $p_6$ broadcasts $m$ and crashes, and only $p_5$ receives it; $p_5$ learns of the crash of $p_6$, relays $m$ and crashes in turn, and only $p_3$ receives it; and so on up to $p_0$. Every hop costs one time unit, so the last process delivers $m$ after a number of steps proportional to the number of processes.

@@ -155,6 +155,10 @@ Un'operazione come intervallo sulla linea del tempo del processo che la invoca: 
 ### Quali sono le ipotesi sui registri distribuiti?
 
 - **Accesso sequenziale di ogni processo:** le operazioni invocate dallo stesso processo $p_i$ sono sequenziali. Un processo $p_i$ non invoca mai una nuova operazione $O_2$ mentre la sua operazione precedente $O_1$ è ancora in corso. Processi diversi, invece, possono invocare operazioni nello stesso momento.
+
+![Due linee del tempo dello stesso processo p0. Sulla prima, un riquadro Operation1 seguito, dopo la sua fine, da un riquadro Operation2. Sulla seconda, il riquadro Operation2 comincia prima della fine del riquadro Operation1; una linea rossa attraversa la sovrapposizione, con le parole NOT POSSIBLE.](l10-sequential-process)
+Accesso sequenziale. Sopra, $p_0$ invoca la sua seconda operazione dopo che la prima è ritornata. Sotto, la seconda operazione comincerebbe mentre la prima è ancora in corso: un processo non lo fa mai.
+
 - **Valori interi:** per semplicità un registro contiene interi positivi, ed è inizializzato a un valore predefinito $v_0 = 0$ (oppure $\bot$). Non è una restrizione, perché con i numeri si può codificare qualunque cosa.
 - **Valori scritti unici:** ogni scrittura scrive un valore diverso (in pratica lo si ottiene attaccando al valore scritto un numero di sequenza locale o un timestamp).
 
@@ -181,6 +185,9 @@ Prima di realizzare un registro bisogna dire che cosa deve restituire una lettur
 
 La difficoltà nasce con la concorrenza e con i guasti. Se una lettura si sovrappone a una scrittura, deve restituire il valore vecchio o quello nuovo? E se lo scrittore va in crash nel mezzo di una scrittura, la scrittura resta concorrente con ogni lettura successiva: che cosa possono restituire quelle letture? Una **semantica** (una condizione di consistenza) risponde a queste domande, restringendo l'insieme delle esecuzioni ammesse. Il corso ne considera tre: regular consistency, sequential consistency e linearizability (detta anche atomic consistency). Questa lezione comincia da quella regolare.
 
+![Quattro piccole esecuzioni con due processi, p1 e p2; le scritture sono barre rosse e le letture barre verdi. Prima: p1 esegue write(5), poi p2 una lettura che restituisce 5, poi p2 write(8), poi p1 una lettura che restituisce 8, una dopo l'altra. Seconda: dopo write(5) di p1, una lettura di p1 con un punto interrogativo come risultato si sovrappone a write(8) di p2. Terza: write(5) di p1 e write(8) di p2 si sovrappongono, e le segue una lettura di p1 con un punto interrogativo. Quarta: dopo write(5) di p1, write(8) di p2 finisce in uno scoppio che indica un crash, e segue una lettura di p1 con un punto interrogativo.](l10-why-semantics)
+Perché serve una semantica. Sopra, gli accessi sono serializzati e non ci sono guasti: ogni lettura restituisce l'ultimo valore scritto. Nelle altre tre esecuzioni il risultato della lettura non è ovvio: la lettura si sovrappone a una scrittura (al centro a sinistra), due scritture si sovrappongono fra loro (al centro a destra), oppure lo scrittore va in crash durante la scrittura (sotto).
+
 ### Come si classificano i registri?
 
 I registri si classificano in base al numero di processi a cui è permesso scrivere ($X$) e leggere ($Y$), e si indicano come registri $(X,Y)$:
@@ -188,6 +195,9 @@ I registri si classificano in base al numero di processi a cui è permesso scriv
 - **Registro $(1,1)$:** uno scrittore e un lettore. Esattamente un processo $p_w$, noto in anticipo, può scrivere, ed esattamente un processo $p_r$ può leggere.
 - **Registro $(1,N)$:** uno scrittore e molti lettori. Esattamente un processo $p_w$, noto in anticipo, può scrivere, e tutti gli $N$ processi possono leggere.
 - **Registro $(N,N)$:** molti scrittori e molti lettori. Tutti gli $N$ processi del sistema possono sia leggere sia scrivere.
+
+![Tre riquadri affiancati, ognuno con una freccia Write che entra dall'alto e una freccia Read che esce verso l'alto. Register (1,1): P1 (writer) e P2 (reader). Register (1,N): P1 (writer) e P1, P2, ..., Pn (readers). Register (N,N): P1, P2, ..., Pn (writers) e P1, P2, ..., Pn (readers).](l10-register-kinds)
+I tre tipi di registro: chi può scrivere, sopra la freccia che entra nel registro, e chi può leggere, sopra la freccia che ne esce.
 
 È importante notare che la coppia $(X,Y)$ dice solo chi può invocare le operazioni, non quanti processi ha il sistema: un registro $(1,1)$ può vivere in un sistema di 100 processi. Tutti i processi partecipano al protocollo (tengono una copia del valore, ripetono e confermano i messaggi), ed è questo che permette al registro di tollerare i guasti: un lettore corretto può completare le sue letture anche se lo scrittore è andato in crash. Chi sia lo scrittore si decide prima che l'algoritmo cominci, come i rank dei processi; se lo scrittore va in crash, nessuno prende il suo posto.
 
@@ -261,6 +271,9 @@ Il punto delicato è quando la scrittura può ritornare. Se ritornasse subito do
 
 ![Tre linee di processo, che partono ognuna dal simbolo bottom. Un riquadro Write(5) copre la linea di p0. p0 fa BEBCast(5): una freccia torna su p0, una raggiunge presto p2 e una raggiunge tardi p1; a ogni arrivo è scritto il valore 5. Frecce rosse con la scritta ACK - 5 tornano da p2 e da p1 verso p0. Prima di ricevere il valore, p1 esegue una lettura che restituisce il simbolo bottom; dopo averlo ricevuto, p2 esegue una lettura che restituisce 5. Dove arriva la seconda freccia rossa finisce il riquadro della scrittura, con la nota: Return from write when everyone (correct) acked.](l10-rowa-write)
 Una scrittura di ROWA con tre processi, che partono tutti da $\bot$. Lo scrittore $p_0$ invia 5 in broadcast; ogni processo memorizza il valore quando lo riceve e risponde con una conferma (le frecce rosse), e la scrittura ritorna quando sono arrivate le conferme di tutti i processi. Le due letture cadono dentro la scrittura: $p_1$ non ha ancora ricevuto il valore e restituisce $\bot$, $p_2$ lo ha ricevuto e restituisce 5. Sono ammesse entrambe, perché sono concorrenti con la scrittura.
+
+![Tre linee di processo, p0, p1 e p2, che partono ognuna dal simbolo bottom. Su p0 un riquadro Write(5); sotto, la scritta BEBCast(5), da cui partono tre frecce: una torna a p0, dove il valore 5 è segnato alla fine del riquadro, una raggiunge p2 presto e una raggiunge p1 tardi; il valore 5 è segnato a ogni arrivo. Su p1 un riquadro Read che restituisce il simbolo bottom sta dopo la fine del riquadro Write(5) e prima dell'arrivo di 5 a p1.](l10-early-return)
+Il problema in una figura delle slide. Lo scrittore $p_0$ fa il broadcast di 5 e ritorna dalla scrittura appena consegna il proprio messaggio. La copia per $p_1$ è ancora in viaggio: la lettura di $p_1$ comincia dopo la fine della scrittura e restituisce $\bot$, cosa che un regular register non permette.
 
 ``` Read-One Write-All: regular register (1, N)
 Module:

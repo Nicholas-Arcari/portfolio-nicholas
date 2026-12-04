@@ -196,6 +196,9 @@ In un atomic register $(1,1)$ (uno scrittore e un lettore $p_r$):
 
 Due idee ancora più semplici non funzionano. Se il lettore chiedesse solo allo scrittore, una lettura non terminerebbe mai dopo un crash dello scrittore, perché senza un failure detector il lettore aspetterebbe per sempre. In modo simmetrico, se lo scrittore inviasse il valore solo al lettore e ne aspettasse la conferma, una scrittura non terminerebbe mai dopo un crash del lettore. È aspettare una maggioranza a garantire la termination.
 
+![Tre linee di processo, p0, p1 e p2, che partono ognuna dal simbolo bottom. Da p0, alla scritta P2P send(5), una freccia segnata 5 va a p1; da p1 una freccia rossa segnata ack torna a p0. Nulla raggiunge p2.](l14-two-message-pattern)
+La seconda idea in una figura delle slide: lo scrittore $p_0$ invia il valore solo al lettore $p_1$, con un messaggio punto-punto, e aspetta la sua conferma, due messaggi per scrittura. Se $p_1$ va in crash, la conferma non arriva mai e la scrittura non termina mai.
+
 ### Perché gli identificatori delle richieste si possono omettere nel modello fail-stop con $\mathcal{P}$, mentre sono necessari nel modello fail-silent con i quorum?
 
 - **Modello fail-stop con un perfect failure detector ($\mathcal{P}$), Read-One Write-All:**

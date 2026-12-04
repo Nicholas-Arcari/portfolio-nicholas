@@ -191,6 +191,10 @@ La sequenza $G$ della sequential consistency è fittizia: non deve rispettare l'
 
 - **Atomic consistency $\implies$ sequential consistency:** ogni esecuzione linearizzabile è sequenzialmente consistente, perché i punti di linearizzazione, presi in ordine, definiscono una sequenza globale $G$ che rispetta l'ordine locale di ogni processo.
 - **Atomic consistency $\implies$ regular consistency:** ogni esecuzione linearizzabile è regolare. Il punto di linearizzazione di una scrittura cade dentro la scrittura, quindi una lettura che comincia dopo la fine della scrittura ha il suo punto di linearizzazione dopo quello della scrittura, e non può restituire un valore più vecchio. Una lettura concorrente con la scrittura restituisce il valore vecchio o quello nuovo, secondo la posizione del suo punto di linearizzazione, ed entrambi sono ammessi dalla semantica regolare.
+
+![Due linee di processo. Su p0 un riquadro Write(5); su p1 un riquadro Read=5 che comincia durante la scrittura e finisce dopo di essa. Una linea rossa verticale attraversa il riquadro Write(5), prima dell'inizio della lettura.](l11-atomic-regular)
+L'intuizione in una figura delle slide. La linea rossa è il punto di linearizzazione della scrittura: cade dentro la scrittura, e da quell'istante in poi ogni lettura vede il nuovo valore. La lettura di $p_1$ comincia dopo la linea, quindi restituisce 5 benché la scrittura non sia ancora ritornata.
+
 - **Regular consistency e sequential consistency non sono confrontabili:**
   - Regular consistency $\nRightarrow$ sequential consistency.
   - Sequential consistency $\nRightarrow$ regular consistency.
@@ -298,6 +302,9 @@ L'esercizio chiede tutti i valori che ogni lettura può restituire, prima se il 
 - `read3` può restituire $1$, $2$ oppure $3$. È concorrente con `write(2)` e con `write(3)`, e l'ultima scrittura completata prima di lei è `write(1)`.
 - `read4` può restituire $2$ oppure $3$. L'ultima scrittura completata prima di lei è `write(2)`, ed è concorrente con `write(3)`.
 - `read5` può restituire $2$ oppure $3$. Lo scrittore è andato in crash durante `write(3)`, quindi questa scrittura non ritorna mai, ed è concorrente con ogni operazione che segue.
+
+![L'esecuzione dell'esercizio con quattro linee verticali spesse: alla fine di write(1), all'inizio di write(2), alla fine di write(2) e all'inizio di write(3). Note scritte nella figura: Read2 intersects two writes, it can return bottom, 1, 2. Read1 intersects one write, so it can return 1, 2. Read3 intersects two writes, read 1, 2, 3. Read4 3 or 2. Read5 3 or 2.](l11-exercise-regular)
+La soluzione per il regular register come è disegnata nelle slide (dove $\bot$ è scritto `\bot`). Le linee verticali segnano la fine di `write(1)`, l'inizio e la fine di `write(2)`, e l'inizio di `write(3)`: per ogni lettura basta vedere quali scritture attraversa il suo riquadro, e qual è l'ultima scrittura che finisce prima di essa.
 
 ### Quali valori possono restituire le letture se il registro è atomico?
 

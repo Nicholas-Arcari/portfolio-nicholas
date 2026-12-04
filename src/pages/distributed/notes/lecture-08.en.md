@@ -252,6 +252,9 @@ upon event < beb, Deliver | p, [DATA, s, m] > do
 | All-Ack URB | Fail-stop ($\mathcal{P}$) | $O(n^2)$ | $O(n^2)$ | $2$ | $O(n)$ |
 | Majority-Ack URB | Fail-silent ($f < n/2$) | $O(n^2)$ | $O(n^2)$ | $2$ | $O(n)$ |
 
+![A diagram titled BCAST Specifications, with three columns crossed at the bottom by a frame labelled IMPLEMENTATION. First column, Uniform BCAST: Validity+No Dup, No Creation+, Corrects see all; below, a box Quorum Correct above a box All-ack Majority, and a box FD P above a box All-ack. Second column, Reg. Reliable BCAST: Validity+No Dup, No Creation+, Corrects same set; below, a box Eager with nothing above it, and a box FD P above a box LAZY. Third column, Best Effort BCAST: Validity+No Dup, No Creation; below, a box Best Effort Algorithm.](l08-broadcast-summary)
+The three broadcast abstractions with their algorithms, as the slides summarize them. Each column gives the properties of a specification (the last one is its agreement property: none for best-effort broadcast, the same set of messages for the correct processes in the regular one, and in the uniform one also whatever a faulty process has delivered) and, below, its implementations with what each of them needs: the perfect failure detector (FD P) for Lazy RB and All-Ack URB, a majority of correct processes for Majority-Ack URB, nothing for Eager RB and for the best-effort algorithm.
+
 ## Spanning tree broadcast overview
 
 ### How do real systems reduce the $O(n^2)$ message complexity of flooding?

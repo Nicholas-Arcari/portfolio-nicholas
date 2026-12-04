@@ -252,6 +252,9 @@ upon event < beb, Deliver | p, [DATA, s, m] > do
 | All-Ack URB | Fail-stop ($\mathcal{P}$) | $O(n^2)$ | $O(n^2)$ | $2$ | $O(n)$ |
 | Majority-Ack URB | Fail-silent ($f < n/2$) | $O(n^2)$ | $O(n^2)$ | $2$ | $O(n)$ |
 
+![Uno schema intitolato BCAST Specifications, con tre colonne attraversate in basso da una cornice con la scritta IMPLEMENTATION. Prima colonna, Uniform BCAST: Validity+No Dup, No Creation+, Corrects see all; sotto, un riquadro Quorum Correct sopra un riquadro All-ack Majority, e un riquadro FD P sopra un riquadro All-ack. Seconda colonna, Reg. Reliable BCAST: Validity+No Dup, No Creation+, Corrects same set; sotto, un riquadro Eager senza nulla sopra, e un riquadro FD P sopra un riquadro LAZY. Terza colonna, Best Effort BCAST: Validity+No Dup, No Creation; sotto, un riquadro Best Effort Algorithm.](l08-broadcast-summary)
+Le tre astrazioni di broadcast con i loro algoritmi, come le riassumono le slide. Ogni colonna dà le proprietà di una specifica (l'ultima è la sua proprietà di agreement: nessuna per il best-effort broadcast, lo stesso insieme di messaggi per i processi corretti in quello regolare, e in quello uniforme anche tutto ciò che ha consegnato un processo guasto) e, sotto, le sue implementazioni con ciò di cui ciascuna ha bisogno: il perfect failure detector (FD P) per Lazy RB e All-Ack URB, una maggioranza di processi corretti per Majority-Ack URB, nulla per Eager RB e per l'algoritmo best-effort.
+
 ## Cenni al broadcast su spanning tree
 
 ### Come riducono i sistemi reali la complessità $O(n^2)$ in messaggi dell'inondazione?
