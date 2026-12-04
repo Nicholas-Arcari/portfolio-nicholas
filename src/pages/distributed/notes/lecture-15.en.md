@@ -36,6 +36,10 @@ The idea of the proof can be seen on a full information protocol that decides wi
   - If both decided in $\text{Round}_1$, $p_1$ would decide $1$ and $p_2$ would decide $0$, which violates the **agreement** property of consensus.
   - A second round is therefore necessary. In $\text{Round}_2$ the correct process $p_2$ sends its whole memory, which includes the value $0$ of $p_3$, to $p_1$: now $p_1$ also knows $0$ and decides $0$, like $p_2$. With $f = 1$, $1 + 1 = 2$ rounds are needed.
   - Deciding with $\max()$ would not help: here the two processes would agree, but it is enough to change the inputs (the process that crashes holds the only $1$) to obtain the same disagreement. For every deterministic function there is an input that causes it.
+
+![Three process lines, p1, p2 and p3, with the initial values v1 = 1, v2 = 1 and v3 = 0, and two intervals separated by dashed vertical lines, Round 1 and Round 2. In Round 1 an arrow marked v1 goes from p1 to p2, one marked v2 from p2 to p1, and a red one marked v3 from p3 to p2; right after the start of the red arrow the line of p3 ends with a star. At the end of the round, V1 = {1} is written next to p1 and V2 = {1, 0} next to p2. In Round 2 an arrow marked V1 goes from p1 to p2 and a red one marked V2 from p2 to p1; at the end of the round, V1 = {1, 0} and V2 = {1, 0}. After the last dashed line, Decide(0) on p1 and on p2.](l15-two-rounds)
+The case $f = 1$. In $\text{Round}_1$ every process sends its input value; $p_3$, the only one with the value 0, crashes (the star) after sending it to $p_2$ only (in red). At the end of the round the two views are different: with $\min()$, $p_1$ would decide 1 and $p_2$ would decide 0. In $\text{Round}_2$ every process sends its whole view: the 0 of $p_3$ reaches $p_1$ through $p_2$ (in red), the views become equal, and both processes decide 0. The messages that a process sends to itself and those addressed to $p_3$ are not drawn.
+
 - **The general case ($f$ failures): $f+1$ rounds.**
   - The adversary builds a chain of failures, crashing exactly one process in each of $f$ consecutive rounds.
   - In $\text{Round}_1$, a process $p_{\text{crash}, 1}$, the only one that holds a certain input value, crashes after sending its memory to one process only, $p_{\text{crash}, 2}$.
@@ -136,9 +140,16 @@ Lamport arrives at the algorithm through a chain of requirements, each of which 
 
 The simplest solution is a single acceptor, which chooses the first value it receives; but if that acceptor crashes, everything stops. So there must be several acceptors, and a value is **chosen** when a majority of them has accepted it: since any two majorities intersect, this makes it possible to guarantee that only one value is chosen.
 
+![Two drawings with four process lines: an acceptor a1 and three proposers, p1 with v=1, p2 with v=2 and p3 with v=3. In the first, an arrow marked 3 goes from p3 to a1, and the number 3 is written on the line of a1 where the arrow arrives. In the second, the line of a1 ends early with a star, and the arrow from p3 ends on a second star before reaching it.](l15-single-acceptor)
+A single acceptor. Top: the proposal of $p_3$ is the first to arrive, and the acceptor $a_1$ chooses its value, 3. Bottom: the acceptor has crashed (the star), the proposal finds nobody, and no value can be chosen any more.
+
 1. **Property P1:** an acceptor must accept the first proposal that it receives.
   - Reason: a value must be chosen even if only one proposer proposes a single value.
   - Problem: if several proposers propose different values at the same time, every acceptor may accept a different one, and no value reaches a majority. So an acceptor must be allowed to accept more than one proposal. For this reason the proposals are numbered: a proposal is a pair $\langle \text{number}, \text{value} \rangle$, and a value is chosen when a single proposal with that value has been accepted by a majority. Several proposals may be chosen, as long as they all have the same value.
+
+![Six process lines: three acceptors, a1, a2 and a3, and three proposers, p1 with v=1, p2 with v=2 and p3 with v=3. An arrow goes from p1 to a1, where v=1 is written; one from p2 to a2, where v=2 is written; one from p3 to a3, where v=3 is written.](l15-p1-deadlock)
+The problem of P1: three proposers propose three different values at the same time, and each acceptor receives a different proposal first, which it must accept. Each value has one acceptor out of three, and none reaches a majority.
+
 2. **Property P2:** if a proposal with value $v$ is chosen, then every higher-numbered proposal that is chosen has value $v$.
   - Reason: it guarantees agreement. Once a value $v$ has been chosen, no other value $v' \neq v$ can be chosen later.
 3. **Property P2a:** if a proposal with value $v$ is chosen, then every higher-numbered proposal accepted by any acceptor has value $v$.
@@ -146,6 +157,10 @@ The simplest solution is a single acceptor, which chooses the first value it rec
   - Problem: a proposal may be chosen while some acceptor $c$ has never seen it. A new proposer could then send to $c$ a higher-numbered proposal with a different value $v'$, which $c$ would have to accept because of P1, against P2a.
 4. **Property P2b:** if a proposal with value $v$ is chosen, then every higher-numbered proposal issued by any proposer has value $v$.
   - Reason: P2b implies P2a. If no proposer ever issues a higher-numbered proposal with a value different from $v$, no acceptor can accept one.
+
+![Two drawings. In the first, three acceptor lines: on a1 the label num=1, val=0; on a2 the labels num=1, val=0 and, later, num=3, val=0; on a3 the label num=2, val=1, crossed out in red, and then num=3, val=0. In the second, the acceptors a1, a2 and a3 and two proposers, p1 with v=0 and p2 with v=1: a1 and a2 have the label num=1, val=0, and an arrow marked num=2, val=0 goes from p2 to a3, where num=2, val=0 is written.](l15-p2a-p2b)
+From P2a to P2b; the labels are the proposals $\langle \text{number}, \text{value} \rangle$ that an acceptor has accepted. Top: the proposal numbered 1, with value 0, has been accepted by $a_1$ and $a_2$, so it is chosen, while $a_3$ has never seen it. If a new proposer sends to $a_3$ the proposal numbered 2 with value 1, $a_3$ must accept it because of P1, and this is what P2a forbids (the red cross); the proposal numbered 3, again with value 0, is accepted later by $a_2$ and $a_3$. Bottom: what P2b asks. The proposer $p_2$, whose own value is 1, issues its proposal numbered 2 with the value 0, the one that has been chosen, so $a_3$ cannot accept anything else.
+
 5. **Property P2c:** for any value $v$ and any number $n$, if a proposal with value $v$ and number $n$ is issued, then there is a set $S$ consisting of a majority of the acceptors such that either:
   - no acceptor in $S$ has accepted any proposal numbered less than $n$, or
   - $v$ is the value of the highest-numbered proposal among all the proposals numbered less than $n$ accepted by the acceptors in $S$.
@@ -157,6 +172,9 @@ The chain of the implications is:
 **P2c $\implies$ P2b $\implies$ P2a $\implies$ P2**
 
 To maintain P2c, a proposer that wants to issue a proposal numbered $n$ must learn the highest-numbered proposal with number less than $n$ that has been accepted, or will be accepted, by each acceptor of a majority. Learning what has already been accepted is easy; predicting the future is not. So, instead of predicting, the proposer asks the acceptors to **promise** that they will not accept any more proposals numbered less than $n$. This request is the first phase of the algorithm.
+
+![Six process lines: three acceptors, a1, a2 and a3, each starting with the bottom symbol, and three proposers, p3 with V=0, p2, and p1 with V=5. From p3, at the label Prepare(rnd=3), three green arrows go to the acceptors; next to a1 and a2 the words I promise to not accept Round 2 or less. Three red arrows go back to p3, with the words There is no proposal accepted. Later, from p1, at the label Prepare(rnd=1), three green arrows go to the acceptors, each with the words I cannot accept; under them the words The propose with round 1 cannot be sent anymore. At the end, from p3, at the label Propose, three black arrows go to the acceptors, and each acceptor has the label num=3, v=0.](l15-promise)
+The promise at work, in a figure of the course that writes the number of a proposal as rnd or num. The proposer $p_3$, whose value is 0, sends its prepare request with number 3: the acceptors, which have accepted nothing yet (the symbol $\bot$), answer that there is no accepted proposal, and promise not to accept proposals numbered 2 or less. When the prepare request of $p_1$ arrives with number 1, it is too late: the acceptors refuse it, and $p_1$ can no longer make its proposal. Then $p_3$ proposes $\langle 3, 0 \rangle$, and all the acceptors accept it.
 
 ### How do the two phases of Paxos work, step by step?
 
@@ -191,6 +209,9 @@ To maintain P2c, a proposer that wants to issue a proposal numbered $n$ must lea
     - $a_j$ rejects the request, because it has promised not to accept proposals numbered less than $b_{\text{promised}}$.
 - **Learning the decision:**
   - A learner that receives `LEARN(b, v)` for the same round $b$ from a majority of the acceptors knows that $v$ has been chosen: it decides $v$, and it sends `DECIDE(v)` to the other learners, which decide $v$ when they receive it.
+
+![At the top two lines labelled Learners. Below, three acceptors, a1, a2 and a3, each starting with the bottom symbol, and two proposers, p1 with v = 2 and p2 with v = 0. A dashed vertical line separates Phase 1, on the left, from Phase 2. In Phase 1, from p2, at the label prepare(num=2), two green arrows go to a1 and a2 and a short one stops before reaching a3; two red arrows go back from a1 and a2 to p2. Next to a1 and a2 the words Accept only num>=2. In Phase 2, from p2, at the label num=2, val=0, two black arrows go to a1 and a2 and a short one stops before a3; a1 and a2 get the label n=2, v=0. From a2 and from a1 blue arrows marked Accepted 0 go up to the two learners, above which is written Majority acceptors Has accepted 0 in round 2. Decide 0.](l15-phases)
+A whole execution in the notation of the slides, with three acceptors, two proposers and two learners. Phase 1: $p_2$, whose value is 0, sends `PREPARE(2)`; $a_1$ and $a_2$, a majority, answer with their promises (the red arrows), which report no accepted proposal, and from now on they accept only numbers greater than or equal to 2. Phase 2: $p_2$ is free to propose its own value and sends `ACCEPT(2, 0)`; $a_1$ and $a_2$ accept it and inform the learners (the blue arrows, the `LEARN` messages of the text). A majority of the acceptors has accepted 0 in round 2, and the learners decide 0. The messages for $a_3$ do not arrive (the short arrows), and they are not needed.
 
 ## The pseudocode of Paxos and its correctness
 
@@ -284,6 +305,9 @@ The proof of the claim is by induction on the round $i$. If an acceptor has vote
   - **No vote reported ($j = -1$):** the previous case covers all the rounds less than $i$, and the claim holds.
   - **Round $j$ and below:** otherwise the proposer has proposed the value voted in round $j$, which is therefore $v$. In round $j$ only $v$ can be chosen, because only one value is proposed in a round. And since some acceptor has voted for $v$ in round $j$, by the inductive hypothesis no value different from $v$ can be chosen in the rounds less than $j$.
 
+![A table with four rows, A1, A2, A3 and A4, and four columns, r=4, r=5, r=6 and r=7. Row A1: v, then three dashes. Row A2: four dashes. Row A3: v, then three dashes. Row A4: four question marks.](l15-proof-table)
+The inductive step on an example of the slides, with four acceptors, $i = 8$ and $j = 4$. The proposer of round 8 has the promises of the majority $Q = \{A_1, A_2, A_3\}$, and the largest round in which they report a vote is 4, where $A_1$ and $A_3$ voted for $v$. A dash means that the acceptor has not voted in that round and has promised not to do it any more; a question mark, that nothing is known, because $A_4$ is not in $Q$. In the rounds 5, 6 and 7 only $A_4$ can still vote, and one acceptor out of four is not a majority: no value can be chosen there. In round 4 only $v$ can be chosen, and the inductive hypothesis takes care of the rounds before it.
+
 What has been proved are safety properties only. Termination is missing, and it could not be otherwise, because of FLP.
 
 ### Can a new proposer ignore the values that have been accepted but not chosen?
@@ -303,11 +327,17 @@ In an asynchronous system Paxos can suffer from **dueling proposers** (a liveloc
 5. When the `ACCEPT` of $p_2$ for round $2$ arrives, it is rejected, because $b_2 = 2 < b_{\text{promised}} = 3$.
 6. The cycle can go on forever ($p_1$ with $b_3$, $p_2$ with $b_4$, $p_1$ with $b_5$, $\dots$): an endless sequence of first phases, without any proposal ever being chosen.
 
+![Five process lines: three acceptors, a1, a2 and a3, each starting with the bottom symbol, and two proposers, p1 with v=0 and p2 with v=2. From p1, at the label Prepare(2), three green arrows go to the acceptors, each of which gets the words Accept only num>=2; three red arrows go back to p1. Then from p2, at the label Prepare(3), three green arrows go to the acceptors, each of which gets the words Accept only num>=3; a red arrow goes back to p2. Then from p1, at the label num=2, val=0, two black arrows go to a1 and a2, and two pink arrows come back to p1, at the words Nack majority Increase num. Then from p1, at the label Prepare(4), three green arrows go to the acceptors, with the words Accept only num>=4 at the right end of a1. At the right end a black arrow goes from p2 up to a3, and a pink one comes back to p2.](l15-duel)
+Two dueling proposers in the notation of the slides, with the numbers 2, 3 and 4 in the place of the 1, 2 and 3 of the text. $p_1$ obtains the promises for round 2, but before its accept request arrives $p_2$ obtains those for round 3: the acceptors now accept only numbers greater than or equal to 3, and they reject $\langle 2, 0 \rangle$ (the pink arrows are the negative acknowledgments, which are not part of the algorithm). $p_1$ starts again with round 4, and this time the request that is rejected is the accept request of $p_2$ for round 3. The exchange can go on forever.
+
 This is the execution that FLP says must exist. How it disappears under eventual synchrony:
 
 - The livelock arises only because the timing of an asynchronous network lets the proposers interleave their prepare requests with the accept requests of their rivals. Lost or late messages, by themselves, only slow the algorithm down, provided that the proposers use timeouts.
 - In practice the proposers run an eventual leader election ($\Omega$), and only the proposers that believe they are the leader make proposals. During the periods of asynchrony there may be several leaders, which duel. Once the system has become synchronous (after $\mathrm{GST}$), $\Omega$ indicates a single leader $p_{\text{leader}}$, and only $p_{\text{leader}}$ sends prepare and accept requests.
 - With no rival to interrupt it, $p_{\text{leader}}$ completes both phases in a bounded time, has its proposal voted by a majority, and the algorithm **terminates**.
+
+![A plot with time on the horizontal axis and Delay on the vertical one, and a dotted horizontal line marked Threshold. The curve of the delay rises above the threshold three times, in intervals marked async under the axis, the first two with the words 3 leaders = 3 proposers; between the second and the third it stays below, in an interval marked sync. After a break in the curve, at a time marked T, the curve goes down below the threshold and stays there, with the words 1 leader = Liveness.](l15-delay)
+The delay of the messages over time. While it is above the threshold the system behaves asynchronously: every proposer may believe that it is the leader (three leaders for three proposers), and the proposers duel. From the time $T$ on, the $\mathrm{GST}$ of the text, the delay stays below the threshold: $\Omega$ indicates a single leader, and Paxos terminates.
 
 ### What does it take to use Paxos in a real system?
 

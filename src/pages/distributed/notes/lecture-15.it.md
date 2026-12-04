@@ -36,6 +36,10 @@ L'idea della dimostrazione si vede su un full information protocol che decide co
   - Se entrambi decidessero in $\text{Round}_1$, $p_1$ deciderebbe $1$ e $p_2$ deciderebbe $0$, il che viola la proprietà di **agreement** del consenso.
   - Serve quindi un secondo round. In $\text{Round}_2$ il processo corretto $p_2$ invia tutta la sua memoria, che comprende il valore $0$ di $p_3$, a $p_1$: ora anche $p_1$ conosce $0$ e decide $0$, come $p_2$. Con $f = 1$ servono $1 + 1 = 2$ round.
   - Decidere con $\max()$ non aiuterebbe: qui i due processi sarebbero d'accordo, ma basta cambiare gli ingressi (il processo che va in crash ha l'unico $1$) per ottenere lo stesso disaccordo. Per ogni funzione deterministica c'è un ingresso che lo provoca.
+
+![Tre linee di processo, p1, p2 e p3, con i valori iniziali v1 = 1, v2 = 1 e v3 = 0, e due intervalli separati da linee verticali tratteggiate, Round 1 e Round 2. Nel Round 1 una freccia segnata v1 va da p1 a p2, una segnata v2 da p2 a p1, e una rossa segnata v3 da p3 a p2; subito dopo la partenza della freccia rossa la linea di p3 finisce con una stella. Alla fine del round, V1 = {1} è scritto accanto a p1 e V2 = {1, 0} accanto a p2. Nel Round 2 una freccia segnata V1 va da p1 a p2 e una rossa segnata V2 da p2 a p1; alla fine del round, V1 = {1, 0} e V2 = {1, 0}. Dopo l'ultima linea tratteggiata, Decide(0) su p1 e su p2.](l15-two-rounds)
+Il caso $f = 1$. In $\text{Round}_1$ ogni processo invia il suo valore di ingresso; $p_3$, l'unico con il valore 0, va in crash (la stella) dopo averlo inviato al solo $p_2$ (in rosso). Alla fine del round le due viste sono diverse: con $\min()$, $p_1$ deciderebbe 1 e $p_2$ deciderebbe 0. In $\text{Round}_2$ ogni processo invia tutta la sua vista: lo 0 di $p_3$ raggiunge $p_1$ attraverso $p_2$ (in rosso), le viste diventano uguali, ed entrambi i processi decidono 0. I messaggi che un processo manda a sé stesso e quelli diretti a $p_3$ non sono disegnati.
+
 - **Il caso generale ($f$ guasti): $f+1$ round.**
   - L'avversario costruisce una catena di guasti, mandando in crash esattamente un processo in ognuno di $f$ round consecutivi.
   - In $\text{Round}_1$ un processo $p_{\text{crash}, 1}$, l'unico ad avere un certo valore di ingresso, va in crash dopo aver inviato la sua memoria a un solo processo, $p_{\text{crash}, 2}$.
@@ -136,9 +140,16 @@ Lamport arriva all'algoritmo attraverso una catena di requisiti, ognuno dei qual
 
 La soluzione più semplice è un solo acceptor, che sceglie il primo valore che riceve; ma se quell'acceptor va in crash, tutto si ferma. Quindi gli acceptor devono essere più di uno, e un valore è **scelto** quando lo ha accettato una maggioranza di loro: poiché due maggioranze qualunque si intersecano, questo permette di garantire che venga scelto un solo valore.
 
+![Due disegni con quattro linee di processo: un acceptor a1 e tre proposer, p1 con v=1, p2 con v=2 e p3 con v=3. Nel primo, una freccia segnata 3 va da p3 ad a1, e il numero 3 è scritto sulla linea di a1 dove arriva la freccia. Nel secondo, la linea di a1 finisce presto con una stella, e la freccia da p3 finisce su una seconda stella prima di raggiungerla.](l15-single-acceptor)
+Un solo acceptor. In alto: la proposta di $p_3$ è la prima ad arrivare, e l'acceptor $a_1$ sceglie il suo valore, 3. In basso: l'acceptor è andato in crash (la stella), la proposta non trova nessuno, e nessun valore può più essere scelto.
+
 1. **Proprietà P1:** un acceptor deve accettare la prima proposta che riceve.
   - Motivo: un valore deve essere scelto anche se un solo proposer propone un solo valore.
   - Problema: se più proposer propongono valori diversi nello stesso momento, ogni acceptor può accettarne uno diverso, e nessun valore raggiunge una maggioranza. Quindi a un acceptor si deve permettere di accettare più di una proposta. Per questo le proposte vengono numerate: una proposta è una coppia $\langle \text{number}, \text{value} \rangle$, e un valore è scelto quando una singola proposta con quel valore è stata accettata da una maggioranza. Più proposte possono essere scelte, purché abbiano tutte lo stesso valore.
+
+![Sei linee di processo: tre acceptor, a1, a2 e a3, e tre proposer, p1 con v=1, p2 con v=2 e p3 con v=3. Una freccia va da p1 ad a1, dove è scritto v=1; una da p2 ad a2, dove è scritto v=2; una da p3 ad a3, dove è scritto v=3.](l15-p1-deadlock)
+Il problema di P1: tre proposer propongono tre valori diversi nello stesso momento, e ogni acceptor riceve per prima una proposta diversa, che deve accettare. Ogni valore ha un acceptor su tre, e nessuno raggiunge una maggioranza.
+
 2. **Proprietà P2:** se una proposta con valore $v$ è scelta, allora ogni proposta con numero più alto che viene scelta ha valore $v$.
   - Motivo: garantisce l'agreement. Una volta che un valore $v$ è stato scelto, nessun altro valore $v' \neq v$ può essere scelto in seguito.
 3. **Proprietà P2a:** se una proposta con valore $v$ è scelta, allora ogni proposta con numero più alto accettata da un qualunque acceptor ha valore $v$.
@@ -146,6 +157,10 @@ La soluzione più semplice è un solo acceptor, che sceglie il primo valore che 
   - Problema: una proposta può essere scelta mentre qualche acceptor $c$ non l'ha mai vista. Un nuovo proposer potrebbe allora inviare a $c$ una proposta con numero più alto e con un valore diverso $v'$, che $c$ dovrebbe accettare per via di P1, contro P2a.
 4. **Proprietà P2b:** se una proposta con valore $v$ è scelta, allora ogni proposta con numero più alto emessa da un qualunque proposer ha valore $v$.
   - Motivo: P2b implica P2a. Se nessun proposer emette mai una proposta con numero più alto e con un valore diverso da $v$, nessun acceptor può accettarne una.
+
+![Due disegni. Nel primo, tre linee di acceptor: su a1 la scritta num=1, val=0; su a2 le scritte num=1, val=0 e, più tardi, num=3, val=0; su a3 la scritta num=2, val=1, cancellata con una croce rossa, e poi num=3, val=0. Nel secondo, gli acceptor a1, a2 e a3 e due proposer, p1 con v=0 e p2 con v=1: a1 e a2 hanno la scritta num=1, val=0, e una freccia segnata num=2, val=0 va da p2 ad a3, dove è scritto num=2, val=0.](l15-p2a-p2b)
+Da P2a a P2b; le scritte sono le proposte $\langle \text{number}, \text{value} \rangle$ che un acceptor ha accettato. In alto: la proposta di numero 1, con valore 0, è stata accettata da $a_1$ e $a_2$, quindi è scelta, mentre $a_3$ non l'ha mai vista. Se un nuovo proposer invia ad $a_3$ la proposta di numero 2 con valore 1, $a_3$ deve accettarla per via di P1, ed è questo che P2a vieta (la croce rossa); la proposta di numero 3, di nuovo con valore 0, è accettata più tardi da $a_2$ e $a_3$. In basso: quello che chiede P2b. Il proposer $p_2$, il cui valore è 1, emette la sua proposta di numero 2 con il valore 0, quello che è stato scelto, così $a_3$ non può accettare altro.
+
 5. **Proprietà P2c:** per ogni valore $v$ e ogni numero $n$, se viene emessa una proposta con valore $v$ e numero $n$, allora esiste un insieme $S$ formato da una maggioranza degli acceptor tale che:
   - nessun acceptor in $S$ ha accettato alcuna proposta con numero minore di $n$, oppure
   - $v$ è il valore della proposta con il numero più alto fra tutte le proposte con numero minore di $n$ accettate dagli acceptor in $S$.
@@ -157,6 +172,9 @@ La catena delle implicazioni è:
 **P2c $\implies$ P2b $\implies$ P2a $\implies$ P2**
 
 Per mantenere P2c, un proposer che vuole emettere una proposta di numero $n$ deve conoscere la proposta con il numero più alto, minore di $n$, che è stata accettata, o che sarà accettata, da ogni acceptor di una maggioranza. Conoscere ciò che è già stato accettato è facile; prevedere il futuro no. Quindi, invece di prevedere, il proposer chiede agli acceptor di **promettere** che non accetteranno più proposte con numero minore di $n$. Questa richiesta è la prima fase dell'algoritmo.
+
+![Sei linee di processo: tre acceptor, a1, a2 e a3, che partono ognuno dal simbolo bottom, e tre proposer, p3 con V=0, p2, e p1 con V=5. Da p3, alla scritta Prepare(rnd=3), tre frecce verdi vanno agli acceptor; accanto ad a1 e ad a2 le parole I promise to not accept Round 2 or less. Tre frecce rosse tornano a p3, con le parole There is no proposal accepted. Più tardi, da p1, alla scritta Prepare(rnd=1), tre frecce verdi vanno agli acceptor, ognuna con le parole I cannot accept; sotto, le parole The propose with round 1 cannot be sent anymore. Alla fine, da p3, alla scritta Propose, tre frecce nere vanno agli acceptor, e ogni acceptor ha la scritta num=3, v=0.](l15-promise)
+La promessa al lavoro, in una figura del corso che scrive il numero di una proposta come rnd o num. Il proposer $p_3$, il cui valore è 0, invia la sua richiesta di prepare con il numero 3: gli acceptor, che non hanno ancora accettato nulla (il simbolo $\bot$), rispondono che non c'è nessuna proposta accettata, e promettono di non accettare proposte con numero 2 o minore. Quando arriva la richiesta di prepare di $p_1$ con il numero 1, è troppo tardi: gli acceptor la rifiutano, e $p_1$ non può più fare la sua proposta. Poi $p_3$ propone $\langle 3, 0 \rangle$, e tutti gli acceptor la accettano.
 
 ### Come funzionano le due fasi di Paxos, passo per passo?
 
@@ -191,6 +209,9 @@ Per mantenere P2c, un proposer che vuole emettere una proposta di numero $n$ dev
     - $a_j$ rifiuta la richiesta, perché ha promesso di non accettare proposte con numero minore di $b_{\text{promised}}$.
 - **Apprendere la decisione:**
   - Un learner che riceve `LEARN(b, v)` per lo stesso round $b$ da una maggioranza degli acceptor sa che $v$ è stato scelto: decide $v$, e invia `DECIDE(v)` agli altri learner, che decidono $v$ quando lo ricevono.
+
+![In alto due linee con la scritta Learners. Sotto, tre acceptor, a1, a2 e a3, che partono ognuno dal simbolo bottom, e due proposer, p1 con v = 2 e p2 con v = 0. Una linea verticale tratteggiata separa Phase 1, a sinistra, da Phase 2. In Phase 1, da p2, alla scritta prepare(num=2), due frecce verdi vanno ad a1 e ad a2 e una corta si ferma prima di raggiungere a3; due frecce rosse tornano da a1 e da a2 a p2. Accanto ad a1 e ad a2 le parole Accept only num>=2. In Phase 2, da p2, alla scritta num=2, val=0, due frecce nere vanno ad a1 e ad a2 e una corta si ferma prima di a3; a1 e a2 ricevono la scritta n=2, v=0. Da a2 e da a1 frecce blu segnate Accepted 0 salgono ai due learner, sopra i quali è scritto Majority acceptors Has accepted 0 in round 2. Decide 0.](l15-phases)
+Un'esecuzione intera nella notazione delle slide, con tre acceptor, due proposer e due learner. Fase 1: $p_2$, il cui valore è 0, invia `PREPARE(2)`; $a_1$ e $a_2$, una maggioranza, rispondono con le loro promesse (le frecce rosse), che non riportano nessuna proposta accettata, e da ora accettano solo numeri maggiori o uguali a 2. Fase 2: $p_2$ è libero di proporre il proprio valore e invia `ACCEPT(2, 0)`; $a_1$ e $a_2$ lo accettano e informano i learner (le frecce blu, i messaggi `LEARN` del testo). Una maggioranza degli acceptor ha accettato 0 nel round 2, e i learner decidono 0. I messaggi per $a_3$ non arrivano (le frecce corte), e non servono.
 
 ## Lo pseudo-codice di Paxos e la sua correttezza
 
@@ -284,6 +305,9 @@ La dimostrazione dell'affermazione è per induzione sul round $i$. Se un accepto
   - **Nessun voto riportato ($j = -1$):** il caso precedente copre tutti i round minori di $i$, e l'affermazione vale.
   - **Round $j$ e precedenti:** altrimenti il proposer ha proposto il valore votato nel round $j$, che è quindi $v$. Nel round $j$ può essere scelto solo $v$, perché in un round viene proposto un solo valore. E poiché qualche acceptor ha votato per $v$ nel round $j$, per l'ipotesi induttiva nessun valore diverso da $v$ può essere scelto nei round minori di $j$.
 
+![Una tabella con quattro righe, A1, A2, A3 e A4, e quattro colonne, r=4, r=5, r=6 e r=7. Riga A1: v, poi tre trattini. Riga A2: quattro trattini. Riga A3: v, poi tre trattini. Riga A4: quattro punti interrogativi.](l15-proof-table)
+Il passo induttivo su un esempio delle slide, con quattro acceptor, $i = 8$ e $j = 4$. Il proposer del round 8 ha le promesse della maggioranza $Q = \{A_1, A_2, A_3\}$, e il round più grande in cui riportano un voto è il 4, dove $A_1$ e $A_3$ hanno votato per $v$. Un trattino significa che l'acceptor non ha votato in quel round e ha promesso di non farlo più; un punto interrogativo, che non si sa nulla, perché $A_4$ non è in $Q$. Nei round 5, 6 e 7 può ancora votare solo $A_4$, e un acceptor su quattro non è una maggioranza: lì non può essere scelto nessun valore. Nel round 4 può essere scelto solo $v$, e dei round precedenti si occupa l'ipotesi induttiva.
+
 Quelle dimostrate sono solo proprietà di safety. Manca la termination, e non potrebbe essere altrimenti, per via di FLP.
 
 ### Un nuovo proposer può ignorare i valori che sono stati accettati ma non scelti?
@@ -303,11 +327,17 @@ In un sistema asincrono Paxos può soffrire dei **dueling proposers** (un livelo
 5. Quando arriva l'`ACCEPT` di $p_2$ per il round $2$, viene rifiutato, perché $b_2 = 2 < b_{\text{promised}} = 3$.
 6. Il ciclo può proseguire per sempre ($p_1$ con $b_3$, $p_2$ con $b_4$, $p_1$ con $b_5$, $\dots$): una sequenza senza fine di prime fasi, senza che alcuna proposta venga mai scelta.
 
+![Cinque linee di processo: tre acceptor, a1, a2 e a3, che partono ognuno dal simbolo bottom, e due proposer, p1 con v=0 e p2 con v=2. Da p1, alla scritta Prepare(2), tre frecce verdi vanno agli acceptor, ognuno dei quali riceve le parole Accept only num>=2; tre frecce rosse tornano a p1. Poi da p2, alla scritta Prepare(3), tre frecce verdi vanno agli acceptor, ognuno dei quali riceve le parole Accept only num>=3; una freccia rossa torna a p2. Poi da p1, alla scritta num=2, val=0, due frecce nere vanno ad a1 e ad a2, e due frecce rosa tornano a p1, alle parole Nack majority Increase num. Poi da p1, alla scritta Prepare(4), tre frecce verdi vanno agli acceptor, con le parole Accept only num>=4 all'estremità destra di a1. All'estremità destra una freccia nera sale da p2 ad a3, e una rosa torna a p2.](l15-duel)
+Due dueling proposers nella notazione delle slide, con i numeri 2, 3 e 4 al posto degli 1, 2 e 3 del testo. $p_1$ ottiene le promesse per il round 2, ma prima che arrivi la sua richiesta di accept $p_2$ ottiene quelle per il round 3: ora gli acceptor accettano solo numeri maggiori o uguali a 3, e rifiutano $\langle 2, 0 \rangle$ (le frecce rosa sono le conferme negative, che non fanno parte dell'algoritmo). $p_1$ ricomincia con il round 4, e questa volta la richiesta rifiutata è la richiesta di accept di $p_2$ per il round 3. Lo scambio può proseguire per sempre.
+
 Questa è l'esecuzione che secondo FLP deve esistere. Come scompare con la sincronia finale:
 
 - Il livelock nasce solo perché i tempi di una rete asincrona permettono ai proposer di intrecciare le proprie richieste di prepare con le richieste di accept dei rivali. I messaggi persi o in ritardo, da soli, rallentano soltanto l'algoritmo, purché i proposer usino dei timeout.
 - In pratica i proposer eseguono una eventual leader election ($\Omega$), e fanno proposte solo i proposer che credono di essere il leader. Durante i periodi di asincronia possono esserci più leader, che duellano. Una volta che il sistema è diventato sincrono (dopo $\mathrm{GST}$), $\Omega$ indica un solo leader $p_{\text{leader}}$, e solo $p_{\text{leader}}$ invia richieste di prepare e di accept.
 - Senza rivali a interromperlo, $p_{\text{leader}}$ completa entrambe le fasi in un tempo limitato, fa votare la sua proposta da una maggioranza, e l'algoritmo **termina**.
+
+![Un grafico con il tempo sull'asse orizzontale e Delay su quello verticale, e una linea orizzontale punteggiata segnata Threshold. La curva del ritardo sale sopra la soglia tre volte, in intervalli segnati async sotto l'asse, i primi due con le parole 3 leaders = 3 proposers; fra il secondo e il terzo resta sotto, in un intervallo segnato sync. Dopo un'interruzione della curva, a un istante segnato T, la curva scende sotto la soglia e ci resta, con le parole 1 leader = Liveness.](l15-delay)
+Il ritardo dei messaggi nel tempo. Finché è sopra la soglia il sistema si comporta in modo asincrono: ogni proposer può credere di essere il leader (tre leader per tre proposer), e i proposer duellano. Dall'istante $T$ in poi, il $\mathrm{GST}$ del testo, il ritardo resta sotto la soglia: $\Omega$ indica un solo leader, e Paxos termina.
 
 ### Che cosa serve per usare Paxos in un sistema reale?
 

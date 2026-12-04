@@ -6,9 +6,9 @@ The Waiting Causal Broadcast of the previous lecture trades the size of the mess
 
 To write an integer $k \ge 1$ in binary, $\lceil \log_2(k + 1) \rceil$ bits are needed. If process $p_i$ has broadcast $m_i$ messages, encoding the counter $m_i$ takes about $\log_2 m_i$ bits. Consequently, for a vector $V$ of $N$ components, the total size of the vector attached to each message is:
 
-$$S_{\text{vector}} = \sum_{i=1}^{N} \lceil \log_2(V[i] + 1) \rceil = O\left(N \log m_{\max}\right)$$
+$$S_{\text{vector}} = \sum_{i=1}^{N} \lceil \log_2(V[i] + 1) \rceil = O\left(N \log m_{\mathrm{max}}\right)$$
 
-where $m_{\max} = \max_{i} V[i]$ is the maximum number of messages broadcast by a single process up to that point of the execution.
+where $m_{\mathrm{max}} = \max_{i} V[i]$ is the maximum number of messages broadcast by a single process up to that point of the execution.
 
 The size of the vector does not depend at all on the content of the messages (in the No-Waiting algorithm, instead, the messages themselves travel inside the history), but it does depend, logarithmically, on the number $m$ of messages of the execution. Thus the vectors cannot take $O(1)$ bits per message: some dependence on the execution cannot be avoided. A logarithmic growth, $O(\log m)$, is nevertheless a very good bound, compared with the unbounded growth of the algorithms that send the history (such as the No-Waiting Causal Broadcast, where the whole history of messages is attached to every message).
 

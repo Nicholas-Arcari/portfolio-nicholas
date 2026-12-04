@@ -6,6 +6,9 @@
 - L'algoritmo lavora sotto l'ipotesi di una **maggioranza di processi corretti** ($f < N/2$), e usa quorum di maggioranza ($Q_1 \cap Q_2 \neq \emptyset$) per garantire che letture e scritture si sovrappongano.
 - L'algoritmo Read-Impose Write-Majority è una variazione del regular register Majority Voting. La scrittura è la stessa. La lettura ha due fasi: una **fase di query**, che trova il valore più recente come in Majority Voting, seguita da una **fase di impose**, che riscrive quel valore su una maggioranza prima di ritornare allo strato superiore. Nella fase di impose il lettore fa esattamente ciò che fa uno scrittore.
 
+![Un riquadro con la scritta Atomic Register. Sopra, due frecce che entrano, Read() e Write(v), e due che escono, ReadReturn(v) e WriteReturn(). Sotto, due riquadri collegati al primo da linee: BeB, con le scritte BeBcast(m) e BeBDeliver(m), e pp2p, con le scritte send(m) e Deliver(m).](l13-riwm-stack)
+I moduli di Read-Impose Write-Majority: l'atomic register è costruito su un best-effort broadcast (BeB) e sui perfect point-to-point link (pp2p), senza failure detector. Rispetto a Read-Impose Write-All della lezione precedente il perfect failure detector $\mathcal{P}$ è sparito: al suo posto c'è la maggioranza di processi corretti.
+
 ### Qual è lo pseudo-codice dell'algoritmo Read-Impose Write-Majority?
 
 ``` Read-Impose Write-Majority: atomic register (1, N)
@@ -90,6 +93,9 @@ Come in Read-Impose Write-All, la lettura restituisce il valore `readval` che ha
 - Restituire $v_0$ dopo che $p_{r1}$ ha restituito $v_1$ viola l'atomicità (la proprietà di ordering). La fase di impose obbliga $p_{r1}$ a scrivere $(1, v_1)$ su una maggioranza $Q_C$ prima di completare la sua lettura: qualunque maggioranza che risponda in seguito a $p_{r2}$ interseca $Q_C$, e $p_{r2}$ vede un timestamp maggiore o uguale a $1$.
 
 Una conseguenza della fase di impose è che non tutti i messaggi `WRITE` dello scrittore vengono accettati dal processo che li riceve. Se un messaggio di una scrittura raggiunge in fretta un processo, e quel processo poi legge e impone il valore, l'imposizione può arrivare agli altri processi prima dei messaggi dello scrittore, che vengono allora scartati (e confermati lo stesso). Fino a $N - 1$ degli $N$ messaggi di una scrittura possono finire così; il primo che arriva viene sempre accettato, perché non esiste ancora un valore più recente.
+
+![Tre linee di processo, p0, p1 e p2, che partono ognuna dalla coppia 0, bottom. Un riquadro Write(5) sta sulla linea di p0. Dal suo inizio partono da p0 tre frecce segnate m: una torna su p0, una raggiunge p1, dove la coppia diventa (1,5), e una lunga freccia curva, segnata anche (1,5), passa sotto tutta la figura senza raggiungere p2. Una freccia rossa segnata ack va da p1 a p0, dove finisce il riquadro Write(5). Dopo, la parola Read su p1 e un riquadro Read from p1, disegnato sopra le linee. Tre frecce viola segnate ask vanno da p1 a p0, a p1 stesso e a p2. Una freccia verde va da p2, segnata 0, bottom, a p1; una verde più lunga parte da p0, segnata (1,5), e raggiunge p1 più tardi. Sotto questa parte la scritta Query phase of the read, Max ts (1,5). Dal punto in cui arriva la freccia verde di p2, tre frecce nere vanno da p1 verso p0, a p1 stesso e a p2; una freccia rossa torna da p2 a p1, dove finisce il riquadro Read. Sotto questa parte la scritta Impose phase of read, (1,5). Linee verticali tratteggiate segnano l'inizio e la fine della scrittura, della fase di query e della fase di impose.](l13-riwm-run)
+Un'esecuzione di Read-Impose Write-Majority con tre processi, che partono tutti dalla coppia $(0, \bot)$; m è il messaggio `WRITE` con la coppia $(1, 5)$, e le frecce rosse sono conferme. La scrittura di $p_0$ si completa con la conferma di $p_1$ (con la propria, una maggioranza), mentre il suo messaggio per $p_2$ è ancora in viaggio. Poi $p_1$ legge. Nella fase di query (le frecce viola, segnate ask) raccoglie le coppie di una maggioranza, la propria $(1, 5)$ e la $(0, \bot)$ di $p_2$, e prende quella con il timestamp più alto; la risposta di $p_0$, la lunga freccia verde, arriva quando la fase è già finita. Nella fase di impose $p_1$ invia $(1, 5)$ in broadcast, e restituisce 5 quando $p_2$ ha confermato. Così $p_2$ riceve il valore dal lettore prima del messaggio dello scrittore: quando quello arriverà, porterà un timestamp che non è più alto di quello locale, e non cambierà niente.
 
 ### Quali sono la complessità in messaggi e in passi dell'algoritmo Read-Impose Write-Majority?
 
@@ -263,6 +269,9 @@ upon event < beb, Deliver | p, [DECIDED, v] > do
 
 Un processo può cambiare la propria proposta al più $N - 1$ volte, e solo il processo con il rank più alto può cambiarla così spesso.
 
+![Tre linee di processo. Ogni processo comincia con Propose: p1 con 1, p2 con 2, p3 con 3. Su p1, in rosso, Decide(1), da cui una freccia rossa segnata DECIDED, 1 scende fino a p3; subito dopo la linea di p1 finisce con una stella. Dove arriva la freccia, p3 ha proposal := 1, in rosso. Più tardi p2 ha Crash(p1) e poi Decide(2), da cui una freccia segnata DECIDED, 2 va a p3, dove è scritto proposal := 2. Poi p3 ha Decide(2), e da lì una freccia grigia torna a p2.](l13-hierarchical-run)
+Hierarchical Consensus nello scenario del pericolo, con tre processi che propongono 1, 2 e 3. Il leader del round 1, $p_1$, decide 1 e va in crash mentre invia in broadcast (la stella): il suo messaggio `DECIDED` raggiunge solo $p_3$, che adotta il valore senza decidere. Quando $p_2$ rileva il crash passa al round 2, di cui è il leader: decide la propria proposta, 2, e la invia in broadcast. Il processo $p_3$ sostituisce 1 con 2, perché il messaggio viene da un leader di rank più alto del precedente, e quando arriva il suo round decide 2; il suo broadcast, in grigio, non cambia niente in $p_2$. I due processi corretti sono d'accordo. Il processo guasto $p_1$ ha deciso un valore diverso: il consenso regolare lo ammette, lo uniform consensus no.
+
 ### Quanto costa Hierarchical Consensus?
 
 - **Messaggi:** ogni leader invia un broadcast di $N$ messaggi, e ci sono al più $N$ leader: $N^2$ messaggi nel caso peggiore.
@@ -300,6 +309,9 @@ Un leader non deve decidere appena arriva il suo round: deve decidere solo quand
 5. Se il leader va in crash prima di questo punto, subentra il leader successivo. Se aveva ricevuto la proposta del leader in crash, la adotta prima di proporre.
 
 Qui un processo cambia round solo quando il leader del round corrente viene rilevato come in crash: con un leader corretto, tutti restano nel suo round e decidono il suo valore.
+
+![Tre linee di processo. Ogni processo comincia con Propose: p1 con 1, p2 con 2, p3 con 3. Una freccia rossa segnata PROPOSAL, 1 va da p1 a p2; subito dopo la linea di p1 finisce con una stella. Più tardi p2 ha Crash(p1) e, in rosso, proposal := 1, e p3 ha Crash(p1). Poi una freccia segnata PROPOSAL, 1 va da p2 a p3, una freccia segnata ACK torna da p3 a p2, e p2 ha Decide(1), da cui una freccia segnata DECIDED, 1 va a p3, dove è scritto Decide(1).](l13-uniform-run)
+Hierarchical Uniform Consensus con le stesse proposte. Il leader $p_1$ invia la sua proposta e va in crash: il messaggio raggiunge solo $p_2$, e $p_1$ non può decidere, perché non ha la conferma di $p_3$. Quando il crash viene rilevato, $p_2$ adotta il valore che aveva ricevuto da $p_1$, mentre $p_3$, che non aveva ricevuto niente, tiene il suo; entrambi passano al round 2. Il nuovo leader $p_2$ propone 1. Quando $p_3$ ha confermato, ogni processo vivo ha il valore 1, e $p_2$ invia la decisione con il reliable broadcast: tutti decidono 1 quando consegnano `DECIDED`. Nessun processo, nemmeno quello guasto, ha deciso altro. I messaggi che un processo manda a sé stesso non sono disegnati.
 
 ### Qual è lo pseudo-codice di Hierarchical Uniform Consensus?
 

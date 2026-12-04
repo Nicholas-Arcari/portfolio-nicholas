@@ -151,10 +151,10 @@ Even if two correct clocks $C_1$ and $C_2$ are perfectly synchronized at real ti
 - Clock $C_1$ is constantly fast at the maximum allowed rate: $\frac{dC_1}{dt} = 1 + \rho$.
 - Clock $C_2$ is constantly slow at the minimum allowed rate: $\frac{dC_2}{dt} = 1 - \rho$.
 
-After a real-time interval of length $\Delta t = t_1 - t_0$, the readings of the two clocks are: $$C_1(t_1) = (1 + \rho) \Delta t$$ $$C_2(t_1) = (1 - \rho) \Delta t$$ Subtracting $C_2(t_1)$ from $C_1(t_1)$ yields the maximum accumulated skew: $$\text{Skew}(t_1) = |C_1(t_1) - C_2(t_1)| = ((1 + \rho) - (1 - \rho)) \Delta t = 2 \rho \Delta t$$ To keep the clock skew below a target threshold $\delta_{\max}$, processes **must** run a clock re-synchronization protocol at intervals $\Delta t$ satisfying: $$\Delta t \le \frac{\delta_{\max}}{2\rho}$$
+After a real-time interval of length $\Delta t = t_1 - t_0$, the readings of the two clocks are: $$C_1(t_1) = (1 + \rho) \Delta t$$ $$C_2(t_1) = (1 - \rho) \Delta t$$ Subtracting $C_2(t_1)$ from $C_1(t_1)$ yields the maximum accumulated skew: $$\text{Skew}(t_1) = |C_1(t_1) - C_2(t_1)| = ((1 + \rho) - (1 - \rho)) \Delta t = 2 \rho \Delta t$$ To keep the clock skew below a target threshold $\delta_{\mathrm{max}}$, processes **must** run a clock re-synchronization protocol at intervals $\Delta t$ satisfying: $$\Delta t \le \frac{\delta_{\mathrm{max}}}{2\rho}$$
 
 ![A time line with two marks. At time 0, Clock 1 and Clock 2 are joined by an arrow labelled Perfect sync. At time t equal to Delta over 2 rho, Clock 1 reads Delta over 2 rho plus Delta over 2 and Clock 2 reads Delta over 2 rho minus Delta over 2: their difference is Delta.](l03-skew-bound)
-The worst case on a time line, with $\Delta$ in the role of the target skew $\delta_{\max}$. The two clocks are perfectly synchronized at time 0; clock 1 runs at rate $1 + \rho$ and clock 2 at rate $1 - \rho$, so at time $t = \Delta / 2\rho$ their readings differ by exactly $\Delta$. The clocks have to be synchronized again before then.
+The worst case on a time line, with $\Delta$ in the role of the target skew $\delta_{\mathrm{max}}$. The two clocks are perfectly synchronized at time 0; clock 1 runs at rate $1 + \rho$ and clock 2 at rate $1 - \rho$, so at time $t = \Delta / 2\rho$ their readings differ by exactly $\Delta$. The clocks have to be synchronized again before then.
 
 ### What is the monotonicity property of software clocks?
 

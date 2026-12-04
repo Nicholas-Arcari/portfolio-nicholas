@@ -6,6 +6,9 @@
 - The algorithm works under the assumption of a **majority of correct processes** ($f < N/2$), and it uses majority quorums ($Q_1 \cap Q_2 \neq \emptyset$) to guarantee that reads and writes overlap.
 - The Read-Impose Write-Majority algorithm is a variation of the Majority Voting regular register. The write is the same. The read has two phases: a **query phase**, which finds the most recent value as in Majority Voting, followed by an **impose phase**, which writes that value back to a majority before returning to the upper layer. In the impose phase the reader does exactly what a writer does.
 
+![A box labelled Atomic Register. Above it, two arrows coming in, Read() and Write(v), and two going out, ReadReturn(v) and WriteReturn(). Below it, two boxes joined to it by lines: BeB, with the labels BeBcast(m) and BeBDeliver(m), and pp2p, with the labels send(m) and Deliver(m).](l13-riwm-stack)
+The modules of Read-Impose Write-Majority: the atomic register is built on a best-effort broadcast (BeB) and on perfect point-to-point links (pp2p), with no failure detector. Compared with Read-Impose Write-All of the previous lecture, the perfect failure detector $\mathcal{P}$ has disappeared: its place is taken by the majority of correct processes.
+
 ### What is the pseudocode of the Read-Impose Write-Majority algorithm?
 
 ``` Read-Impose Write-Majority: (1, N) atomic register
@@ -90,6 +93,9 @@ As in Read-Impose Write-All, the read returns the value `readval` that it has im
 - Returning $v_0$ after $p_{r1}$ has returned $v_1$ violates atomicity (the ordering property). The impose phase forces $p_{r1}$ to write $(1, v_1)$ on a majority $Q_C$ before completing its read: any majority that answers $p_{r2}$ afterwards intersects $Q_C$, and $p_{r2}$ sees a timestamp greater than or equal to $1$.
 
 A consequence of the impose phase is that not every `WRITE` message of the writer is accepted by the process that receives it. If one message of a write reaches a process quickly, and that process then reads and imposes the value, the imposition can arrive at the other processes before the messages of the writer, which are then discarded (and acknowledged all the same). Up to $N - 1$ of the $N$ messages of a write can end like this; the first one to arrive is always accepted, because no newer value exists yet.
+
+![Three process lines, p0, p1 and p2, each starting with the pair 0, bottom. A box Write(5) lies on the line of p0. From its beginning three arrows marked m leave p0: one comes back to p0, one reaches p1, where the pair becomes (1,5), and a long curved one, also marked (1,5), runs below the whole figure without reaching p2. A red arrow marked ack goes from p1 to p0, where the box Write(5) ends. After that, the word Read on p1 and a box Read from p1, drawn above the lines. Three purple arrows marked ask go from p1 to p0, to p1 itself and to p2. A green arrow goes from p2, marked 0, bottom, to p1; a longer green one from p0, marked (1,5), reaches p1 later. Under this part the label Query phase of the read, Max ts (1,5). From the point where the green arrow of p2 arrives, three black arrows go from p1 towards p0, to p1 itself and to p2; a red arrow goes from p2 back to p1, where the box Read ends. Under this part the label Impose phase of read, (1,5). Vertical dashed lines mark the beginning and the end of the write, of the query phase and of the impose phase.](l13-riwm-run)
+An execution of Read-Impose Write-Majority with three processes, which all start from the pair $(0, \bot)$; m is the `WRITE` message with the pair $(1, 5)$, and the red arrows are acknowledgments. The write of $p_0$ completes with the acknowledgment of $p_1$ (with its own, a majority), while its message for $p_2$ is still travelling. Then $p_1$ reads. In the query phase (the purple arrows, marked ask) it gathers the pairs of a majority, its own $(1, 5)$ and the $(0, \bot)$ of $p_2$, and takes the one with the highest timestamp; the answer of $p_0$, the long green arrow, arrives when the phase is already over. In the impose phase $p_1$ broadcasts $(1, 5)$, and it returns 5 when $p_2$ has acknowledged. So $p_2$ receives the value from the reader before the message of the writer: when that one arrives, it will carry a timestamp that is not higher than the local one, and it will change nothing.
 
 ### What are the message and step complexity of the Read-Impose Write-Majority algorithm?
 
@@ -263,6 +269,9 @@ upon event < beb, Deliver | p, [DECIDED, v] > do
 
 A process can change its proposal at most $N - 1$ times, and only the process with the highest rank can change it that often.
 
+![Three process lines. Each process starts with Propose: p1 with 1, p2 with 2, p3 with 3. On p1, in red, Decide(1), from which a red arrow marked DECIDED, 1 goes down to p3; right after, the line of p1 ends with a star. Where the arrow arrives, p3 has proposal := 1, in red. Later p2 has Crash(p1) and then Decide(2), from which an arrow marked DECIDED, 2 goes to p3, where proposal := 2 is written. Then p3 has Decide(2), and a grey arrow goes from there back to p2.](l13-hierarchical-run)
+Hierarchical Consensus in the scenario of the danger, with three processes that propose 1, 2 and 3. The leader of round 1, $p_1$, decides 1 and crashes while it is broadcasting (the star): its `DECIDED` message reaches only $p_3$, which adopts the value without deciding. When $p_2$ detects the crash it moves to round 2, of which it is the leader: it decides its own proposal, 2, and broadcasts it. Process $p_3$ replaces 1 with 2, because the message comes from a leader of higher rank than the previous one, and when its round comes it decides 2; its own broadcast, in grey, changes nothing at $p_2$. The two correct processes agree. The faulty $p_1$ has decided a different value: regular consensus allows it, uniform consensus does not.
+
 ### What does Hierarchical Consensus cost?
 
 - **Messages:** every leader sends one broadcast of $N$ messages, and there are at most $N$ leaders: $N^2$ messages in the worst case.
@@ -300,6 +309,9 @@ A leader must not decide as soon as its round comes: it must decide only when it
 5. If the leader crashes before this point, the next leader takes over. If it had received the proposal of the crashed leader, it adopts it before proposing.
 
 Here a process changes round only when the leader of the current round is detected as crashed: with a correct leader, everybody stays in its round and decides its value.
+
+![Three process lines. Each process starts with Propose: p1 with 1, p2 with 2, p3 with 3. A red arrow marked PROPOSAL, 1 goes from p1 to p2; right after, the line of p1 ends with a star. Later p2 has Crash(p1) and, in red, proposal := 1, and p3 has Crash(p1). Then an arrow marked PROPOSAL, 1 goes from p2 to p3, an arrow marked ACK goes back from p3 to p2, and p2 has Decide(1), from which an arrow marked DECIDED, 1 goes to p3, where Decide(1) is written.](l13-uniform-run)
+Hierarchical Uniform Consensus with the same proposals. The leader $p_1$ sends its proposal and crashes: the message reaches only $p_2$, and $p_1$ cannot decide, because it does not have the acknowledgment of $p_3$. When the crash is detected, $p_2$ adopts the value it had received from $p_1$, while $p_3$, which had received nothing, keeps its own; both move to round 2. The new leader $p_2$ proposes 1. When $p_3$ has acknowledged, every process that is alive holds the value 1, and $p_2$ sends the decision with reliable broadcast: everybody decides 1 when it delivers `DECIDED`. No process, not even the faulty one, has decided anything else. The messages that a process sends to itself are not drawn.
 
 ### What is the pseudocode of Hierarchical Uniform Consensus?
 

@@ -6,9 +6,9 @@ Il Waiting Causal Broadcast della lezione precedente scambia la dimensione dei m
 
 Per scrivere in binario un intero $k \ge 1$ servono $\lceil \log_2(k + 1) \rceil$ bit. Se il processo $p_i$ ha inviato $m_i$ messaggi, codificare il contatore $m_i$ richiede circa $\log_2 m_i$ bit. Di conseguenza, per un vettore $V$ di $N$ componenti, la dimensione totale del vettore attaccato a ogni messaggio è:
 
-$$S_{\text{vector}} = \sum_{i=1}^{N} \lceil \log_2(V[i] + 1) \rceil = O\left(N \log m_{\max}\right)$$
+$$S_{\text{vector}} = \sum_{i=1}^{N} \lceil \log_2(V[i] + 1) \rceil = O\left(N \log m_{\mathrm{max}}\right)$$
 
-dove $m_{\max} = \max_{i} V[i]$ è il numero massimo di messaggi inviati da un singolo processo fino a quel punto dell'esecuzione.
+dove $m_{\mathrm{max}} = \max_{i} V[i]$ è il numero massimo di messaggi inviati da un singolo processo fino a quel punto dell'esecuzione.
 
 La dimensione del vettore non dipende affatto dal contenuto dei messaggi (nell'algoritmo No-Waiting, invece, dentro la storia viaggiano i messaggi stessi), ma dipende, in modo logaritmico, dal numero $m$ di messaggi dell'esecuzione. Quindi i vettori non possono occupare $O(1)$ bit per messaggio: una qualche dipendenza dall'esecuzione non si può evitare. Una crescita logaritmica, $O(\log m)$, è comunque un limite molto buono, rispetto alla crescita illimitata degli algoritmi che inviano la storia (come il No-Waiting Causal Broadcast, dove a ogni messaggio è attaccata l'intera storia dei messaggi).
 
