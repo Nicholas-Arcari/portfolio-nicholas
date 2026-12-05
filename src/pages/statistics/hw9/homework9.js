@@ -6,7 +6,11 @@
 // arrivo confrontate con quelle teoriche, Exp(lambda) e Gamma(k, lambda),
 // con i test (Kolmogorov-Smirnov esatto, chi quadrato, dispersione,
 // Ljung-Box); sovrapposizione e assottigliamento; gli arrivi veri del
-// laboratorio della tesina. Esercizio 2: la regressione con una parabola
+// laboratorio della tesina. Esercizio 1.B: la disuguaglianza di
+// Cauchy-Schwarz con tre dimostrazioni, la normalizzazione di r (1 - r^2
+// come somma di triangoli, la legge di r quando X e Y sono indipendenti),
+// la disuguaglianza di Hölder con Young, Minkowski e Lyapunov, e l'attacco
+// peggiore a un rivelatore lineare. Esercizio 2: la regressione con una parabola
 // invece che con una retta, il funzionale dei minimi quadrati in a, b, c,
 // R^2 e quando coincide con r^2, le due parabole, il test F e i gradi piu'
 // alti, il calcolo numerico e l'aritmetica esatta.
@@ -960,7 +964,597 @@ export function labAnalysis(gaps) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. I dati dell'Esercizio 2: NSL-KDD, Anscombe, Galton, il campione simulato
+// 4. L'Esercizio 1.B: Cauchy-Schwarz, la normalizzazione di r, Hölder
+// ---------------------------------------------------------------------------
+
+// --- I vettori e le norme ---------------------------------------------------------------
+
+/** The dot product x.y = sum x_i y_i, with Neumaier's compensation. */
+export function dot(x, y) {
+  if (x.length !== y.length) fail('the vectors must have the same length');
+  const a = accumulator();
+  for (let i = 0; i < x.length; i++) a.add(x[i] * y[i]);
+  return a.value();
+}
+
+/** The exponent q conjugate to p, 1/p + 1/q = 1: 2 goes with 2, 1 with infinity. */
+export const conjugate = (p) => (p === 1 ? Infinity : p === Infinity ? 1 : p / (p - 1));
+
+/**
+ * ||x||_p = (sum w_i |x_i|^p)^(1/p), and max |x_i| for p = infinity; the
+ * weights count equal values once. The sum runs on |x_i|/max |x_i|, so no
+ * power overflows or underflows. For 0 < p < 1 the same formula is not a
+ * norm any more, but the power means of 1.10 use it.
+ */
+export function pNorm(x, p, weights = null) {
+  let m = 0;
+  for (let i = 0; i < x.length; i++) m = Math.max(m, Math.abs(x[i]));
+  if (m === 0 || p === Infinity) return m;
+  const a = accumulator();
+  for (let i = 0; i < x.length; i++) {
+    const v = Math.abs(x[i]) / m;
+    if (v > 0) a.add((weights ? weights[i] : 1) * v ** p);
+  }
+  return m * a.value() ** (1 / p);
+}
+
+/** The power mean M_p = (mean |x_i|^p)^(1/p), p > 0, with weights; the largest |x_i| for p = infinity. */
+export function powerMean(x, p, weights = null) {
+  if (p === Infinity) return pNorm(x, Infinity);
+  const total = weights ? sum(weights) : x.length;
+  return pNorm(x, p, weights) / total ** (1 / p);
+}
+
+/**
+ * The vector of the unit sphere of l^q that x meets best, the case of
+ * equality of Hölder: y* with ||y*||_q = 1 and x.y* = ||x||_p. For 1 < p <
+ * infinity y*_i = sign(x_i) (|x_i|/||x||_p)^(p - 1); for p = 1 (q =
+ * infinity) the signs of x; for p = infinity (q = 1) the sign of the
+ * largest |x_k|, on its axis alone. The zero vector gives the zero vector.
+ */
+export function dualVector(x, p) {
+  const n = x.length;
+  const out = new Float64Array(n);
+  const norm = pNorm(x, p);
+  if (norm === 0) return out;
+  if (p === 1) {
+    for (let i = 0; i < n; i++) out[i] = Math.sign(x[i]);
+    return out;
+  }
+  if (p === Infinity) {
+    let k = 0;
+    for (let i = 1; i < n; i++) if (Math.abs(x[i]) > Math.abs(x[k])) k = i;
+    out[k] = Math.sign(x[k]);
+    return out;
+  }
+  for (let i = 0; i < n; i++) out[i] = Math.sign(x[i]) * (Math.abs(x[i]) / norm) ** (p - 1);
+  return out;
+}
+
+/** The two sides of Hölder for x and y, |x.y| <= ||x||_p ||y||_q, and their ratio (1 at equality); weights count equal pairs once. */
+export function holderSides(x, y, p, weights = null) {
+  const q = conjugate(p);
+  const a = accumulator();
+  for (let i = 0; i < x.length; i++) a.add((weights ? weights[i] : 1) * x[i] * y[i]);
+  const d = a.value();
+  const normX = pNorm(x, p, weights);
+  const normY = pNorm(y, q, weights);
+  const bound = normX * normY;
+  return { p, q, dot: d, normX, normY, bound, ratio: bound > 0 ? Math.abs(d) / bound : NaN };
+}
+
+/**
+ * Cauchy-Schwarz for two vectors, with what its three proofs use: the
+ * projection t* y of x on the line of y, t* = x.y/||y||^2, and what is left,
+ * z = x - t* y, orthogonal to y; the parabola q(t) = ||x - t y||^2 =
+ * ||y||^2 t^2 - 2 (x.y) t + ||x||^2 (at), whose minimum is q(t*) = ||z||^2;
+ * the gap ||x||^2 ||y||^2 - (x.y)^2 and Lagrange's sum of the squares of
+ * the 2x2 minors x_i y_j - x_j y_i (for n = 2 the area of the parallelogram
+ * of x and y, squared; left out beyond 4,000 coordinates, where it has
+ * millions of terms); the cosine and the angle.
+ */
+export function cauchySchwarz(x, y) {
+  const n = x.length;
+  const d = dot(x, y);
+  const xx = dot(x, x);
+  const yy = dot(y, y);
+  const product = Math.sqrt(xx) * Math.sqrt(yy);
+  const t = yy > 0 ? d / yy : NaN;
+  const z = Float64Array.from(x, (v, i) => (yy > 0 ? v - t * y[i] : v));
+  let lagrange = null;
+  if (n <= 4000) {
+    const a = accumulator();
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) a.add((x[i] * y[j] - x[j] * y[i]) ** 2);
+    lagrange = a.value();
+  }
+  const cos = product > 0 ? Math.max(-1, Math.min(1, d / product)) : NaN;
+  return {
+    n,
+    dot: d,
+    xx,
+    yy,
+    normX: Math.sqrt(xx),
+    normY: Math.sqrt(yy),
+    product,
+    ratio: product > 0 ? Math.abs(d) / product : NaN,
+    cos,
+    angle: (Math.acos(cos) * 180) / Math.PI,
+    t,
+    projection: Float64Array.from(y, (v) => (yy > 0 ? t * v : 0)),
+    z,
+    gap: xx * yy - d * d,
+    least: yy > 0 ? (xx * yy - d * d) / yy : xx,
+    lagrange,
+    at: (s) => yy * s * s - 2 * d * s + xx,
+  };
+}
+
+// --- Le identita' esatte: Lagrange, Cauchy-Binet, il baricentro ----------------------
+
+/**
+ * Lagrange's identity on whole numbers: with the data on common scales
+ * (commonScale: X_i, Y_i whole), ||X||^2 ||Y||^2 - (X.Y)^2 and sum_{i<j}
+ * (X_i Y_j - X_j Y_i)^2 are computed in BigInt and compared digit by digit.
+ */
+export function lagrangeExact(xs, ys) {
+  const X = commonScale(xs).whole;
+  const Y = commonScale(ys).whole;
+  const n = X.length;
+  let xx = BIG_ZERO;
+  let yy = BIG_ZERO;
+  let xy = BIG_ZERO;
+  for (let i = 0; i < n; i++) {
+    xx += X[i] * X[i];
+    yy += Y[i] * Y[i];
+    xy += X[i] * Y[i];
+  }
+  let pairs = BIG_ZERO;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const c = X[i] * Y[j] - X[j] * Y[i];
+      pairs += c * c;
+    }
+  }
+  const left = xx * yy - xy * xy;
+  return { left, right: pairs, equal: left === pairs };
+}
+
+/**
+ * 1 - r^2 as triangles, on whole numbers. With the data on common scales,
+ * A = n sum X^2 - (sum X)^2 = n Sxx, B = n Syy and C = n Sxy (so r^2 =
+ * C^2/(A B)):
+ *   Cauchy-Binet: n sum_{i<j<k} D_ijk^2 = A B - C^2, with D_ijk = (X_j -
+ *   X_i)(Y_k - Y_i) - (X_k - X_i)(Y_j - Y_i), twice the signed area of the
+ *   triangle of the points i, j, k (the minor of the rows i, j, k of the
+ *   matrix [1, X, Y]);
+ *   the centroid G: sum_{i<j} E_ij^2 = n^2 (A B - C^2), with E_ij = (n X_i
+ *   - SX)(n Y_j - SY) - (n X_j - SX)(n Y_i - SY), 2 n^2 times the signed
+ *   area of the triangle G, i, j (Lagrange on the centred vectors).
+ * So 1 - r^2 = sum (2 A_ijk)^2/(n Sxx Syy): r = +-1 exactly when every
+ * triangle is flat, that is when the points lie on a line.
+ */
+export function trianglesExact(xs, ys) {
+  const X = commonScale(xs).whole;
+  const Y = commonScale(ys).whole;
+  const n = X.length;
+  const N = BigInt(n);
+  let SX = BIG_ZERO;
+  let SY = BIG_ZERO;
+  let SXX = BIG_ZERO;
+  let SYY = BIG_ZERO;
+  let SXY = BIG_ZERO;
+  for (let i = 0; i < n; i++) {
+    SX += X[i];
+    SY += Y[i];
+    SXX += X[i] * X[i];
+    SYY += Y[i] * Y[i];
+    SXY += X[i] * Y[i];
+  }
+  const A = N * SXX - SX * SX;
+  const B = N * SYY - SY * SY;
+  const C = N * SXY - SX * SY;
+  let triangles = BIG_ZERO;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const ax = X[j] - X[i];
+      const ay = Y[j] - Y[i];
+      for (let k = j + 1; k < n; k++) {
+        const D = ax * (Y[k] - Y[i]) - (X[k] - X[i]) * ay;
+        triangles += D * D;
+      }
+    }
+  }
+  const U = X.map((v) => N * v - SX);
+  const V = Y.map((v) => N * v - SY);
+  let centroid = BIG_ZERO;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const E = U[i] * V[j] - U[j] * V[i];
+      centroid += E * E;
+    }
+  }
+  const gap = A * B - C * C;
+  return {
+    n,
+    count: (n * (n - 1) * (n - 2)) / 6,
+    A,
+    B,
+    C,
+    gap,
+    triangles,
+    centroid,
+    cauchyBinet: N * triangles === gap,
+    centred: centroid === N * N * gap,
+    oneMinusR2: A * B === BIG_ZERO ? null : fraction(gap, A * B),
+  };
+}
+
+/**
+ * The triangles of the points for the drawing of 1.9: all the triples (i,
+ * j, k), or the pairs (i, j) with the centroid G; with the sum of (2 A)^2
+ * over all of them (for the triples 1 - r^2 = sum/(n Sxx Syy), for the
+ * centroid sum/(Sxx Syy)), and at most `limit` of them in the list, the
+ * largest (beyond some thousands the drawing would only be a blur).
+ */
+export function triangleList(xs, ys, { centroid = false, limit = 2300 } = {}) {
+  const n = xs.length;
+  const all = [];
+  const total = accumulator();
+  if (centroid) {
+    const gx = sum(xs) / n;
+    const gy = sum(ys) / n;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const D = (xs[i] - gx) * (ys[j] - gy) - (xs[j] - gx) * (ys[i] - gy);
+        total.add(D * D);
+        all.push({ i, j, k: -1, area: Math.abs(D) / 2 });
+      }
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const ax = xs[j] - xs[i];
+        const ay = ys[j] - ys[i];
+        for (let k = j + 1; k < n; k++) {
+          const D = ax * (ys[k] - ys[i]) - (xs[k] - xs[i]) * ay;
+          total.add(D * D);
+          all.push({ i, j, k, area: Math.abs(D) / 2 });
+        }
+      }
+    }
+  }
+  const count = all.length;
+  const list = count > limit ? all.sort((a, b) => b.area - a.area).slice(0, limit) : all;
+  let largest = null;
+  for (const t of list) if (!largest || t.area > largest.area) largest = t;
+  return { list, sum: total.value(), count, largest };
+}
+
+// --- La legge di r quando X e Y sono indipendenti -------------------------------------
+
+/** The sizes n of the law of r in 1.9 (n = 4 is the one where r is uniform), the repetitions and the bars of the histogram. */
+export const R_SIZES = Object.freeze([4, 5, 10, 30]);
+export const R_SIZE_DEFAULT = 4;
+export const R_REPLICAS = 2000;
+export const R_BINS = 40;
+
+/** The density of r for n independent normal pairs (Fisher, 1915): (1 - r^2)^((n - 4)/2)/B(1/2, (n - 2)/2) on (-1, 1); for n = 4 it is 1/2, uniform. */
+export function rDensity(r, n) {
+  if (!(r > -1 && r < 1)) return 0;
+  const lnB = logGamma(0.5) + logGamma((n - 2) / 2) - logGamma((n - 1) / 2);
+  return Math.exp(((n - 4) / 2) * Math.log1p(-r * r) - lnB);
+}
+
+/** P(R <= r) for the same law: (1 + R)/2 is Beta(n/2 - 1, n/2 - 1), the same as Student's t = r sqrt(n - 2)/sqrt(1 - r^2) on n - 2 degrees of freedom. */
+export const rCdf = (r, n) => (r <= -1 ? 0 : r >= 1 ? 1 : betaIncomplete((1 + r) / 2, n / 2 - 1, n / 2 - 1));
+
+/** Pearson's r in two passes, without the rest of bivariate: the thousands of repetitions of 1.9. */
+function plainR(xs, ys) {
+  const n = xs.length;
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < n; i++) {
+    mx += xs[i];
+    my += ys[i];
+  }
+  mx /= n;
+  my /= n;
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    const u = xs[i] - mx;
+    const v = ys[i] - my;
+    sxx += u * u;
+    syy += v * v;
+    sxy += u * v;
+  }
+  return sxy / Math.sqrt(sxx * syy);
+}
+
+/** R values of r for n independent normal pairs: repetition j draws from the stream 'null-r', x_1 to x_n first, then y_1 to y_n. */
+export function nullCorrelations(n = R_SIZE_DEFAULT, R = R_REPLICAS, seed = DEFAULT_SEED) {
+  const out = new Float64Array(R);
+  const xs = new Float64Array(n);
+  const ys = new Float64Array(n);
+  for (let j = 0; j < R; j++) {
+    const z = normalSampler(generator(seed, 'null-r', j));
+    for (let i = 0; i < n; i++) xs[i] = z();
+    for (let i = 0; i < n; i++) ys[i] = z();
+    out[j] = plainR(xs, ys);
+  }
+  return out;
+}
+
+/** The law of r under independence, simulated and exact: the values, their mean and variance (0 and 1/(n - 1) in theory) and the KS test against rCdf. */
+export function rLaw(n = R_SIZE_DEFAULT, R = R_REPLICAS, seed = DEFAULT_SEED) {
+  const rs = nullCorrelations(n, R, seed);
+  const mean = sum(rs) / R;
+  const dev = accumulator();
+  for (let j = 0; j < R; j++) dev.add((rs[j] - mean) ** 2);
+  return { n, R, rs, mean, variance: dev.value() / (R - 1), theoryVariance: 1 / (n - 1), ks: ksAgainst(rs, (r) => rCdf(r, n)) };
+}
+
+// --- Young, le sfere di l^p, le medie di potenza, il rapporto di Hölder ----------------
+
+/** The exponents p of 1.10 and of its two boxes, in the order of the slider (infinity is the largest coordinate), and the one they open on. */
+export const HOLDER_PS = Object.freeze([1, 1.25, 1.5, 2, 3, 4, 8, Infinity]);
+export const HOLDER_P_DEFAULT = 3;
+
+/** Young's inequality for a, b >= 0: a b <= a^p/p + b^q/q, equal when b = a^(p - 1); the two sides and the gap. For p = 1 (q = infinity) the bound is a when b <= 1, for p = infinity it is b when a <= 1. */
+export function young(a, b, p) {
+  const q = conjugate(p);
+  let left;
+  let right;
+  if (p === 1) {
+    left = a;
+    right = b <= 1 ? 0 : Infinity;
+  } else if (p === Infinity) {
+    left = a <= 1 ? 0 : Infinity;
+    right = b;
+  } else {
+    left = a ** p / p;
+    right = b ** q / q;
+  }
+  return { p, q, a, b, product: a * b, left, right, bound: left + right, gap: left + right - a * b, curve: p === 1 ? 1 : p === Infinity ? null : a ** (p - 1) };
+}
+
+/** Points of the unit sphere of l^p in the plane, ||(x, y)||_p = 1: every direction of a degree, the corners of l^1 and l^infinity included. */
+export function unitSphere(p, steps = 360) {
+  const out = [];
+  for (let k = 0; k <= steps; k++) {
+    const angle = (2 * Math.PI * k) / steps;
+    const u = [Math.cos(angle), Math.sin(angle)];
+    const r = pNorm(u, p);
+    out.push([u[0] / r, u[1] / r]);
+  }
+  return out;
+}
+
+/** The columns of the power means of 1.10, bytes and durations in logarithms, and the exponents of the chart (from 1/4 to 64, four per octave). */
+export const MEAN_COLUMNS = Object.freeze(['duration', 'src_bytes', 'count', 'same_srv_rate']);
+const LOG_COLUMNS = Object.freeze(['duration', 'src_bytes', 'dst_bytes']);
+export const MEAN_PS = Object.freeze(Array.from({ length: 33 }, (_, k) => 2 ** ((k - 8) / 4)));
+
+/** A column of NSL-KDD as the inequalities of 1.10 use it: log10(1 + v) for bytes and durations, the value itself for the others. */
+export function inequalityColumn(name) {
+  const raw = nslColumn(name);
+  return LOG_COLUMNS.includes(name) ? Float64Array.from(raw, (v) => Math.log10(1 + v)) : raw;
+}
+
+/** The distinct values of a column with how many times each appears: the sums of 1.10 run on them. */
+function distinctWeighted(values) {
+  const counts = new Map();
+  for (const v of values) counts.set(v, (counts.get(v) || 0) + 1);
+  const xs = Float64Array.from(counts.keys());
+  return { xs, weights: Float64Array.from(xs, (v) => counts.get(v)) };
+}
+
+/**
+ * Lyapunov's inequality as power means: for every column of MEAN_COLUMNS,
+ * M_p/M_infinity at every p of MEAN_PS (a curve that never goes down) and
+ * at the p of the table (1, 2, 4, 16, infinity).
+ */
+export function powerMeanCurves() {
+  return MEAN_COLUMNS.map((name) => {
+    const { xs, weights } = distinctWeighted(inequalityColumn(name));
+    const top = pNorm(xs, Infinity);
+    const zeros = weights[xs.indexOf(0)] || 0;
+    return {
+      name,
+      max: top,
+      zeros: zeros / sum(weights),
+      ratios: MEAN_PS.map((p) => powerMean(xs, p, weights) / top),
+      table: [1, 2, 4, 16].map((p) => powerMean(xs, p, weights)),
+    };
+  });
+}
+
+/** The pair of the chart of Hölder's ratio in 1.10: the bytes sent and received, in logarithms, as two vectors of 22,544 coordinates. */
+export const HOLDER_PAIR = Object.freeze(['src_bytes', 'dst_bytes']);
+
+/** The values theta = 1/p of the chart: every hundredth, and the theta of the partners, 1/p0 for p0 = 8, 4, 3, 2, 1.5, 1.25. */
+export const PARTNER_PS = Object.freeze([8, 4, 3, 2, 1.5, 1.25]);
+export const THETAS = Object.freeze(Array.from(new Set([...Array.from({ length: 101 }, (_, k) => k / 100), ...PARTNER_PS.map((p) => 1 / p)])).sort((a, b) => a - b));
+export const thetaP = (theta) => (theta === 0 ? Infinity : 1 / theta);
+
+/** The exponents of the table of 1.10. */
+export const HOLDER_TABLE_PS = Object.freeze([1, 1.5, 2, 3, 4, Infinity]);
+
+let holderPairCache = null;
+
+/** The pair x, y of HOLDER_PAIR as distinct pairs with their weights. */
+export function holderPair() {
+  if (holderPairCache) return holderPairCache;
+  const g = groupPoints(inequalityColumn(HOLDER_PAIR[0]), inequalityColumn(HOLDER_PAIR[1]));
+  holderPairCache = { xs: g.xs, ys: g.ys, weights: Float64Array.from(g.weights) };
+  return holderPairCache;
+}
+
+/** The partner of x for p0: y = (x/max x)^(p0 - 1) where x > 0, the vector for which Hölder with p = p0 is an equality. */
+export function partnerOf(xs, p0) {
+  const top = pNorm(xs, Infinity);
+  return Float64Array.from(xs, (v) => (v > 0 ? (v / top) ** (p0 - 1) : 0));
+}
+
+/**
+ * Hölder's ratio |x.y|/(||x||_p ||y||_q) at every theta = 1/p of THETAS,
+ * for the pair of NSL-KDD and for the partner of p0 (which touches 1 at
+ * theta = 1/p0); log ||x||_(1/theta) is convex in theta, so the ratio is
+ * log-concave: one peak, no dips.
+ */
+const holderCurveCache = new Map();
+
+export function holderCurves(p0 = HOLDER_P_DEFAULT) {
+  if (holderCurveCache.has(p0)) return holderCurveCache.get(p0);
+  const { xs, ys, weights } = holderPair();
+  if (!holderCurveCache.has('data')) holderCurveCache.set('data', THETAS.map((theta) => holderSides(xs, ys, thetaP(theta), weights).ratio));
+  const partner = partnerOf(xs, p0);
+  const out = { p0, data: holderCurveCache.get('data'), partner: THETAS.map((theta) => holderSides(xs, partner, thetaP(theta), weights).ratio) };
+  holderCurveCache.set(p0, out);
+  return out;
+}
+
+/** The rows of the table of 1.10: for every p, the two sides of Hölder and of Minkowski on the pair of NSL-KDD. */
+export function holderRows() {
+  const { xs, ys, weights } = holderPair();
+  const both = Float64Array.from(xs, (v, i) => v + ys[i]);
+  return HOLDER_TABLE_PS.map((p) => {
+    const h = holderSides(xs, ys, p, weights);
+    return { ...h, theta: p === Infinity ? 0 : 1 / p, sumNorm: pNorm(both, p, weights), normXp: pNorm(xs, p, weights), normYp: pNorm(ys, p, weights) };
+  });
+}
+
+// --- L'attacco peggiore a un rivelatore lineare --------------------------------------
+
+/** The columns of the two detectors of the last box: two that a plane can show, and all fourteen. */
+export const DETECTOR_PAIR = Object.freeze(['dst_bytes', 'dst_host_srv_count']);
+
+/** The norms of the attacker's budget (p of ||delta||_p <= eps), the sizes eps of the chart and the setting the box opens on. */
+export const ATTACK_PS = Object.freeze([Infinity, 2, 1]);
+export const ATTACK_EPS = Object.freeze(Array.from({ length: 61 }, (_, i) => i / 20));
+export const ATTACK_DEFAULT = Object.freeze({ p: Infinity, eps: 1 });
+
+const detectorCache = new Map();
+
+/**
+ * A linear detector of attacks on NSL-KDD, as simple as the inequality
+ * needs: the columns (bytes and durations in logarithms) standardized, z =
+ * (v - mean)/sd with the sd of the population; least squares of the label
+ * (1 attack, 0 normal) on (1, z) by Householder's QR; the alarm when s(z) =
+ * b + w.z > 0, with b = beta_0 - 1/2 (the fitted value above one half).
+ */
+export function linearDetector(columns = DETECTOR_PAIR) {
+  const key = columns.join(',');
+  if (detectorCache.has(key)) return detectorCache.get(key);
+  const classes = nslClasses();
+  const n = classes.length;
+  const label = Uint8Array.from(classes, (c) => (c === 0 ? 0 : 1));
+  const features = columns.map((name) => {
+    const v = inequalityColumn(name);
+    const mean = sum(v) / n;
+    const dev = accumulator();
+    for (let i = 0; i < n; i++) dev.add((v[i] - mean) ** 2);
+    const sd = Math.sqrt(dev.value() / n);
+    return { name, mean, sd, z: Float64Array.from(v, (u) => (u - mean) / sd) };
+  });
+  const solved = householderSolve([new Float64Array(n).fill(1), ...features.map((f) => f.z)], Float64Array.from(label));
+  if (!solved) fail('the columns of the detector are not independent');
+  const b = solved.beta[0] - 0.5;
+  const w = Float64Array.from(solved.beta.subarray(1));
+  const scores = new Float64Array(n);
+  let detected = 0;
+  let falseAlarms = 0;
+  let attacks = 0;
+  for (let i = 0; i < n; i++) {
+    let s = b;
+    for (let k = 0; k < w.length; k++) s += w[k] * features[k].z[i];
+    scores[i] = s;
+    attacks += label[i];
+    if (s > 0 && label[i]) detected += 1;
+    if (s > 0 && !label[i]) falseAlarms += 1;
+  }
+  const out = {
+    columns: columns.slice(),
+    features,
+    b,
+    w,
+    scores,
+    label,
+    n,
+    attacks,
+    detected,
+    falseAlarms,
+    accuracy: (detected + (n - attacks - falseAlarms)) / n,
+  };
+  detectorCache.set(key, out);
+  return out;
+}
+
+/** The detector on all the columns of NSL-KDD. */
+export const fullDetector = () => linearDetector(NSL_VARIABLES);
+
+/**
+ * The worst move of an attacker who may change a record by delta with
+ * ||delta||_p <= eps, against s(z) = b + w.z: delta* = -eps y*, y* the
+ * vector of the unit sphere of l^p that meets w best (dualVector(w, q), q
+ * conjugate to p), so s drops by exactly eps ||w||_q, and by Hölder no
+ * delta of that size lowers it more. p = infinity is the fast gradient sign
+ * (every coordinate by eps, against the sign of its weight), p = 1 moves
+ * only the coordinate of the largest |w_k|.
+ */
+export function worstAttack(w, p, eps) {
+  const q = conjugate(p);
+  const u = dualVector(w, q);
+  const normW = pNorm(w, q);
+  return { p, q, normW, delta: Float64Array.from(u, (v) => -eps * v), drop: eps * normW };
+}
+
+/** The median of a sorted list, as NumPy's: the mean of the two middle values when they are an even number. */
+const sortedMedian = (s) => (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2);
+
+/** How many values of a sorted list are <= v. */
+function countAtMost(sorted, v) {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] <= v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * The detected attacks against the attacker of norm p: the l^p distance of
+ * each from the threshold, s(z)/||w||_q (sorted), its median, and the
+ * share that a move of size eps carries below the threshold (distance <=
+ * eps) at every eps of the list.
+ */
+export function evasion(detector, p, epsList = ATTACK_EPS) {
+  const normW = pNorm(detector.w, conjugate(p));
+  const d = [];
+  for (let i = 0; i < detector.n; i++) if (detector.label[i] && detector.scores[i] > 0) d.push(detector.scores[i] / normW);
+  const distances = Float64Array.from(d).sort();
+  return { p, normW, distances, median: sortedMedian(distances), shares: epsList.map((e) => countAtMost(distances, e) / distances.length), at: (e) => countAtMost(distances, e) / distances.length };
+}
+
+/** The record the box opens on: the detected attack of the pair whose l^infinity distance from the threshold is the median one. */
+export function attackStart() {
+  const det = linearDetector(DETECTOR_PAIR);
+  const e = evasion(det, Infinity);
+  const target = e.median;
+  const normW = e.normW;
+  let best = -1;
+  for (let i = 0; i < det.n; i++) {
+    if (!det.label[i] || !(det.scores[i] > 0)) continue;
+    if (best < 0 || Math.abs(det.scores[i] / normW - target) < Math.abs(det.scores[best] / normW - target)) best = i;
+  }
+  return { index: best, z: det.features.map((f) => f.z[best]) };
+}
+
+// ---------------------------------------------------------------------------
+// 5. I dati dell'Esercizio 2: NSL-KDD, Anscombe, Galton, il campione simulato
 // ---------------------------------------------------------------------------
 
 /** Where the NSL-KDD data come from, as the page and the program cite them (the licence asks for it). */
@@ -1189,7 +1783,7 @@ export function datasetPoints(choice) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. La retta e la parabola: somme compensate, la retta di Homework #8, i polinomi
+// 6. La retta e la parabola: somme compensate, la retta di Homework #8, i polinomi
 // ---------------------------------------------------------------------------
 
 /** A sum with Neumaier's compensation: the rounding error of every addition is kept apart and added back at the end. */
@@ -1799,7 +2393,7 @@ export function numericRow(k) {
 }
 
 // ---------------------------------------------------------------------------
-// 6. L'aritmetica esatta: R^2 e r^2 senza arrotondamenti
+// 7. L'aritmetica esatta: R^2 e r^2 senza arrotondamenti
 // ---------------------------------------------------------------------------
 // Arithmetic with whole numbers of any size (BigInt): the exact value of every double
 const BIG_ZERO = BigInt(0);
@@ -2015,7 +2609,7 @@ export function exactQuadratic(xs, ys, digits = 30) {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Le leggi: gamma incompleta, chi quadrato, t di Student, F, normale
+// 8. Le leggi: gamma incompleta, chi quadrato, t di Student, F, normale
 // ---------------------------------------------------------------------------
 
 const SQRT_2PI = Math.sqrt(2 * Math.PI);
@@ -2266,7 +2860,7 @@ export function fTest(f, d1, d2) {
 }
 
 // ---------------------------------------------------------------------------
-// 8. Il generatore: SplitMix64 e xoshiro128** (Vigna), come negli Homework #4-#8
+// 9. Il generatore: SplitMix64 e xoshiro128** (Vigna), come negli Homework #4-#8
 // ---------------------------------------------------------------------------
 
 const MASK64 = (1n << 64n) - 1n;
@@ -2307,7 +2901,7 @@ export function xoshiro128ss(a, b, c, d) {
 }
 
 /** The streams of the page: 'main' first (the one checked against Python), then one for every simulation, so that changing one leaves the others as they were. */
-export const STREAMS = Object.freeze(['main', 'process', 'uniforms', 'grid', 'replicas', 'count-gaps', 'count-uniforms', 'count-grid', 'lilliefors', 'benign', 'attack', 'thin', 'super-r', 'thin-r', 'grid-r', 'live', 'sample', 'noise']);
+export const STREAMS = Object.freeze(['main', 'process', 'uniforms', 'grid', 'replicas', 'count-gaps', 'count-uniforms', 'count-grid', 'lilliefors', 'benign', 'attack', 'thin', 'super-r', 'thin-r', 'grid-r', 'live', 'sample', 'noise', 'null-r']);
 
 /** The initial state of stream `stream`, repetition j (from 0): two outputs of SplitMix64 as four 32-bit words. */
 export function streamState(seed, stream, j) {
@@ -2378,8 +2972,8 @@ export function runStepsAsync(makeSteps, { sliceMs = 12, schedule = (run) => set
 
 
 // ---------------------------------------------------------------------------
-// 9. I grafici: righe, istogrammi, il piano (punti, rette, parabole, gradini,
-//    residui); etichette sotto il puntatore e legende a pulsanti
+// 10. I grafici: righe, istogrammi, il piano (punti, rette, parabole, gradini,
+//    residui, poligoni, frecce); etichette sotto il puntatore e legende a pulsanti
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_PALETTE = {
@@ -2688,6 +3282,9 @@ function pointRadius(layer, count) {
  * this order:
  *   quadrants  { x, y, part }: the four quadrants around a centre, the two
  *              where (x - mx)(y - my) > 0 in one colour, the others in another
+ *   polygons   [{ points: [[x, y], ...], color, alpha, fill (false: only the
+ *              outline), stroke (the colour of the outline), width, dashed, part }]:
+ *              areas (a parallelogram, triangles, a ball of l^p), under the rest
  *   segments   [{ list: [x1, y1, x2, y2, ...], color, part }]: the residuals
  *   points     [{ xs, ys, weights?, flags?, color, part, size?, alpha?, ghost? }]:
  *              weights draw equal points once, with area proportional to how
@@ -2696,7 +3293,9 @@ function pointRadius(layer, count) {
  *              an empirical distribution function)
  *   lines      [{ a, b, along: 'x' (y = a + b x) or 'y' (x = a + b y), color, dashed, width, part }]
  *   curves     [{ points: [[x, y], ...], color, dashed, width, part }]
+ *   arrows     [{ from: [x, y], to: [x, y], color, width, dashed, head, part }]: vectors
  *   markers    [{ x, y, color, radius, part }]
+ *   texts      [{ x, y, text, color, bold, dx, dy, align, part }]: short names beside the drawing
  * xTicks and yTicks, xName and yName (the names of the axes, small, in two
  * corners of the plot). `hidden` lists the parts the legend hides.
  */
@@ -2746,6 +3345,25 @@ export function drawPlane(canvas, data, palette = DEFAULT_PALETTE) {
     ctx.fillRect(margin.left, margin.top, X - margin.left, Y - margin.top);
     ctx.fillRect(X, Y, margin.left + w - X, margin.top + h - Y);
     ctx.globalAlpha = 1;
+  }
+  for (const g of data.polygons || []) {
+    if (!on(g.part) || !g.points || g.points.length < 2) continue;
+    ctx.beginPath();
+    g.points.forEach(([x, y], k) => (k ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y))));
+    ctx.closePath();
+    if (g.fill !== false) {
+      ctx.globalAlpha = g.alpha ?? 0.18;
+      ctx.fillStyle = colorOf(pal, g.color ?? 0);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    if (g.stroke !== undefined && g.stroke !== null) {
+      ctx.strokeStyle = colorOf(pal, g.stroke);
+      ctx.lineWidth = g.width ?? 1.4;
+      ctx.setLineDash(g.dashed ? [5, 4] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
   for (const s of data.segments || []) {
     if (!on(s.part)) continue;
@@ -2803,6 +3421,35 @@ export function drawPlane(canvas, data, palette = DEFAULT_PALETTE) {
     ctx.stroke();
     ctx.setLineDash([]);
   }
+  // the arrows (vectors): the shaft stops short of the tip, the head is a triangle drawn in pixels
+  for (const a of data.arrows || []) {
+    if (!on(a.part)) continue;
+    const X0 = px(a.from[0]);
+    const Y0 = py(a.from[1]);
+    const X1 = px(a.to[0]);
+    const Y1 = py(a.to[1]);
+    const length = Math.hypot(X1 - X0, Y1 - Y0);
+    if (!(length > 0.5)) continue;
+    const head = Math.min(a.head ?? 11, length * 0.6);
+    const ux = (X1 - X0) / length;
+    const uy = (Y1 - Y0) / length;
+    const color = colorOf(pal, a.color ?? 0);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = a.width ?? 2.2;
+    ctx.setLineDash(a.dashed ? [6, 4] : []);
+    ctx.beginPath();
+    ctx.moveTo(X0, Y0);
+    ctx.lineTo(X1 - ux * head * 0.8, Y1 - uy * head * 0.8);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(X1, Y1);
+    ctx.lineTo(X1 - ux * head - uy * head * 0.42, Y1 - uy * head + ux * head * 0.42);
+    ctx.lineTo(X1 - ux * head + uy * head * 0.42, Y1 - uy * head - ux * head * 0.42);
+    ctx.closePath();
+    ctx.fill();
+  }
   for (const m of data.markers || []) {
     if (!on(m.part)) continue;
     ctx.beginPath();
@@ -2813,22 +3460,52 @@ export function drawPlane(canvas, data, palette = DEFAULT_PALETTE) {
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
+  // short names beside the drawing (x, y, t*y, θ), on a halo of background so that they stay readable
+  for (const t of data.texts || []) {
+    if (!on(t.part) || !t.text) continue;
+    ctx.font = t.bold ? 'bold 13px sans-serif' : '12px sans-serif';
+    ctx.textAlign = t.align || 'left';
+    const X = px(t.x) + (t.dx ?? 6);
+    const Y = py(t.y) + (t.dy ?? -6);
+    ctx.strokeStyle = pal.background;
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(t.text, X, Y);
+    ctx.fillStyle = colorOf(pal, t.color ?? 'text');
+    ctx.fillText(t.text, X, Y);
+  }
   ctx.restore();
-  // the names of the axes: y at the top left, x at the bottom right, on a strip of background
-  const name = (text, x, y, align) => {
+  // the names of the axes: y at the top left, x at the bottom right, on a strip of background.
+  // A name longer than room goes on two lines, cut at its last ', ' or space that fits: the name of y
+  // must leave free the top right corner, where the zoom buttons of the kit stand (always on a phone)
+  const name = (text, x, y, align, room = Infinity) => {
     if (!text) return;
     ctx.font = '11px sans-serif';
     ctx.textAlign = align;
-    const tw = ctx.measureText(text).width;
-    const left = align === 'left' ? x - 3 : x - tw - 3;
-    ctx.globalAlpha = 0.85;
-    ctx.fillStyle = pal.background;
-    ctx.fillRect(left, y - 11, tw + 6, 15);
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = pal.text;
-    ctx.fillText(text, x, y);
+    let lines = [text];
+    if (ctx.measureText(text).width > room) {
+      for (const sep of [', ', ' ']) {
+        let cut = -1;
+        for (let i = text.indexOf(sep); i > 0; i = text.indexOf(sep, i + 1)) if (ctx.measureText(text.slice(0, i + sep.length - 1)).width <= room) cut = i;
+        if (cut > 0) {
+          lines = [text.slice(0, cut + sep.length - 1), text.slice(cut + sep.length)];
+          break;
+        }
+      }
+    }
+    lines.forEach((line, k) => {
+      const tw = ctx.measureText(line).width;
+      const left = align === 'left' ? x - 3 : x - tw - 3;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = pal.background;
+      ctx.fillRect(left, y + k * 14 - 11, tw + 6, 15);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = pal.text;
+      ctx.fillText(line, x, y + k * 14);
+    });
   };
-  name(data.yName, margin.left + 6, margin.top + 14, 'left');
+  // the kit's three buttons: 6 px from the edge, 3 x 28 px and two gaps of 4 px
+  name(data.yName, margin.left + 6, margin.top + 14, 'left', width - 100 - (margin.left + 6));
   name(data.xName, margin.left + w - 6, margin.top + h - 6, 'right');
 }
 
@@ -3291,7 +3968,8 @@ export function stepPoints(sorted, x0, x1) {
 }
 
 // ---------------------------------------------------------------------------
-// 10. I punti da trascinare (browser, <canvas>): la retta e la parabola
+// 11. Le cose da trascinare (browser, <canvas>): i punti della retta e della
+//    parabola, le maniglie dei vettori, di Young, delle sfere e dell'attacco
 // ---------------------------------------------------------------------------
 
 /** The most points the editor holds, and how close (in pixels) a pointer must be to take one. */
@@ -3320,6 +3998,10 @@ export function attachPointsEditor(canvas, options = {}) {
   let hidden = options.hidden || [];
   let labels = options.labels || { point: (i, x, y) => `${i + 1}: (${x}, ${y})`, xName: 'X', yName: 'Y' };
   const onChange = options.onChange || (() => {});
+  // what is drawn with the points: the line and the parabola of least squares (2.1), or the line only and the
+  // triangles of the points (1.9), which decorate(xs, ys) gives as more layers of drawPlane
+  const fits = options.fits || ['line', 'parabola'];
+  let decorate = options.decorate || null;
   let axes = null;
   let selected = 0;
   let dragging = -1;
@@ -3351,12 +4033,16 @@ export function attachPointsEditor(canvas, options = {}) {
     const base = { ...axes, xName: labels.xName, yName: labels.yName, hidden, decimal, points: [{ xs, ys, part: 'points', size: 5.5, alpha: 0.85 }] };
     const ok = xs.length >= 3 && Math.min(...xs) !== Math.max(...xs) && Math.min(...ys) !== Math.max(...ys);
     if (ok) {
-      const line = polyFit(xs, ys, 1);
-      const parabola = polyFit(xs, ys, 2);
+      const line = fits.includes('line') ? polyFit(xs, ys, 1) : null;
+      const parabola = fits.includes('parabola') ? polyFit(xs, ys, 2) : null;
       const x0 = view && view.x ? view.x[0] : axes.x0;
       const x1 = view && view.x ? view.x[1] : axes.x1;
       if (line) base.lines = [{ a: line.coef[0], b: line.coef[1], along: 'x', color: 1, part: 'line' }];
       if (parabola) base.curves = [{ points: curvePoints(parabola.at, x0, x1), color: 2, width: 2.2, part: 'parabola' }];
+    }
+    if (decorate) {
+      const more = decorate(xs, ys);
+      for (const key of Object.keys(more)) base[key] = [...(base[key] || []), ...more[key]];
     }
     return withView(drawPlane, base, view);
   };
@@ -3553,6 +4239,11 @@ export function attachPointsEditor(canvas, options = {}) {
       hidden = parts;
       render();
     },
+    /** Another decoration of the points (the triangles of all the triples, or those with the centroid). */
+    setDecorate(next) {
+      decorate = next;
+      render();
+    },
     redraw: () => render(),
     // a source of the kit (chartkit/kitSource.js)
     draw: (target, view, known) => paint(target, view, known),
@@ -3580,8 +4271,316 @@ export function attachPointsEditor(canvas, options = {}) {
   return controls;
 }
 
+/** How close (in pixels) a pointer must be to take a handle: a little more than a point, for the fingers. */
+const HANDLE_REACH = 14;
+
+/**
+ * Axes with the same scale on x and y that hold the box [x0, x1] x [y0,
+ * y1] at this width: the shorter side grows, so a circle stays round and a
+ * right angle stays right. `anchor` 'centre' grows both ends, 'origin'
+ * only the upper ones (x0 and y0 stay where they are).
+ */
+export function equalAxes(box, width, aspect, anchor = 'centre') {
+  const L = planeLayout({ ...box, aspect }, width);
+  const unit = Math.max((box.x1 - box.x0) / L.w, (box.y1 - box.y0) / L.h);
+  const spanX = unit * L.w;
+  const spanY = unit * L.h;
+  const x0 = anchor === 'origin' ? box.x0 : (box.x0 + box.x1 - spanX) / 2;
+  const y0 = anchor === 'origin' ? box.y0 : (box.y0 + box.y1 - spanY) / 2;
+  return { x0, x1: x0 + spanX, y0, y1: y0 + spanY, aspect, xTicks: niceTicks(x0, x0 + spanX, 6), yTicks: niceTicks(y0, y0 + spanY, 5) };
+}
+
+/**
+ * Handles to drag on a plane, each with its own rule: the tips of two
+ * vectors (1.8), the corner (a, b) of Young's rectangle and the points on
+ * the spheres of l^p and l^q, the record of the attack (1.10). Options:
+ *   handles   [{ id, x, y, part }]: the starting places; `part` is the item
+ *             of the legend that hides the handle (hidden, it cannot be taken)
+ *   scene(state, width): the data of drawPlane at this width, without the
+ *             view; the scene draws the handles itself (markers, the tips of
+ *             arrows). state = { at: { id: [x, y] }, params, selected, dragging }
+ *   constrain(id, x, y, state, magnet): the allowed place for a place
+ *             asked by the pointer or by the keys (a grid, a sphere, a
+ *             magnet), or null to stay; `magnet` is how far, in the units
+ *             of the axes, a special place pulls the handle: 7 pixels for
+ *             the pointer, half a step for the keys, 0 from outside
+ *   step      the move of an arrow key in the units of the axes, a number
+ *   describe(id, state): what the live region and the label under the
+ *             pointer say of a handle
+ *   tip(hit, state): the label of a point or marker of the scene that is
+ *             not a handle, or null
+ *   jump      a press away from the handles brings the chosen one there
+ *   params    what else the scene depends on (p, eps, ...): setParams
+ *             changes it and applies the rules to every handle again
+ *   onChange(state) after every move; palette, decimal, hidden and
+ *   requestDraw as in attachPointsEditor.
+ * From the keyboard the arrows move the chosen handle, Page Up and Page
+ * Down choose another. Returns the controls, also a source of the chart
+ * kit (draw, frame, height, locate).
+ */
+export function attachHandlesEditor(canvas, options) {
+  const ids = options.handles.map((h) => h.id);
+  const parts = Object.fromEntries(options.handles.map((h) => [h.id, h.part || null]));
+  let at = Object.fromEntries(options.handles.map((h) => [h.id, [h.x, h.y]]));
+  let params = options.params || {};
+  let palette = { ...DEFAULT_PALETTE, ...(options.palette || {}) };
+  let decimal = options.decimal || '.';
+  let hidden = options.hidden || [];
+  let describe = options.describe || ((id) => id);
+  let tip = options.tip || null;
+  const scene = options.scene;
+  const constrain = options.constrain || ((id, x, y) => [x, y]);
+  const step = options.step || 0.1;
+  const jump = !!options.jump;
+  const onChange = options.onChange || (() => {});
+  let selected = 0;
+  let dragging = null;
+  let focused = false;
+  let shown = null;
+  let width = 0;
+  const state = () => ({ at, params, selected: ids[selected], dragging, decimal });
+
+  const live = typeof document !== 'undefined' ? document.createElement('p') : null;
+  if (live) {
+    live.setAttribute('aria-live', 'polite');
+    Object.assign(live.style, { position: 'absolute', width: '1px', height: '1px', margin: '-1px', padding: '0', border: '0', overflow: 'hidden', clip: 'rect(0 0 0 0)', clipPath: 'inset(50%)', whiteSpace: 'nowrap' });
+  }
+  const announce = () => {
+    if (!live) return;
+    if (!live.isConnected && canvas.parentElement) canvas.parentElement.append(live);
+    live.textContent = describe(ids[selected], state());
+  };
+
+  const widthOf = (known) => known || width || canvas.clientWidth || 480;
+  const planeData = (view, known) => withView(drawPlane, { ...scene(state(), widthOf(known)), hidden, decimal }, view);
+  const geometry = (view = shown, known = width) => {
+    const w = widthOf(known);
+    const data = planeData(view, w);
+    const L = planeLayout(data, w);
+    return {
+      data,
+      L,
+      valueX: (X) => data.x0 + ((X - L.margin.left) / L.w) * (data.x1 - data.x0),
+      valueY: (Y) => data.y0 + (1 - (Y - L.margin.top) / L.h) * (data.y1 - data.y0),
+      pixel: (data.x1 - data.x0) / L.w,
+    };
+  };
+  const paint = (target, view, known) => {
+    shown = view;
+    if (known) width = known;
+    const G = geometry(view, known);
+    drawPlane(target, { ...G.data, width: known || 0 }, palette);
+    const id = ids[selected];
+    if (focused && visibleHandle(id)) {
+      const ctx = target.getContext('2d');
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(G.L.px(at[id][0]), G.L.py(at[id][1]), 10, 0, 2 * Math.PI);
+      ctx.strokeStyle = palette.highlight;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+  const requestDraw = options.requestDraw || (() => paint(canvas, null, canvas.clientWidth || 640));
+  const render = () => requestDraw();
+  const changed = () => {
+    render();
+    onChange(state());
+  };
+  function visibleHandle(id) {
+    return !parts[id] || !hidden.includes(parts[id]);
+  }
+  const nearest = (x, y) => {
+    const { L } = geometry();
+    let best = -1;
+    let distance = HANDLE_REACH ** 2;
+    ids.forEach((id, i) => {
+      if (!visibleHandle(id)) return;
+      const d = (L.px(at[id][0]) - x) ** 2 + (L.py(at[id][1]) - y) ** 2;
+      if (d <= distance) {
+        distance = d;
+        best = i;
+      }
+    });
+    return best;
+  };
+  const point = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const inside = (x, y) => {
+    const { L } = geometry();
+    return x >= L.margin.left && x <= L.margin.left + L.w && y >= L.margin.top && y <= L.margin.top + L.h;
+  };
+  // a handle at the place (vx, vy) asked for, if its rule allows a place different from the one it has
+  const place = (i, vx, vy, magnet) => {
+    const id = ids[i];
+    const next = constrain(id, vx, vy, state(), magnet);
+    if (!next || (next[0] === at[id][0] && next[1] === at[id][1])) return false;
+    at = { ...at, [id]: next };
+    return true;
+  };
+  const moveTo = (i, x, y) => {
+    const G = geometry();
+    return place(i, G.valueX(x), G.valueY(y), 7 * G.pixel);
+  };
+  const fingers = new Set();
+  const onDown = (e) => {
+    if (e.pointerType === 'touch') fingers.add(e.pointerId);
+    if (fingers.size > 1) {
+      if (dragging !== null) {
+        dragging = null;
+        render();
+      }
+      return;
+    }
+    const [x, y] = point(e);
+    let i = nearest(x, y);
+    if (i < 0) {
+      if (!jump || !inside(x, y) || !visibleHandle(ids[selected])) return;
+      i = selected;
+      dragging = ids[i];
+      if (moveTo(i, x, y)) changed();
+      else render();
+    } else {
+      selected = i;
+      dragging = ids[i];
+      render();
+    }
+    if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType !== 'touch') e.preventDefault();
+  };
+  const onMove = (e) => {
+    const [x, y] = point(e);
+    if (dragging === null) {
+      canvas.style.cursor = nearest(x, y) >= 0 ? 'grab' : jump && inside(x, y) ? 'crosshair' : 'default';
+      return;
+    }
+    canvas.style.cursor = 'grabbing';
+    if (moveTo(ids.indexOf(dragging), x, y)) changed();
+  };
+  const onUp = (e) => {
+    if (e && e.pointerType === 'touch') fingers.delete(e.pointerId);
+    if (dragging === null) return;
+    dragging = null;
+    render();
+  };
+  const onKey = (e) => {
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+    if (move) {
+      const id = ids[selected];
+      if (place(selected, at[id][0] + move[0], at[id][1] + move[1], step / 2)) changed();
+    } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+      if (ids.length < 2) return;
+      selected = (selected + (e.key === 'PageDown' ? 1 : ids.length - 1)) % ids.length;
+      render();
+    } else return;
+    e.preventDefault();
+    announce();
+  };
+  const onFocus = () => {
+    focused = true;
+    render();
+    announce();
+  };
+  const onBlur = () => {
+    focused = false;
+    render();
+  };
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('keydown', onKey);
+  canvas.addEventListener('focus', onFocus);
+  canvas.addEventListener('blur', onBlur);
+
+  const controls = {
+    state,
+    /** New places from outside (a reset): every handle goes through its rule. */
+    setAt(next) {
+      let moved = false;
+      for (const id of ids) {
+        if (!next[id]) continue;
+        const p = constrain(id, next[id][0], next[id][1], state(), 0);
+        if (p && (p[0] !== at[id][0] || p[1] !== at[id][1])) {
+          at = { ...at, [id]: p };
+          moved = true;
+        }
+      }
+      if (moved) changed();
+      else render();
+    },
+    /** What else the scene depends on: the rules are applied again (a point of the sphere of l^p moves to the new sphere). */
+    setParams(next) {
+      params = next;
+      let moved = false;
+      for (const id of ids) {
+        const p = constrain(id, at[id][0], at[id][1], state(), 0);
+        if (p && (p[0] !== at[id][0] || p[1] !== at[id][1])) {
+          at = { ...at, [id]: p };
+          moved = true;
+        }
+      }
+      if (moved) onChange(state());
+      render();
+    },
+    setPalette(next) {
+      palette = { ...DEFAULT_PALETTE, ...next };
+      render();
+    },
+    setDecimal(d) {
+      decimal = d;
+      render();
+    },
+    setHidden(next) {
+      hidden = next;
+      render();
+    },
+    setDescribe(next) {
+      describe = next;
+    },
+    setTip(next) {
+      tip = next;
+    },
+    redraw: () => render(),
+    // a source of the kit (chartkit/kitSource.js)
+    draw: (target, view, known) => paint(target, view, known),
+    frame: (view, known) => chartFrame(drawPlane, planeData(view, known), known),
+    height: (known) => planeLayout(planeData(null, known), known).height,
+    locate(x, y, view, known) {
+      const data = planeData(view, known);
+      const L = planeLayout(data, known);
+      for (const id of ids) {
+        if (!visibleHandle(id)) continue;
+        const X = L.px(at[id][0]);
+        const Y = L.py(at[id][1]);
+        if ((X - x) ** 2 + (Y - y) ** 2 <= HANDLE_REACH ** 2) return { rect: { x: X - 8, y: Y - 8, width: 16, height: 16 }, text: describe(id, state()) };
+      }
+      if (!tip) return null;
+      const hit = planeNearest(data, known, x, y, 9);
+      const text = hit && tip(hit, state());
+      return text ? { rect: { x: hit.X - 6, y: hit.Y - 6, width: 12, height: 12 }, text } : null;
+    },
+    destroy() {
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
+      canvas.removeEventListener('keydown', onKey);
+      canvas.removeEventListener('focus', onFocus);
+      canvas.removeEventListener('blur', onBlur);
+      if (live) live.remove();
+    },
+  };
+  render();
+  return controls;
+}
+
 // ---------------------------------------------------------------------------
-// 11. Verifiche e riga di comando
+// 12. Verifiche e riga di comando
 // ---------------------------------------------------------------------------
 
 /*
@@ -3595,7 +4594,13 @@ export function attachPointsEditor(canvas, options = {}) {
  * and the formulas written again in NumPy; the parabolas against Python's
  * exact fractions (the normal equations solved on fractions) and NumPy's
  * polyfit; the normal equations of 2.7 against the same operations in
- * Python, the condition numbers against numpy.linalg.cond.
+ * Python, the condition numbers against numpy.linalg.cond. Exercise 1.B:
+ * Lagrange's identity, Cauchy-Binet and the triangles of the centroid
+ * against Python's fractions; the pair of NSL-KDD (the dot product, the
+ * cosine, r, Hölder, Minkowski, the dual vector, the power means) and the
+ * two detectors with their evasion against NumPy (lstsq, median); the law
+ * of r against SciPy's beta, and its simulation against the Python port of
+ * the generator and SciPy's kstest; Young against mpmath at 30 digits.
  */
 const yes = (v) => (v ? 'yes' : 'no');
 const close = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1e-300, Math.abs(b));
@@ -3657,6 +4662,25 @@ export const CHECK_VECTORS = Object.freeze([
   { group: 'tests', name: 'T_50 of the same repetitions against Gamma(50, 2): the p-value to 6 decimals (SciPy kstest)', expected: '0.902990', compute: () => orderAnalysis(fixedOrder(50), 50, 2).ks.p.toFixed(6) },
   { group: 'tests', name: 'The 2,000 counts: Fisher\'s index of dispersion and its two-sided p-value (NumPy, SciPy chi2)', expected: '2042.8125924 0.4849037', compute: () => { const d = dispersionTest(repeated().counts); return `${d.D.toFixed(7)} ${d.p.toFixed(7)}`; } },
   { group: 'tests', name: 'KS distance from the fitted exponential: host 10.10.1.11, the benign hosts merged, -T4, -T1 (SciPy kstest)', expected: '0.545565 0.058764 0.915846 0.410493', compute: () => ['host-10.10.1.11', 'benign', 'nmap-T4', 'nmap-T1'].map((k) => labOf(k).ks.D.toFixed(6)).join(' ') },
+  { group: 'inequalities', name: 'Anscombe I: Lagrange\'s identity, ||x||^2 ||y||^2 - (x.y)^2 = sum over i < j of (x_i y_j - x_j y_i)^2, both sides exactly (Python fractions)', expected: '24667.1127', compute: () => { const a = anscombeSet(0); const l = lagrangeExact(a.xs, a.ys); return l.equal ? fractionText(fraction(l.left, BigInt(10) ** BigInt(-2 * (commonScale(a.xs).e + commonScale(a.ys).e))), 4) : 'the two sides differ'; } },
+  { group: 'inequalities', name: 'Anscombe I: 1 - r^2 with 30 exact decimals, the same fraction as the sum of (2A)^2 over the 165 triangles divided by n Sxx Syy (Python fractions)', expected: '0.333457540491225102400971278388', compute: () => { const a = anscombeSet(0); const e = trianglesExact(a.xs, a.ys); return e.cauchyBinet ? fractionText(e.oneMinusR2, 30) : 'Cauchy-Binet fails'; } },
+  { group: 'inequalities', name: 'Anscombe I to IV: Cauchy-Binet and Lagrange on the centred vectors (the triangles with the centroid) hold exactly (Python fractions)', expected: 'yes yes yes yes', compute: () => [0, 1, 2, 3].map((k) => { const a = anscombeSet(k); const e = trianglesExact(a.xs, a.ys); return yes(e.cauchyBinet && e.centred); }).join(' ') },
+  { group: 'inequalities', name: 'NSL-KDD, the bytes sent and received in logarithms, 22,544 coordinates: x.y (NumPy)', expected: 81217.93229701796, compute: () => { const h = holderPair(); return holderSides(h.xs, h.ys, 2, h.weights).dot; } },
+  { group: 'inequalities', name: 'The same pair: the cosine x.y/(||x|| ||y||) and Pearson\'s r (NumPy, corrcoef)', expected: '0.7945936647 0.5463981546', compute: () => { const h = holderPair(); const m = bivariate(inequalityColumn(HOLDER_PAIR[0]), inequalityColumn(HOLDER_PAIR[1])); return `${holderSides(h.xs, h.ys, 2, h.weights).ratio.toFixed(10)} ${m.r.toFixed(10)}`; } },
+  { group: 'inequalities', name: 'The same pair, Hölder at p = 3: ||x||_3, ||y||_1.5 and the ratio |x.y|/(||x||_3 ||y||_1.5) (NumPy)', expected: '68.08384236 1538.19510896 0.7755261478', compute: () => { const h = holderPair(); const s = holderSides(h.xs, h.ys, 3, h.weights); return `${s.normX.toFixed(8)} ${s.normY.toFixed(8)} ${s.ratio.toFixed(10)}`; } },
+  { group: 'inequalities', name: 'The same pair, Minkowski at p = 1.5: ||x + y||_1.5, ||x||_1.5 and ||y||_1.5 (NumPy)', expected: '2940.82642567 1508.91618923 1538.19510896', compute: () => { const r = holderRows().find((v) => v.p === 1.5); return `${r.sumNorm.toFixed(8)} ${r.normXp.toFixed(8)} ${r.normYp.toFixed(8)}`; } },
+  { group: 'inequalities', name: 'The dual of x for p = 3: ||y*||_1.5 = 1 and x.y* = ||x||_3 (NumPy)', expected: '1.0000000000 68.08384236', compute: () => { const x = inequalityColumn(HOLDER_PAIR[0]); const d = dualVector(x, 3); return `${pNorm(d, 1.5).toFixed(10)} ${dot(x, d).toFixed(8)}`; } },
+  { group: 'inequalities', name: 'Lyapunov: the power means M_1, M_2, M_4 and M_16 of the bytes sent in logarithms (NumPy)', expected: '1.5875623752 2.0985694613 2.6704804644 4.4574167222', compute: () => powerMeanCurves().find((c) => c.name === 'src_bytes').table.map((v) => v.toFixed(10)).join(' ') },
+  { group: 'inequalities', name: 'The detector on two columns (dst_bytes in logarithms and dst_host_srv_count, standardized): b, w_1 and w_2 (NumPy lstsq)', expected: '0.0692423705 -0.2469368665 -0.1345544571', compute: () => { const d = linearDetector(DETECTOR_PAIR); return `${d.b.toFixed(10)} ${d.w[0].toFixed(10)} ${d.w[1].toFixed(10)}`; } },
+  { group: 'inequalities', name: 'The detectors on two and on fourteen columns: the attacks detected and the false alarms (NumPy lstsq)', expected: '10669 1127 10929 955', compute: () => { const a = linearDetector(DETECTOR_PAIR); const b = fullDetector(); return `${a.detected} ${a.falseAlarms} ${b.detected} ${b.falseAlarms}`; } },
+  { group: 'inequalities', name: 'The detector on fourteen columns: ||w||_1, ||w||_2 and ||w||_inf (NumPy lstsq)', expected: '1.1510914642 0.3935803467 0.2094778394', compute: () => [1, 2, Infinity].map((p) => pNorm(fullDetector().w, p).toFixed(10)).join(' ') },
+  { group: 'inequalities', name: 'The median distance from the threshold of the detected attacks in l^inf, l^2 and l^1, two columns then fourteen (NumPy median)', expected: '1.25025607 1.69606637 1.93151331 0.40480610 1.18392304 2.22443024', compute: () => [linearDetector(DETECTOR_PAIR), fullDetector()].flatMap((d) => ATTACK_PS.map((p) => evasion(d, p).median.toFixed(8))).join(' ') },
+  { group: 'inequalities', name: 'Two columns: the share of the detected attacks that the worst move of size 0.5 and 1 takes below the threshold, in l^inf, l^2 and l^1 (NumPy)', expected: '0.141532 0.326647 0.109476 0.312400 0.105071 0.304058', compute: () => ATTACK_PS.map((p) => { const e = evasion(linearDetector(DETECTOR_PAIR), p); return `${e.at(0.5).toFixed(6)} ${e.at(1).toFixed(6)}`; }).join(' ') },
+  { group: 'inequalities', name: 'Fourteen columns: the same shares (NumPy)', expected: '0.906487 1.000000 0.148321 0.336444 0.114832 0.153811', compute: () => ATTACK_PS.map((p) => { const e = evasion(fullDetector(), p); return `${e.at(0.5).toFixed(6)} ${e.at(1).toFixed(6)}`; }).join(' ') },
+  { group: 'inequalities', name: 'The law of r under independence: P(|r| >= 0.5) for n = 4 and n = 30, the density at 0.3 for n = 10 (SciPy beta.cdf and beta.pdf)', expected: '0.500000000000 0.004899933667 0.824218281250', compute: () => `${(2 * (1 - rCdf(0.5, 4))).toFixed(12)} ${(2 * (1 - rCdf(0.5, 30))).toFixed(12)} ${rDensity(0.3, 10).toFixed(12)}` },
+  { group: 'inequalities', name: 'Young at a = 1.2, b = 0.8, p = 3: a^p/p + b^q/q and its gap from a b (mpmath, 30 digits)', expected: '1.053027835200 0.093027835200', compute: () => { const y = young(1.2, 0.8, 3); return `${y.bound.toFixed(12)} ${y.gap.toFixed(12)}`; } },
+  { group: 'inequalities', name: 'r of 2,000 independent normal samples of size 4: the first, and the KS distance from the exact law with its p-value to 6 decimals (Python port, SciPy kstest)', expected: '0.695417521381 0.0190485065 0.456887', compute: () => { const l = rLaw(4); return `${l.rs[0].toFixed(12)} ${l.ks.D.toFixed(10)} ${l.ks.p.toFixed(6)}`; } },
+  { group: 'inequalities', name: 'The same with samples of size 30 (Python port, SciPy kstest)', expected: '0.159105880146 0.0268432633 0.109997', compute: () => { const l = rLaw(30); return `${l.rs[0].toFixed(12)} ${l.ks.D.toFixed(10)} ${l.ks.p.toFixed(6)}`; } },
   { group: 'regression', name: 'Anscombe I: the parabola a, b, c, to 9 significant digits (the normal equations on Python fractions)', expected: 'yes', compute: () => sameCoefficients(ansParabola(0).coef, [0.755067599067599, 1.0692517482517483, -0.03162004662004662]) },
   { group: 'regression', name: 'Anscombe II: the parabola a, b, c (Python fractions)', expected: 'yes', compute: () => sameCoefficients(ansParabola(1).coef, [-5.995734265734265, 2.780839160839161, -0.12671328671328672]) },
   { group: 'regression', name: 'Anscombe III: the parabola a, b, c (Python fractions)', expected: 'yes', compute: () => sameCoefficients(ansParabola(2).coef, [5.1117668997668995, -0.035027972027972025, 0.029708624708624707]) },
@@ -3682,7 +4706,7 @@ export const CHECK_VECTORS = Object.freeze([
 ]);
 
 /** The groups of the checks, in the order the page shows them. */
-export const CHECK_GROUPS = Object.freeze(['data', 'process', 'laws', 'tests', 'regression', 'exact', 'numerics', 'generator']);
+export const CHECK_GROUPS = Object.freeze(['data', 'process', 'laws', 'tests', 'inequalities', 'regression', 'exact', 'numerics', 'generator']);
 
 /** Every check, with what was expected and what came out: equal strings, or numbers within a relative error of 10^-9. */
 export function verifyAll() {
@@ -3706,7 +4730,9 @@ const num = (v, digits = 6) => (v === null || v === undefined || Number.isNaN(v)
  * [--seed 2026] [--k 5] [--data anscombe1 | anscombe2 | anscombe3 |
  * anscombe4 | galton | simulated | nslkdd] [--file points.csv [--header]]
  * [--x src_bytes] [--y dst_bytes] [--class all] [--log] [--n 100] [--c 1]
- * [--sigma 0.5] [--shift 0]. --file reads any two columns (comma,
+ * [--sigma 0.5] [--shift 0] [--rn 4] [--eps 1]. --rn is the size of the
+ * samples of the law of r (1.9), --eps the size of the attacker's move
+ * (1.10). --file reads any two columns (comma,
  * semicolon, tab or spaces; decimal point or comma); the program that adds
  * the command line passes readFile. Options are checked strictly: anything
  * unknown or malformed prints the usage.
@@ -3716,10 +4742,12 @@ export function runCli(argv, print = console.log, readFile = null) {
     print('usage: node homework9.js [--lambda 2] [--T 100] [--R 2000] [--seed 2026] [--k 5]');
     print('       [--data anscombe1|anscombe2|anscombe3|anscombe4|galton|simulated|nslkdd] [--file points.csv [--header]]');
     print(`       [--x ${DEFAULT_NSL.x}] [--y ${DEFAULT_NSL.y}] [--class all|${CLASSES.join('|')}] [--log] [--n 100] [--c 1] [--sigma 0.5] [--shift 0]`);
-    print(`       lambda from ${LIMITS.lambda[0]} to ${LIMITS.lambda[1]}; T from ${LIMITS.horizon[0]} to ${LIMITS.horizon[1]} with lambda T at most 10^6; R from ${LIMITS.repetitions[0]} to ${LIMITS.repetitions[1]}; k one of ${ORDERS.join(', ')}.`);
+    print(`       [--rn ${R_SIZE_DEFAULT}] [--eps ${ATTACK_DEFAULT.eps}]`);
+    print(`       lambda from ${LIMITS.lambda[0]} to ${LIMITS.lambda[1]}; T from ${LIMITS.horizon[0]} to ${LIMITS.horizon[1]} with lambda T at most 10^6; R from ${LIMITS.repetitions[0]} to ${LIMITS.repetitions[1]}; k one of ${ORDERS.join(', ')};`);
+    print(`       rn one of ${R_SIZES.join(', ')}; eps from 0 to 3.`);
     return 1;
   };
-  const o = { lambda: PROCESS_DEFAULT.lambda, T: PROCESS_DEFAULT.T, R: PROCESS_DEFAULT.R, seed: DEFAULT_SEED, k: ORDER_DEFAULT, data: 'anscombe2', file: null, header: false, x: DEFAULT_NSL.x, y: DEFAULT_NSL.y, cls: 'all', log: false, n: SIM_DEFAULT.n, c: SIM_DEFAULT.c, sigma: SIM_DEFAULT.sigma, shift: SIM_DEFAULT.shift };
+  const o = { lambda: PROCESS_DEFAULT.lambda, T: PROCESS_DEFAULT.T, R: PROCESS_DEFAULT.R, seed: DEFAULT_SEED, k: ORDER_DEFAULT, data: 'anscombe2', file: null, header: false, x: DEFAULT_NSL.x, y: DEFAULT_NSL.y, cls: 'all', log: false, n: SIM_DEFAULT.n, c: SIM_DEFAULT.c, sigma: SIM_DEFAULT.sigma, shift: SIM_DEFAULT.shift, rn: R_SIZE_DEFAULT, eps: ATTACK_DEFAULT.eps };
   const DATA = ['anscombe1', 'anscombe2', 'anscombe3', 'anscombe4', 'galton', 'simulated', 'nslkdd'];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -3744,6 +4772,8 @@ export function runCli(argv, print = console.log, readFile = null) {
     else if (arg === '--c' && number([-100, 100]).ok) o.c = number([-100, 100]).value + 0 * i++;
     else if (arg === '--sigma' && number([0, 100]).ok) o.sigma = number([0, 100]).value + 0 * i++;
     else if (arg === '--shift' && number([-100, 100]).ok) o.shift = number([-100, 100]).value + 0 * i++;
+    else if (arg === '--rn' && integer([4, 30]).ok && R_SIZES.includes(integer([4, 30]).value)) o.rn = integer([4, 30]).value + 0 * i++;
+    else if (arg === '--eps' && number([0, 3]).ok) o.eps = number([0, 3]).value + 0 * i++;
     else return usage();
   }
   if (o.lambda * o.T > 1e6) return usage();
@@ -3771,6 +4801,30 @@ export function runCli(argv, print = console.log, readFile = null) {
   for (const s of labSets().filter((x) => x.kind !== 'host')) {
     const a = labAnalysis(s.gaps);
     print(`    ${s.key === 'benign' ? 'benign hosts merged' : s.key}: ${a.n} gaps, mean ${num(a.mean)} s, coefficient of variation ${num(a.cv)}, KS D = ${num(a.ks.D)}, p = ${pLabel(a.ks.p, a.ks.log10p)} (rate known)`);
+  }
+  print('');
+  print('Exercise 1.B. Cauchy-Schwarz, the normalization of r, Hoelder.');
+  const pair = holderPair();
+  const cs = holderSides(pair.xs, pair.ys, 2, pair.weights);
+  const m = bivariate(inequalityColumn(HOLDER_PAIR[0]), inequalityColumn(HOLDER_PAIR[1]));
+  print(`  NSL-KDD, ${HOLDER_PAIR.join(' and ')} in logarithms (${m.n} coordinates): |x.y| = ${num(Math.abs(cs.dot))} <= ||x|| ||y|| = ${num(cs.bound)}, cosine ${num(cs.ratio)}; Pearson's r = ${num(m.r)}, the cosine of the centred vectors.`);
+  const ans = [0, 1, 2, 3].map((k) => {
+    const a = anscombeSet(k);
+    const e = trianglesExact(a.xs, a.ys);
+    return { r: bivariate(a.xs, a.ys).r, exact: e.cauchyBinet && e.centred };
+  });
+  print(`  Anscombe I to IV: 1 - r^2 = ${ans.map((a) => num(1 - a.r * a.r)).join(', ')}, the sum of (2A)^2 over the 165 triangles divided by n Sxx Syy; exactly, in whole numbers: ${ans.map((a) => yes(a.exact)).join(' ')}.`);
+  const law = rLaw(o.rn, R_REPLICAS, o.seed);
+  print(`  The law of r for ${law.R} samples of ${o.rn} independent normal pairs: mean ${num(law.mean)} (0), variance ${num(law.variance)} (1/(n - 1) = ${num(law.theoryVariance)}); KS against (1 + r)/2 ~ Beta(${num(o.rn / 2 - 1)}, ${num(o.rn / 2 - 1)}): D = ${num(law.ks.D)}, p = ${pLabel(law.ks.p, law.ks.log10p)}; P(|r| >= 0.5) = ${num(2 * (1 - rCdf(0.5, o.rn)))}.`);
+  print(`  Hoelder on the same pair, |x.y|/(||x||_p ||y||_q): ${holderRows().map((h) => `p = ${h.p === Infinity ? 'inf' : h.p}: ${num(h.ratio, 4)}`).join(', ')}.`);
+  const detectors = [linearDetector(DETECTOR_PAIR), fullDetector()];
+  print(`  A linear detector (least squares on the standardized columns, alarm when b + w.z > 0): on ${DETECTOR_PAIR.join(' and ')}, ${detectors[0].detected} of ${detectors[0].attacks} attacks detected and ${detectors[0].falseAlarms} false alarms; on all ${detectors[1].columns.length} columns, ${detectors[1].detected} and ${detectors[1].falseAlarms}.`);
+  for (const det of detectors) {
+    const shares = ATTACK_PS.map((p) => {
+      const e = evasion(det, p, [o.eps]);
+      return `l^${p === Infinity ? 'inf' : p} ${(100 * e.shares[0]).toFixed(1)}% (||w||_q = ${num(e.normW, 4)})`;
+    });
+    print(`  The worst move of size ${o.eps}, which lowers the score by eps ||w||_q, takes below the threshold (${det.columns.length} columns): ${shares.join(', ')}.`);
   }
   print('');
   let xs;

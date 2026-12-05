@@ -1269,6 +1269,18 @@ body.dark-mode .hw1-scroll {
 .hw1-compact.hw9-wide {
     min-width: 40em;
 }
+/* le tabelle della 1.B (Homework #9), con nomi di colonne come
+   same_srv_rate e intestazioni come "ε mediana (2 colonne)": parole e numeri
+   vanno a capo solo agli spazi, mai a meta', e le colonne si fanno larghe
+   quanto chiede il contenuto, non tutte uguali; sui telefoni la tabella
+   scorre di lato nel suo riquadro */
+.hw1-compact.hw9-whole {
+    table-layout: auto;
+}
+.hw1-compact.hw9-whole th,
+.hw1-compact.hw9-whole td {
+    overflow-wrap: normal;
+}
 .hw1-figure-wide {
     margin: 0.5em 0 1.5em;
 }

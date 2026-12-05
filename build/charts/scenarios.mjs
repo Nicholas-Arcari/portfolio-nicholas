@@ -60,12 +60,16 @@ async function label(ctx, name, { touch = false } = {}) {
   return { ok: !!s.tip, detail: s.tip || 'nessuna etichetta' };
 }
 
-// due dita che si allontanano: il grafico si ingrandisce e la pagina non si muove
+// due dita che si allontanano: il grafico si ingrandisce e la pagina non si muove. Il centro resta
+// lontano dai bordi quanto basta perche' le dita non escano dal grafico (Firefox non le muove fuori
+// dalla finestra: un punto da trascinare vicino al bordo, come le sfere dell'HW9 su un telefono)
 async function pinch(ctx, name, where = [0.5, 0.45]) {
   const b = await ctx.call('place', name);
   const before = await ctx.call('state', name);
-  const [x, y] = at(b, ...where);
-  await ctx.page.pinch(x, y, Math.min(60, b.w * 0.2), Math.min(220, b.w * 0.75));
+  const [from, to] = [Math.min(60, b.w * 0.2), Math.min(220, b.w * 0.75)];
+  const [cx, y] = at(b, ...where);
+  const x = Math.min(Math.max(cx, b.x + to / 2 + 2), b.x + b.w - to / 2 - 2);
+  await ctx.page.pinch(x, y, from, to);
   await ctx.sleep(500);
   const after = await ctx.call('state', name);
   return { ok: after.zoomed && Math.abs(after.y - before.y) < 1, detail: `ingrandito ${after.zoomed}, il grafico da ${px(before.y)} a ${px(after.y)} dall'alto` };

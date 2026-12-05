@@ -5,11 +5,12 @@
 // o dalle costanti della libreria: nessuna frase contiene un risultato
 // scritto a mano.
 import { DATA_SOURCE, DEFAULT_SEED, EDITOR_MAX, GALTON, GRID_P, LAB, LIMITS, ORDERS, SHIFTS, SIGNIFICANCE } from './homework9.js';
-import { LILLIEFORS_B, LIVE_WINDOW, T1_DELAY, pParts } from './view.js';
+import { LILLIEFORS_B, LIVE_WINDOW, T1_DELAY, TRIANGLES_EXACT_MAX, pParts } from './view.js';
 
-/** The assignment as the professor wrote it, in English, the two exercises in their order. */
+/** The assignment as the professor wrote it, in English: the two exercises, and part 1.B between them. */
 export const originalAssignment = () => [
   { type: 'item', text: 'Exercise 1. Simulate a Poisson process with rate λ. Determine the empirical distributions of the arrival times and interarrival times, compare them with the corresponding theoretical distributions, and prove the theoretical results.' },
+  { type: 'item', text: "1.B Prove the Cauchy-Schwarz inequality |x·y| ≤ ‖x‖ ‖y‖, useful for the normalization of r, and optionally its generalization, Hölder's inequality." },
   { type: 'item', text: 'Exercise 2. Perform the regression exercise using a parabola instead of a straight line. Discuss the coefficient of determination (R²), highlighting the differences from the linear case and examining whether, and under what conditions, it coincides with the square of the Pearson correlation coefficient.' },
 ];
 
@@ -61,6 +62,15 @@ function formatters(decimal, thousands, na, times) {
     plain: (v) => (missing(v) ? na : local(String(v))),
     // a number exactly as computed, every digit (the double, shortest form)
     exact: (v) => (missing(v) ? na : local(String(v))),
+    // significant digits without the zeros at the end: 2,5 and not 2,5000
+    short: (v, digits = 5) => {
+      const t = sig(v, digits);
+      if (t.includes(times) || !t.includes(decimal)) return t;
+      let end = t.length;
+      while (t[end - 1] === '0') end--;
+      if (t[end - 1] === decimal) end--;
+      return t.slice(0, end);
+    },
   };
 }
 
@@ -72,6 +82,15 @@ const listOf = (items, and) => (items.length <= 1 ? items.join('') : `${items.sl
 // ---------------------------------------------------------------------------
 
 const IT = formatters(',', '.', 'n/d', '×');
+// l'articolo davanti a un numero segue il numero letto a voce: si elide
+// quando comincia per vocale (l'8%, l'11%, l'84,4%, l'1,5%, ma il 18%,
+// il 6,0%, il 1.127), diventa lo davanti allo zero (lo 0,5%)
+const ELIDED = { il: "l'", nel: "nell'", del: "dell'", al: "all'", dal: "dall'", sul: "sull'" };
+const ZERO = { il: 'lo', nel: 'nello', del: 'dello', al: 'allo', dal: 'dallo', sul: 'sullo' };
+const art = (prep, number) => {
+  if (/^(8|11(?!\d)|1(?![\d.]))/.test(number)) return `${ELIDED[prep]}${number}`;
+  return `${/^0/.test(number) ? ZERO[prep] : prep} ${number}`;
+};
 const verdictIt = (p) => (p < SIGNIFICANCE ? 'rifiutata' : 'non rifiutata');
 
 const it = {
@@ -130,7 +149,7 @@ const it = {
   },
   sections: {
     assignment: '0. La consegna',
-    poisson: '1. Esercizio 1: il processo di Poisson',
+    poisson: '1. Esercizio 1: il processo di Poisson e la disuguaglianza di Cauchy-Schwarz',
     definition: '1.1 Il processo e le sue tre definizioni',
     simulation: '1.2 Simularlo, in tre modi',
     tryLive: 'Prova: il processo dal vivo',
@@ -140,6 +159,13 @@ const it = {
     tryBuild: 'Prova: costruire il processo con lanci di moneta',
     superposition: '1.6 Sovrapposizione e diradamento',
     lab: '1.7 Arrivi veri: il laboratorio della tesina',
+    cauchy: '1.8 Esercizio 1.B: Cauchy-Schwarz, tre dimostrazioni',
+    tryVectors: 'Prova: due vettori e la parabola',
+    normalization: '1.9 La normalizzazione di r',
+    tryTriangles: 'Prova: 1 - r² come triangoli',
+    holder: '1.10 La disuguaglianza di Hölder',
+    tryYoung: 'Prova: Young e le palle ℓ^p',
+    tryAttack: "Prova: l'attacco peggiore a un IDS",
     parabola: '2. Esercizio 2: la parabola',
     dataset: '2.1 Il dataset (X, Y)',
     tryParabola: 'Prova: la parabola da trascinare',
@@ -157,8 +183,8 @@ const it = {
   },
   assignment: {
     intro: [
-      `La consegna ha due esercizi. Il primo chiede di simulare un processo di Poisson di intensità λ, di ricavare le distribuzioni empiriche dei tempi di arrivo e dei tempi di interarrivo, di confrontarle con quelle teoriche e di dimostrare i risultati teorici. Il secondo chiede di rifare l'esercizio di regressione dell'Homework #8 con una parabola al posto della retta e di discutere il coefficiente di determinazione R²: che cosa cambia rispetto al caso lineare, e se e quando coincide con il quadrato del coefficiente di correlazione di Pearson.`,
-      `La sezione 1 segue il primo esercizio. Definisce il processo in tre modi equivalenti (1.1) e lo simula in tre modi che seguono le tre definizioni (1.2). Gli interarrivi sono confrontati con Exp(λ) e il risultato è dimostrato (1.3); i tempi di arrivo sono confrontati con Gamma(k, λ) e dimostrati tre volte (1.4). I conteggi N(T) e gli arrivi dato il loro numero completano il quadro (1.5). Seguono due risultati che contano in sicurezza, la sovrapposizione e il diradamento (1.6), e poi una domanda a cui la simulazione non può rispondere: gli arrivi veri sono di Poisson? Le connessioni del laboratorio della mia tesina dicono di no, e dicono perché (1.7).`,
+      `La consegna ha due esercizi e una parte 1.B fra loro. Il primo chiede di simulare un processo di Poisson di intensità λ, di ricavare le distribuzioni empiriche dei tempi di arrivo e dei tempi di interarrivo, di confrontarle con quelle teoriche e di dimostrare i risultati teorici. La parte 1.B chiede di dimostrare la disuguaglianza di Cauchy-Schwarz |x·y| ≤ ‖x‖ ‖y‖, utile per la normalizzazione di r, e se si vuole la sua generalizzazione, la disuguaglianza di Hölder. Il secondo chiede di rifare l'esercizio di regressione dell'Homework #8 con una parabola al posto della retta e di discutere il coefficiente di determinazione R²: che cosa cambia rispetto al caso lineare, e se e quando coincide con il quadrato del coefficiente di correlazione di Pearson.`,
+      `La sezione 1 segue il primo esercizio. Definisce il processo in tre modi equivalenti (1.1) e lo simula in tre modi che seguono le tre definizioni (1.2). Gli interarrivi sono confrontati con Exp(λ) e il risultato è dimostrato (1.3); i tempi di arrivo sono confrontati con Gamma(k, λ) e dimostrati tre volte (1.4). I conteggi N(T) e gli arrivi dato il loro numero completano il quadro (1.5). Seguono due risultati che contano in sicurezza, la sovrapposizione e il diradamento (1.6), e poi una domanda a cui la simulazione non può rispondere: gli arrivi veri sono di Poisson? Le connessioni del laboratorio della mia tesina dicono di no, e dicono perché (1.7). La parte 1.B chiude la sezione: tre dimostrazioni di Cauchy-Schwarz, con il caso di uguaglianza (1.8); che cosa ne segue per r, il coseno di un angolo, con 1 - r² scritto come una somma di aree di triangoli e la legge esatta di r per dati indipendenti (1.9); la disuguaglianza di Hölder, dimostrata con quella di Young, con Minkowski, Lyapunov e la dualità delle norme, che dice qual è l'attacco peggiore a un rivelatore lineare (1.10).`,
       `La sezione 2 segue il secondo esercizio, sugli stessi dataset dell'Homework #8. Pone e risolve il problema dei minimi quadrati per la parabola (2.2), disegna le due parabole, y su x e x su y, come l'Homework #8 disegnava le due rette (2.3), definisce R² per la parabola ed elenca che cosa cambia (2.4). Alla domanda della consegna risponde un teorema con la sua dimostrazione (2.5): R² = r² esattamente quando i residui della retta sono incorrelati con x², con i casi in cui succede. Seguono il test F, R² corretto e i gradi più alti (2.6), e poi come calcolare tutto questo senza perdere cifre, verificato in aritmetica esatta (2.7). La pagina si chiude con le verifiche, il riepilogo dei test, il contesto storico e le conclusioni.`,
       `Tutti i numeri sono calcolati nel browser dal generatore con seme 2026, e il programma scaricabile stampa gli stessi. I grafici si ingrandiscono (Ctrl + rotella, oppure un rettangolo trascinato; doppio clic per tornare alla vista intera) e le voci delle legende sono pulsanti che nascondono le parti del disegno.`,
     ],
@@ -317,7 +343,7 @@ const it = {
       corrRandom: 'Diradamento casuale: correlazione fra conteggi tenuti e scartati',
       corrRegular: 'Uno ogni n: correlazione fra conteggi tenuti e scartati',
     },
-    result: (s, r, t, c) => `La traiettoria della somma ha ${IT.int(s.times.length)} arrivi, ${IT.int(s.attack.length)} dei quali di attacco (${IT.pct(s.share)} contro ${IT.pct(s.expected)}). I suoi interarrivi contro Exp(${IT.plain(s.rate)}): D = ${IT.num(s.ks.D, 4)}, p = ${IT.p(s.ks.p, s.ks.log10p)}${s.ks.p < SIGNIFICANCE ? `: questa traiettoria è una di quelle, il ${IT.pct(SIGNIFICANCE, 0)} delle volte, che rifiutano un'ipotesi vera, come mostrano i ${IT.int(r.mergedRejections)} rifiuti su ${IT.int(r.R)} ripetizioni (${IT.pct(r.mergedRejections / r.R)})` : ''}. Il primo arrivo è un attacco nel ${IT.pct(r.share)} delle ripetizioni, contro λ_2/(λ_1 + λ_2) = ${IT.pct(r.expected)}. Diradamento casuale con p = ${IT.plain(c.p)}: interarrivi con coefficiente di variazione ${IT.num(t.cvRandom, 3)}, p del KS = ${IT.p(t.ksRandom.p, t.ksRandom.log10p)}, conteggi correlati ${IT.num(r.random.m.r, 3)}; uno ogni ${IT.int(t.every)}: coefficiente di variazione ${IT.num(t.cvRegular, 3)} contro 1/√${IT.int(t.every)} = ${IT.num(1 / Math.sqrt(t.every), 3)}, p del KS = ${IT.p(t.ksRegular.p, t.ksRegular.log10p)}, conteggi correlati ${IT.num(r.regular.m.r, 3)}.`,
+    result: (s, r, t, c) => `La traiettoria della somma ha ${IT.int(s.times.length)} arrivi, ${IT.int(s.attack.length)} dei quali di attacco (${IT.pct(s.share)} contro ${IT.pct(s.expected)}). I suoi interarrivi contro Exp(${IT.plain(s.rate)}): D = ${IT.num(s.ks.D, 4)}, p = ${IT.p(s.ks.p, s.ks.log10p)}${s.ks.p < SIGNIFICANCE ? `: questa traiettoria è una di quelle, ${art('il', IT.pct(SIGNIFICANCE, 0))} delle volte, che rifiutano un'ipotesi vera, come mostrano i ${IT.int(r.mergedRejections)} rifiuti su ${IT.int(r.R)} ripetizioni (${IT.pct(r.mergedRejections / r.R)})` : ''}. Il primo arrivo è un attacco ${art('nel', IT.pct(r.share))} delle ripetizioni, contro λ_2/(λ_1 + λ_2) = ${IT.pct(r.expected)}. Diradamento casuale con p = ${IT.plain(c.p)}: interarrivi con coefficiente di variazione ${IT.num(t.cvRandom, 3)}, p del KS = ${IT.p(t.ksRandom.p, t.ksRandom.log10p)}, conteggi correlati ${IT.num(r.random.m.r, 3)}; uno ogni ${IT.int(t.every)}: coefficiente di variazione ${IT.num(t.cvRegular, 3)} contro 1/√${IT.int(t.every)} = ${IT.num(1 / Math.sqrt(t.every), 3)}, p del KS = ${IT.p(t.ksRegular.p, t.ksRegular.log10p)}, conteggi correlati ${IT.num(r.regular.m.r, 3)}.`,
     security: `Per un rilevatore questo vuol dire due cose. L'intensità degli allarmi di una miscela è la somma delle intensità, quindi un attacco si vede come un aumento dell'intensità prima che una singola connessione sembri sbagliata; e un campione casuale del traffico conserva la struttura di Poisson su cui si basano i test, mentre un campione di un pacchetto ogni n no.`,
   },
   lab: {
@@ -336,7 +362,7 @@ const it = {
     cols: { stream: 'Flusso', n: 'n', mean: 'Media (s)', cv: 'CV', short: '< media/10', D: 'D', p: 'p, λ nota', lilliefors: 'p, Lilliefors', lb: 'p, Ljung-Box' },
     tableNote: (expected) => `n: gli interarrivi; media: l'interarrivo medio; CV: il coefficiente di variazione (1 per Poisson); < media/10: la quota di interarrivi più brevi di un decimo della media (${IT.pct(expected)} per un'esponenziale); D: la distanza KS dall'esponenziale con la stessa media; p con λ nota: il p-value della legge di Kolmogorov, troppo indulgente qui; p di Lilliefors: quello giusto, con λ stimata; p di Ljung-Box: l'autocorrelazione fino al ritardo 10.`,
     result: (row, l, name) => `${name}: ${IT.int(row.n)} interarrivi con media ${IT.sig(row.mean, 4)} s; coefficiente di variazione ${IT.num(row.cv, 3)} contro 1 per Poisson; interarrivi più brevi di un decimo della media ${IT.pct(row.shortShare)} contro ${IT.pct(row.shortExpected)}; distanza KS dall'esponenziale stimata ${IT.num(row.ks.D, 4)}${l ? `, p di Lilliefors = ${IT.p(l.p)} (${l.above} dei ${IT.int(l.B)} campioni simulati sono arrivati altrettanto lontano)` : ''}; p di Ljung-Box = ${IT.p(row.lb.p, row.lb.log10p)}.`,
-    reading: (f) => `Ogni flusso rifiuta il modello esponenziale, ciascuno per una ragione che si vede. Gli host benigni hanno coefficienti di variazione fra ${IT.num(f.cvMin, 2)} e ${IT.num(f.cvMax, 2)}. La maggior parte dei loro interarrivi è la pausa di 10-50 millisecondi più una connessione breve; fra ${f.longMin} e ${f.longMax} per host durano circa un secondo (i contatti a un indirizzo inesistente che hanno aspettato il timeout: gli altri falliscono subito, perché il gateway risponde che l'indirizzo è irraggiungibile); nessuno è più breve di ${IT.num(1000 * f.minGap, 1)} millisecondi. Quindi gli interarrivi brevi sono troppo pochi (sotto un decimo della media: fra il ${IT.pct(f.shortMin)} e il ${IT.pct(f.shortMax)}, contro il ${IT.pct(f.shortExpected)} di un'esponenziale) e quelli lunghi troppi. Lo scanner è l'opposto nei suoi due modi. Con -T4 manda le sonde a raffiche: il ${IT.pct(f.t4.shortShare)} dei suoi interarrivi è sotto un decimo della media, e il coefficiente di variazione è ${IT.num(f.t4.cv, 2)}. Con -T1 segue un orologio: dei suoi ${f.t1n} interarrivi, ${f.t1multiples[0]} sono di ${T1_DELAY} secondi, ${f.t1multiples[1]} di ${2 * T1_DELAY} e ${f.t1multiples[2]} di ${3 * T1_DELAY}, a meno di 50 millisecondi, e ${f.t1near0} sono più brevi di un millisecondo (sonde mandate insieme); il suo coefficiente di variazione è ${IT.num(f.t1.cv, 2)}, sotto l'1 di un processo di Poisson.`,
+    reading: (f) => `Ogni flusso rifiuta il modello esponenziale, ciascuno per una ragione che si vede. Gli host benigni hanno coefficienti di variazione fra ${IT.num(f.cvMin, 2)} e ${IT.num(f.cvMax, 2)}. La maggior parte dei loro interarrivi è la pausa di 10-50 millisecondi più una connessione breve; fra ${f.longMin} e ${f.longMax} per host durano circa un secondo (i contatti a un indirizzo inesistente che hanno aspettato il timeout: gli altri falliscono subito, perché il gateway risponde che l'indirizzo è irraggiungibile); nessuno è più breve di ${IT.num(1000 * f.minGap, 1)} millisecondi. Quindi gli interarrivi brevi sono troppo pochi (sotto un decimo della media: fra ${art('il', IT.pct(f.shortMin))} e ${art('il', IT.pct(f.shortMax))}, contro ${art('il', IT.pct(f.shortExpected))} di un'esponenziale) e quelli lunghi troppi. Lo scanner è l'opposto nei suoi due modi. Con -T4 manda le sonde a raffiche: ${art('il', IT.pct(f.t4.shortShare))} dei suoi interarrivi è sotto un decimo della media, e il coefficiente di variazione è ${IT.num(f.t4.cv, 2)}. Con -T1 segue un orologio: dei suoi ${f.t1n} interarrivi, ${f.t1multiples[0]} sono di ${T1_DELAY} secondi, ${f.t1multiples[1]} di ${2 * T1_DELAY} e ${f.t1multiples[2]} di ${3 * T1_DELAY}, a meno di 50 millisecondi, e ${f.t1near0} sono più brevi di un millisecondo (sonde mandate insieme); il suo coefficiente di variazione è ${IT.num(f.t1.cv, 2)}, sotto l'1 di un processo di Poisson.`,
     security: `Ecco perché un test degli interarrivi è un rilevatore. Uno scanner che si nasconde dietro un'intensità bassa, come fa -T1, si tradisce con il suo orologio: i suoi interarrivi sono multipli del suo ritardo, e il test degli interarrivi rifiuta il modello esponenziale con poche decine di essi, benché una connessione ogni ${T1_DELAY} secondi stia sotto qualunque soglia sull'intensità. Il traffico a raffiche, all'opposto, è quello che il classico studio di Paxson e Floyd (1995) ha trovato nelle reti geografiche: gli arrivi delle sessioni degli utenti sono vicini a Poisson, le connessioni e i pacchetti al loro interno no.`,
     citation: `Dati: ${LAB.thesis}. La tesina, il suo PDF e il suo zip sono all'indirizzo ${LAB.url}; i registri sono i file di Zeek data/lab/benign/conn.log, data/lab/nmap-T4/conn.log e data/lab/nmap-T1/conn.log dello zip, letti nella pagina con le loro impronte SHA-256.`,
     thesisLink: 'La tesina (PDF, zip e codice)',
@@ -344,11 +370,237 @@ const it = {
     files: (f) => Object.values(f).map((v) => `${v.path}: ${IT.int(v.connections)} connessioni, SHA-256 ${v.sha256.slice(0, 16)}...`),
     pending: 'Si stanno simulando i p-value di Lilliefors...',
   },
+  cauchy: {
+    intro: `La parte 1.B chiede di dimostrare la disuguaglianza di Cauchy-Schwarz, che serve alla normalizzazione di r, e se si vuole la sua generalizzazione, la disuguaglianza di Hölder. Per vettori x, y di R^n, con il prodotto scalare x·y = x_1 y_1 + ... + x_n y_n e la norma ‖x‖ = √(x·x):`,
+    theorem: `Teorema (Cauchy-Schwarz). |x·y| ≤ ‖x‖ ‖y‖, con l'uguaglianza se e solo se x e y sono linearmente dipendenti, cioè se uno dei due è un multiplo dell'altro.`,
+    proofsIntro: `Tre dimostrazioni, ciascuna con un'idea che torna più avanti: un polinomio di secondo grado che non diventa mai negativo, una proiezione ortogonale, una somma di quadrati.`,
+    formulas: `Dimostrazione 1 (il discriminante, l'idea di Schwarz).
+Se y = 0 i due lati valgono 0. Altrimenti, per ogni t reale,
+   q(t) = ‖x - t y‖² = ‖y‖² t² - 2 (x·y) t + ‖x‖² ≥ 0.
+Una parabola con il coefficiente di t² positivo che non scende mai sotto
+lo zero ha al più una radice reale, quindi il suo discriminante non è
+positivo:
+   Δ/4 = (x·y)² - ‖x‖² ‖y‖² ≤ 0,   cioè   |x·y| ≤ ‖x‖ ‖y‖.
+Uguaglianza: Δ = 0, cioè q(t*) = ‖x - t* y‖² = 0 per un t*, cioè x = t* y.
+
+Dimostrazione 2 (la proiezione). Con y ≠ 0 siano t* = x·y / ‖y‖² e
+z = x - t* y. Allora z·y = x·y - t* ‖y‖² = 0: z è ortogonale a y, e
+x = t* y + z. Per Pitagora
+   ‖x‖² = t*² ‖y‖² + ‖z‖² = (x·y)² / ‖y‖² + ‖z‖² ≥ (x·y)² / ‖y‖²,
+che è la disuguaglianza; l'uguaglianza vale quando z = 0. È lo stesso t*
+che rende minima q(t): la retta dei minimi quadrati per l'origine, con y
+come regressore e x come risposta, e ‖z‖² = q(t*) la sua somma dei
+quadrati dei residui.
+
+Dimostrazione 3 (l'identità di Lagrange). Sviluppando i prodotti,
+   ‖x‖² ‖y‖² - (x·y)² = Σ_i Σ_j (x_i² y_j² - x_i y_i x_j y_j)
+                      = ½ Σ_i Σ_j (x_i y_j - x_j y_i)²
+                      = Σ_(i<j) (x_i y_j - x_j y_i)²,
+una somma di quadrati, quindi non negativa. Vale 0 solo se tutti i minori
+x_i y_j - x_j y_i sono nulli, cioè se x e y sono proporzionali. Per n = 2
+c'è un solo termine, (x_1 y_2 - x_2 y_1)²: l'area del parallelogramma di
+x e y, al quadrato.`,
+    after: (f) => [
+      `Le prime due dimostrazioni non guardano le coordinate: usano solo che x·y è bilineare e simmetrico e che x·x ≥ 0. Per questo la disuguaglianza vale in ogni spazio con un prodotto interno, e anche con un prodotto solo semidefinito positivo. Per le funzioni di quadrato integrabile diventa (∫ f g)² ≤ ∫ f² ∫ g², la forma di Bunyakovsky e di Schwarz; per le variabili aleatorie con momento secondo finito, con il prodotto E[XY], diventa E[XY]² ≤ E[X²] E[Y²]; applicata a X - E[X] e Y - E[Y], con il prodotto Cov(X, Y), diventa Cov(X, Y)² ≤ Var(X) Var(Y). Quest'ultima è la forma che normalizza r (1.9).`,
+      `Sui dati della pagina: i logaritmi dei byte inviati e ricevuti delle ${IT.int(f.n)} connessioni di NSL-KDD, presi come due vettori x e y con ${IT.int(f.n)} coordinate, hanno x·y = ${IT.sig(f.dot, 6)} e ‖x‖ ‖y‖ = ${IT.sig(f.normX * f.normY, 6)}: il rapporto |x·y|/(‖x‖ ‖y‖) vale ${IT.num(f.cosine, 4)}. Tolte le medie, lo stesso rapporto è r = ${IT.num(f.r, 4)}. Cauchy-Schwarz limita entrambi; il primo è più grande perché due vettori con le coordinate tutte non negative formano sempre un angolo di al più 90 gradi, anche quando le due variabili sono poco legate.`,
+    ],
+  },
+  tryVectors: {
+    intro: [
+      `Trascinate le punte di x e di y. Le coordinate stanno su una griglia di quarti, così ogni prodotto qui sotto è esatto. La regione colorata è il parallelogramma di x e y: la sua area al quadrato è ‖x‖² ‖y‖² - (x·y)², quanto manca all'uguaglianza. Il grafico sotto è la parabola q(t) = ‖x - t y‖² della prima dimostrazione: non scende mai sotto lo zero, e lo tocca solo quando x e y sono allineati, cioè quando il parallelogramma diventa piatto.`,
+      'Da tastiera, con il disegno selezionato: le frecce spostano la punta scelta di un quarto, Pagina su e Pagina giù scelgono l\'altro vettore.',
+    ],
+    canvasLabel: 'Due vettori del piano da trascinare: frecce per spostare la punta scelta, Pagina su e Pagina giù per scegliere l\'altro vettore',
+    names: { x: 'coordinata 1', y: 'coordinata 2' },
+    handle: (id, x, y) => `${id} = (${IT.plain(x)}; ${IT.plain(y)})`,
+    parabolaTitle: 'q(t) = ‖x - t y‖², la parabola della prima dimostrazione',
+    readout: (f, x, y) => {
+      if (f.xx === 0) return `x è il vettore nullo: x·y = 0 = ‖x‖ ‖y‖, l'uguaglianza vale (x = 0 y), e q(t) = ‖y‖² t² tocca lo zero in t = 0.`;
+      const det = x[0] * y[1] - x[1] * y[0];
+      const head = `x·y = ${IT.plain(f.dot)} e ‖x‖ ‖y‖ = ${IT.short(f.product, 5)}`;
+      if (f.gap === 0) return `${head}: x e y sono allineati, |x·y| = ‖x‖ ‖y‖ e cos θ = ${IT.num(f.cos, 0)}. Il parallelogramma è piatto e q(t) tocca lo zero in t* = ${IT.short(f.t, 5)}: x = t* y.`;
+      return `${head}: |x·y| < ‖x‖ ‖y‖, e il loro rapporto è cos θ = ${IT.num(f.cos, 4)} (θ = ${IT.num(f.angle, 1)}°). ‖x‖² ‖y‖² - (x·y)² = ${IT.plain(f.xx * f.yy)} - ${IT.plain(f.dot * f.dot)} = ${IT.plain(f.gap)} = (x_1 y_2 - x_2 y_1)² = ${det < 0 ? `(${IT.plain(det)})` : IT.plain(det)}², l'area del parallelogramma al quadrato. q(t) ha il minimo ‖z‖² = ${IT.short(f.least, 5)} in t* = ${IT.short(f.t, 5)}.`;
+    },
+    reset: 'Torna ai vettori di partenza',
+  },
+  normalization: {
+    intro: `Il coefficiente di Pearson è r = S_xy/√(S_xx S_yy), con S_xy = Σ (x_i - x̄)(y_i - ȳ), S_xx = Σ (x_i - x̄)² e S_yy = Σ (y_i - ȳ)². Sono prodotti scalari dei vettori centrati u = (x_1 - x̄, ..., x_n - x̄) e v = (y_1 - ȳ, ..., y_n - ȳ): S_xy = u·v, S_xx = ‖u‖², S_yy = ‖v‖². Quindi r = u·v/(‖u‖ ‖v‖) è il coseno dell'angolo fra u e v, e Cauchy-Schwarz dice esattamente che -1 ≤ r ≤ 1. È la normalizzazione di cui parla la consegna: dividere la covarianza per il prodotto delle deviazioni standard porta il numero in [-1, 1], e i due estremi hanno un significato preciso.`,
+    formulas: `r = u·v / (‖u‖ ‖v‖) = cos θ,     |r| ≤ 1     (Cauchy-Schwarz per u e v)
+|r| = 1  ⟺  v = t u per un t ≠ 0  ⟺  y_i = ȳ + t (x_i - x̄) per ogni i:
+           i punti stanno su una retta, crescente se r = 1,
+           decrescente se r = -1
+SSE = Σ (y_i - a - b x_i)² = S_yy (1 - r²) = ‖z‖²,   z = v - t* u
+           (la dimostrazione 2): 1 - r² è la parte di ‖v‖² che la
+           proiezione su u non spiega
+Nella popolazione: Cov(X, Y)² ≤ Var(X) Var(Y), quindi |ρ| ≤ 1.`,
+    triangles: `Il caso di uguaglianza è il punto: r = ±1 non vuol dire "molto correlati", vuol dire che i punti stanno esattamente su una retta. E l'identità di Lagrange dice di più: dice quanto manca all'uguaglianza, come una somma di termini con un significato geometrico.`,
+    trianglesFormulas: `Lagrange sui vettori centrati:
+   S_xx S_yy - S_xy²
+      = Σ_(i<j) ((x_i - x̄)(y_j - ȳ) - (x_j - x̄)(y_i - ȳ))²
+      = Σ_(i<j) (2 A_Gij)²,
+   con A_Gij l'area del triangolo che ha per vertici il baricentro
+   G = (x̄, ȳ) e i punti i e j.
+Cauchy-Binet sulla matrice M = [1, x, y] di n righe:
+   det(M'M) = n (S_xx S_yy - S_xy²) = Σ_(i<j<k) det(M_ijk)²
+            = Σ_(i<j<k) (2 A_ijk)²,
+   con A_ijk l'area del triangolo dei punti i, j, k
+   (M_ijk: le righe i, j, k di M).
+Quindi
+   1 - r² = Σ_(i<j<k) (2 A_ijk)² / (n S_xx S_yy)
+          = Σ_(i<j) (2 A_Gij)² / (S_xx S_yy):
+r = ±1 esattamente quando tutti i triangoli sono piatti.`,
+    anscombe: `Il quartetto di Anscombe è costruito apposta: quattro insiemi di 11 punti con la stessa r alla terza cifra e forme diverse. Le aree dei loro 165 triangoli sono diverse, ma la somma dei quadrati è quasi la stessa nei quattro insiemi, perché lo sono r, S_xx e S_yy; e l'identità di Cauchy-Binet vale cifra per cifra, verificata in aritmetica esatta sulle cifre decimali dei dati.`,
+    tableTitle: 'Il quartetto di Anscombe in triangoli',
+    cols: { set: 'Insieme', r: 'r', oneMinus: '1 - r²', sum: 'Σ (2A)²', denominator: 'n S_xx S_yy', ratio: 'Σ (2A)² / (n S_xx S_yy)', exact: 'Esatta' },
+    exact: (a, b) => `${a ? 'sì' : 'no'}, ${b ? 'sì' : 'no'}`,
+    tableNote: `Σ (2A)²: la somma dei quadrati del doppio delle aree dei 165 triangoli dei punti presi a tre a tre; esatta: le due identità (Cauchy-Binet e Lagrange con il baricentro) verificate sui numeri interi, con le cifre decimali dei dati.`,
+    lawIntro: `Che cosa vuol dire un valore di r dipende da n. Se X e Y sono normali e indipendenti, r ha una legge esatta (Fisher, 1915), la stessa che sta dietro il test di r = 0:`,
+    lawFormulas: `f_n(r) = (1 - r²)^((n - 4)/2) / B(1/2, (n - 2)/2),     -1 < r < 1
+equivalentemente  (1 + r)/2 ~ Beta(n/2 - 1, n/2 - 1),
+oppure            t = r √(n - 2) / √(1 - r²) ~ t di Student
+                  con n - 2 gradi di libertà;
+E[r] = 0,   Var(r) = 1/(n - 1).
+Per n = 4 la densità è costante, 1/2: r è uniforme su (-1, 1).`,
+    lawWhy: `Il caso n = 4 ha una ragione geometrica. Centrati, u e v stanno nel sottospazio di dimensione n - 1 ortogonale a (1, ..., 1), e se Y è normale con varianza costante, la direzione di v è uniforme sulla sfera di quel sottospazio, indipendente da u. Allora r è il coseno fra una direzione fissa e una uniforme, cioè una coordinata di un punto uniforme sulla sfera; per n = 4 la sfera è quella di R³, e per il teorema della cappelliera di Archimede (l'area di una fascia della sfera fra due piani paralleli dipende solo dalla loro distanza) quella coordinata è uniforme su (-1, 1). Con più punti la sfera ha più dimensioni e la legge si stringe intorno a 0.`,
+    sizeLabel: 'Numero di coppie n',
+    chartTitle: (n, R) => `r di n = ${n} coppie indipendenti, ${IT.int(R)} ripetizioni, contro la legge esatta`,
+    chartNote: (R) => `Ogni ripetizione estrae n coppie di normali indipendenti dal flusso 'null-r' del generatore (prima le n x, poi le n y) e ne calcola r; il test KS confronta i ${IT.int(R)} valori con la funzione di ripartizione esatta.`,
+    readout: (law) => `n = ${law.n}: la media dei ${IT.int(law.R)} valori di r è ${IT.num(law.mean, 4)} (0 in teoria), la varianza ${IT.num(law.variance, 4)} contro 1/(n - 1) = ${IT.num(law.theoryVariance, 4)}; la distanza KS dalla legge esatta è D = ${IT.num(law.ks.D, 4)}, p = ${IT.p(law.ks.p, law.ks.log10p)}.`,
+    after: (p4, p30) => `La stessa legge, letta su un'altra scala, è quella della statistica t del test di indipendenza dell'Homework #8 e della 1.6. E dice che lo stesso r significa cose diverse: |r| ≥ 0,5 capita con probabilità ${IT.num(p4, 4)} con 4 coppie indipendenti, e con probabilità ${IT.num(p30, 4)} con 30.`,
+  },
+  tryTriangles: {
+    intro: [
+      `All'apertura i punti sono quelli dell'insieme I di Anscombe. Trascinateli: un clic su un posto vuoto aggiunge un punto, un doppio clic lo toglie (da ${LIMITS.points[0]} a ${EDITOR_MAX} punti). I triangoli che i punti formano a tre a tre sono disegnati così trasparenti che il colore si scurisce solo dove molti si sovrappongono; la somma dei quadrati delle loro aree, raddoppiate e divise per n S_xx S_yy, è 1 - r². Mettete i punti su una retta e i triangoli spariscono: r diventa ±1. Con "il baricentro" i triangoli sono quelli che ogni coppia di punti forma con G, e la somma si divide per S_xx S_yy.`,
+      `Oltre ${TRIANGLES_EXACT_MAX} punti il disegno mostra i 2.300 triangoli più grandi e la verifica esatta si ferma; la somma resta su tutti.`,
+    ],
+    canvasLabel: 'I punti dei triangoli, da trascinare: frecce per spostare il punto scelto, Pagina su e Pagina giù per sceglierne un altro, + per aggiungerne uno, Canc per toglierlo',
+    point: (i, x, y) => `Punto ${i + 1}: (${IT.plain(x)}; ${IT.plain(y)})`,
+    modeLabel: 'Triangoli',
+    modes: { triples: 'dei punti a tre a tre (Cauchy-Binet)', centroid: 'con il baricentro (Lagrange)' },
+    summary: (t) => {
+      if (!t) return `Servono almeno ${LIMITS.points[0]} punti.`;
+      if (t.constant) return 'Una delle due coordinate ha un solo valore: r non esiste.';
+      const what = t.centroid ? `I ${IT.int(t.count)} triangoli con il baricentro hanno Σ (2A)² = ${IT.sig(t.sum, 7)}; divisa per S_xx S_yy = ${IT.sig(t.denominator, 7)}` : `I ${IT.int(t.count)} triangoli hanno Σ (2A)² = ${IT.sig(t.sum, 7)}; divisa per n S_xx S_yy = ${IT.sig(t.denominator, 7)}`;
+      const exact = t.exact === null ? `la verifica esatta si fa fino a ${TRIANGLES_EXACT_MAX} punti` : `in aritmetica esatta l'identità ${t.exact ? 'vale' : 'non vale'}`;
+      return `n = ${IT.int(t.n)}: r = ${IT.num(t.r, 6)}, 1 - r² = ${IT.num(t.oneMinus, 6)}. ${what} dà ${IT.num(t.ratio, 6)}, lo stesso numero; il triangolo più grande ne fa da solo ${art('il', IT.pct(t.largestShare))}. ${exact[0].toUpperCase()}${exact.slice(1)}.`;
+    },
+    reset: 'Torna ad Anscombe I',
+  },
+  holder: {
+    intro: `Cauchy-Schwarz misura x e y con la stessa norma, quella euclidea. Hölder li misura con due norme diverse, purché coniugate: per 1 ≤ p ≤ ∞ e q con 1/p + 1/q = 1 (q = ∞ se p = 1, e viceversa),`,
+    formulas: `‖x‖_p = (|x_1|^p + ... + |x_n|^p)^(1/p),     ‖x‖_∞ = max |x_i|,
+|x·y| ≤ Σ |x_i y_i| ≤ ‖x‖_p ‖y‖_q          (Rogers, 1888; Hölder, 1889).
+p = q = 2 è Cauchy-Schwarz; p = 1, q = ∞ dice
+|Σ x_i y_i| ≤ max |y_i| · Σ |x_i|.`,
+    youngIntro: `La dimostrazione passa per una disuguaglianza fra due numeri, quella di Young:`,
+    youngFormulas: `Per a, b ≥ 0 e 1 < p < ∞:   a b ≤ a^p/p + b^q/q,
+uguale se e solo se a^p = b^q, cioè b = a^(p-1).
+Prima dimostrazione (la concavità del logaritmo). Per a, b > 0,
+   log(a^p/p + b^q/q) ≥ (1/p) log a^p + (1/q) log b^q = log(a b):
+   la disuguaglianza di Jensen per il logaritmo, concavo, con i pesi 1/p
+   e 1/q, uguale solo se a^p = b^q (il logaritmo è strettamente concavo).
+Seconda dimostrazione (le aree). La curva s = t^(p-1) e la sua inversa
+   t = s^(q-1) ((p - 1)(q - 1) = 1) separano due regioni:
+   quella sotto la curva fino ad a ha area ∫_0^a t^(p-1) dt = a^p/p,
+   quella alla sua sinistra fino a b ha area ∫_0^b s^(q-1) ds = b^q/q.
+   Insieme coprono il rettangolo [0, a] x [0, b], di area a b, con un
+   avanzo che si annulla solo se l'angolo (a, b) sta sulla curva.`,
+    proofIntro: `Da Young a Hölder basta una normalizzazione, e il caso di uguaglianza dice qual è il vettore che rende vera l'uguaglianza:`,
+    proofFormulas: `Se x = 0 o y = 0 non c'è nulla da dimostrare. Altrimenti si applica Young
+ad a = |x_i| / ‖x‖_p e b = |y_i| / ‖y‖_q e si somma su i:
+   Σ |x_i y_i| / (‖x‖_p ‖y‖_q)
+      ≤ (1/p) Σ |x_i|^p / ‖x‖_p^p + (1/q) Σ |y_i|^q / ‖y‖_q^q
+      = 1/p + 1/q = 1.
+Uguaglianza: ogni Young è un'uguaglianza,
+   |y_i|^q / ‖y‖_q^q = |x_i|^p / ‖x‖_p^p,
+cioè |y_i| è proporzionale a |x_i|^(p-1); e |x·y| = Σ |x_i y_i| vuole i
+segni di x_i y_i tutti uguali. Il vettore dell'uguaglianza con ‖y*‖_q = 1
+è il duale di x:
+   y*_i = sign(x_i) |x_i|^(p-1) / ‖x‖_p^(p-1),     x·y* = ‖x‖_p,
+quindi ‖x‖_p = max { x·y : ‖y‖_q ≤ 1 }: la norma di ℓ^p è la norma
+duale di quella di ℓ^q. (p = 1: y* = sign(x); p = ∞: y* = sign(x_k) e_k,
+con k la coordinata più grande in valore assoluto.)`,
+    consequencesIntro: `Tre conseguenze, tutte usate più avanti:`,
+    consequences: `Minkowski, la disuguaglianza triangolare di ‖·‖_p (per questo è una norma):
+   ‖x + y‖_p = max_(‖z‖_q ≤ 1) (x + y)·z
+             ≤ max_z x·z + max_z y·z = ‖x‖_p + ‖y‖_p.
+Il confronto fra le norme, per 1 ≤ p ≤ r ≤ ∞ in R^n:
+   ‖x‖_r ≤ ‖x‖_p ≤ n^(1/p - 1/r) ‖x‖_r
+   (la seconda è Hölder per |x|^p e 1, con l'esponente r/p).
+Lyapunov, i momenti: per 0 < p < r, con le medie di potenza
+   M_p = (Σ |x_i|^p / n)^(1/p),   M_p ≤ M_r,
+   e per una variabile aleatoria (E|X|^p)^(1/p) ≤ (E|X|^r)^(1/r):
+   Hölder con gli esponenti r/p e r/(r - p) applicato a |X|^p e a 1.
+La log-convessità: log ‖x‖_(1/θ) è convessa in θ in [0, 1] (ancora
+   Hölder), quindi il rapporto |x·y| / (‖x‖_p ‖y‖_q), letto in θ = 1/p,
+   è log-concavo: ha un solo picco.`,
+    meansText: (c) => `Le medie di potenza crescono con p, e il grafico le mostra divise per il massimo M_∞ per quattro colonne di NSL-KDD (byte e durate in logaritmo). Una colonna concentrata su pochi valori grandi parte bassa e sale tardi: la durata, nulla ${art('nel', IT.pct(c[0].zeros))} delle connessioni, ha M_1 pari ${art('al', IT.pct(c[0].ratios[8]))} del massimo; same_srv_rate, quasi sempre vicino al suo massimo 1, parte ${art('dal', IT.pct(c[3].ratios[8]))}. Nessuna curva scende: è Lyapunov.`,
+    meansTitle: 'Le medie di potenza M_p / M_∞ di quattro colonne di NSL-KDD',
+    meansTableTitle: 'Le medie di potenza, nei valori delle colonne',
+    meansCols: { column: 'Colonna', m1: 'M_1', m2: 'M_2', m4: 'M_4', m16: 'M_16', max: 'M_∞ (massimo)', zeros: 'Zeri' },
+    column: (c) => (['duration', 'src_bytes', 'dst_bytes'].includes(c) ? `log10(1 + ${c})` : c),
+    ratioText: (rows, p0) => `Il grafico che segue mostra il rapporto |x·y|/(‖x‖_p ‖y‖_q) per i due vettori della 1.8 (i logaritmi dei byte inviati e ricevuti) in funzione di θ = 1/p. Sta sotto 1 per ogni p, come vuole Hölder, e ha un solo picco: in θ = 1/2 (p = q = 2) vale ${IT.num(rows[2].ratio, 4)}, il rapporto di Cauchy-Schwarz della 1.8; agli estremi, p = ∞ e p = 1, scende a ${IT.num(rows[5].ratio, 4)} e ${IT.num(rows[0].ratio, 4)}. La curva tratteggiata usa al posto di y il compagno di x per p0, y = |x|^(p0 - 1): per quella coppia Hölder con p = p0 è un'uguaglianza, e la curva tocca 1 proprio in θ = 1/p0 (all'apertura p0 = ${p0}). Trascinate la linea per cambiare p0.`,
+    ratioTitle: (p0) => `Il rapporto di Hölder contro θ = 1/p, per i byte di NSL-KDD e per il compagno di p0 = ${IT.plain(p0)}`,
+    tableTitle: 'Hölder e Minkowski sui byte di NSL-KDD',
+    cols: { p: 'p', q: 'q', normX: '‖x‖_p', normY: '‖y‖_q', dot: '|x·y|', ratio: 'Rapporto', sum: '‖x + y‖_p', bound: '‖x‖_p + ‖y‖_p' },
+    tableNote: `Una riga per ogni p: i due lati di Hölder e il loro rapporto, e i due lati di Minkowski. Il puntatore su una riga indica il suo punto nel grafico, e viceversa.`,
+    security: (f) => [
+      `In sicurezza la dualità di Hölder risponde a una domanda precisa. Un rivelatore lineare dà a una connessione z il punteggio s(z) = b + w·z e dà l'allarme quando s(z) > 0. Un attaccante può cambiare la sua connessione di un δ piccolo in qualche norma, ‖δ‖_p ≤ ε. Di quanto può abbassare il punteggio? Per Hölder w·δ ≥ -‖w‖_q ‖δ‖_p ≥ -ε ‖w‖_q, e il caso di uguaglianza dice qual è la mossa migliore: δ* = -ε y*, con y* il duale di w per la norma q. L'attacco riesce quindi se e solo se s(z) ≤ ε ‖w‖_q, e la distanza in norma ℓ^p della connessione dalla soglia è s(z)/‖w‖_q. Con p = ∞ (ogni coordinata cambia al più di ε) la mossa è δ* = -ε sign(w): è il "fast gradient sign method" di Goodfellow, Shlens e Szegedy (2015), esatto per un modello lineare; con p = 1 conviene spostare soltanto la coordinata con il peso più grande in valore assoluto.`,
+      `Sui dati: un rivelatore lineare ai minimi quadrati sulle colonne standardizzate di NSL-KDD (byte e durate in logaritmo, l'allarme quando il valore adattato supera 1/2) riconosce ${IT.int(f.detectors.pair.detected)} attacchi su ${IT.int(f.detectors.pair.attacks)} con ${IT.int(f.detectors.pair.falseAlarms)} falsi allarmi usando due colonne, e ${IT.int(f.detectors.full.detected)} con ${IT.int(f.detectors.full.falseAlarms)} usando tutte le quattordici. Con quattordici colonne ‖w‖_1 = ${IT.num(f.full[0].normW, 3)} è molto più grande di ‖w‖_2 = ${IT.num(f.full[1].normW, 3)}: con ε = 0,5 deviazioni standard per colonna, l'attacco in norma ∞ fa passare ${art('il', IT.pct(f.full[0].half))} degli attacchi rilevati, quello in norma 2 ${art('il', IT.pct(f.full[1].half))}. È la spiegazione lineare di Goodfellow e colleghi: in molte dimensioni tanti cambiamenti piccoli, ciascuno sotto ε, si sommano lungo w.`,
+      `Un limite da dire: lo spazio è quello delle caratteristiche standardizzate, non quello delle connessioni. Non ogni z è una connessione possibile (i byte non scendono sotto zero, un conteggio è intero) e un attacco vero deve restare un attacco: la disuguaglianza dà il caso peggiore per il rivelatore, non un attacco pronto da usare.`,
+    ],
+  },
+  tryYoung: {
+    intro: [
+      `Lo slider sceglie p, e q = p/(p - 1), per i due disegni. A sinistra Young: trascinate l'angolo (a, b) del rettangolo. Le due aree colorate, a^p/p sotto la curva e b^q/q alla sua sinistra, lo coprono sempre; l'avanzo che esce dal rettangolo sparisce quando l'angolo tocca la curva s = t^(p-1), dove si aggancia.`,
+      `A destra le sfere unitarie di ℓ^p (piena) e di ℓ^q (tratteggiata): x si muove sulla prima, y sulla seconda, e x·y non supera mai ‖x‖_p ‖y‖_q = 1. Il punto y* è il duale di x: lì vale l'uguaglianza, y vi si aggancia, e la retta y*·z = 1 tocca la palla di ℓ^p proprio in x lasciandola tutta da una parte. Con p = 2 le due sfere coincidono e y* è x stesso; con p = 1 e p = ∞ diventano un rombo e un quadrato.`,
+      'Da tastiera, con un disegno selezionato: le frecce spostano il punto scelto, Pagina su e Pagina giù ne scelgono un altro.',
+    ],
+    pLabel: (p, q) => `p = ${p === Infinity ? '∞' : IT.plain(p)}, q = ${q === Infinity ? '∞' : IT.short(q, 4)}`,
+    youngTitle: 'Young: a b ≤ a^p/p + b^q/q',
+    ballsTitle: 'Le sfere unitarie di ℓ^p e di ℓ^q',
+    youngLabel: "Il rettangolo di Young: trascinate l'angolo (a, b), o usate le frecce",
+    ballsLabel: 'Le sfere di ℓ^p e di ℓ^q: trascinate x e y, frecce per spostare il punto scelto, Pagina su e Pagina giù per sceglierne un altro',
+    corner: (a, b) => `Angolo (a; b) = (${IT.short(a, 4)}; ${IT.short(b, 4)})`,
+    point: (id, v) => `${id} = (${IT.num(v[0], 3)}; ${IT.num(v[1], 3)})`,
+    youngReadout: (y) => {
+      if (y.p === 1) return `Con p = 1 la curva è la retta s = 1 e q = ∞: a b ≤ a finché b ≤ 1. Qui a b = ${IT.short(y.product, 4)} ≤ a = ${IT.short(y.a, 4)}, con l'uguaglianza per b = 1.`;
+      if (y.p === Infinity) return `Con p = ∞ la curva è la retta t = 1 e q = 1: a b ≤ b finché a ≤ 1. Qui a b = ${IT.short(y.product, 4)} ≤ b = ${IT.short(y.b, 4)}, con l'uguaglianza per a = 1.`;
+      const equal = y.gap <= 1e-12 * Math.max(1, y.bound);
+      return `a = ${IT.short(y.a, 4)}, b = ${IT.short(y.b, 4)}: a b = ${IT.short(y.product, 4)} ${equal ? '=' : '<'} a^p/p + b^q/q = ${IT.short(y.left, 4)} + ${IT.short(y.right, 4)} = ${IT.short(y.bound, 4)}${equal ? ': l\'angolo sta sulla curva, b = a^(p-1), ed è l\'uguaglianza.' : `; l'avanzo è ${IT.short(y.gap, 3)}, e si annulla per b = a^(p-1) = ${IT.short(y.curve, 4)}.`}`;
+    },
+    ballsReadout: (b) => `x = (${IT.num(b.x[0], 3)}; ${IT.num(b.x[1], 3)}) con ‖x‖_p = 1, y = (${IT.num(b.y[0], 3)}; ${IT.num(b.y[1], 3)}) con ‖y‖_q = 1: x·y = ${IT.num(b.dot, 4)} ≤ ‖x‖_p ‖y‖_q = 1. ${b.equal ? 'y è il duale di x: x·y = 1, l\'uguaglianza.' : `Il duale di x è y* = (${IT.num(b.star[0], 3)}; ${IT.num(b.star[1], 3)}), con x·y* = 1.`}`,
+  },
+  tryAttack: {
+    intro: [
+      `Il piano mostra le connessioni di NSL-KDD su due colonne standardizzate, i byte ricevuti in logaritmo e dst_host_srv_count, le normali e gli attacchi, e la soglia del rivelatore lineare costruito su quelle due colonne: dalla parte delle connessioni con pochi byte ricevuti e poche connessioni allo stesso servizio scatta l'allarme. Trascinate la connessione dell'attaccante (il punto evidenziato), o scegliete un punto con un clic. La regione colorata intorno a lei è la palla di ℓ^p di raggio ε, la freccia è la mossa peggiore δ*, e la fascia è dove stanno gli allarmi che una mossa di quella misura cancella.`,
+      `Cambiate la norma: la palla cambia forma e la freccia direzione, sempre verso il punto della palla più lontano lungo -w. Il grafico sotto conta, per ogni ε, la quota di attacchi rilevati che la mossa peggiore fa passare, con il rivelatore a due colonne (linee piene) e con quello a quattordici (tratteggiate): la linea verticale è la ε dello slider, e si trascina anche lei.`,
+      'Da tastiera, con il piano selezionato: le frecce spostano la connessione.',
+    ],
+    canvasLabel: "Il piano dell'attacco: trascinate la connessione dell'attaccante, o usate le frecce",
+    names: { x: 'log10(1 + dst_bytes), standardizzato', y: 'dst_host_srv_count, standardizzato' },
+    pLabel: "Norma dell'attaccante",
+    norms: { inf: 'ℓ^∞: ogni colonna di al più ε', two: 'ℓ^2: la distanza euclidea', one: 'ℓ^1: la somma dei cambiamenti' },
+    epsLabel: (eps) => `ε = ${IT.num(eps, 2)} deviazioni standard`,
+    handle: (z, s) => `Connessione in (${IT.num(z[0], 2)}; ${IT.num(z[1], 2)}): punteggio s = ${IT.num(s, 3)}`,
+    readout: (a, share) => {
+      const norm = a.q === Infinity ? '‖w‖_∞' : `‖w‖_${a.q}`;
+      const head = `Connessione in (${IT.num(a.z[0], 2)}; ${IT.num(a.z[1], 2)}): punteggio s = ${IT.num(a.score, 3)}`;
+      if (!a.alarm) return `${head}, sotto la soglia: nessun allarme da cancellare. Spostatela dalla parte degli allarmi.`;
+      const verdict = a.evades ? `l'allarme sparisce` : `l'allarme resta`;
+      return `${head}, allarme. Con ‖δ‖_${a.p === Infinity ? '∞' : a.p} ≤ ${IT.num(a.eps, 2)} la mossa peggiore abbassa s di ε ${norm} = ${IT.num(a.drop, 3)}, a ${IT.num(a.after, 3)}: ${verdict}. Serve ε ≥ s/${norm} = ${IT.num(a.distance, 3)}. Con questa ε la mossa peggiore fa passare ${art('il', IT.pct(share))} degli attacchi rilevati dal rivelatore a due colonne.`;
+    },
+    chartTitle: 'La quota di attacchi rilevati che la mossa peggiore fa passare, contro ε',
+    tableTitle: 'Le norme dei pesi e le distanze dalla soglia',
+    cols: { p: 'Norma', q: 'q', normPair: '‖w‖_q (2 colonne)', medianPair: 'ε mediana (2 colonne)', sharePair: (eps) => `Passano con ε = ${IT.num(eps, 2)} (2 colonne)`, normFull: '‖w‖_q (14 colonne)', medianFull: 'ε mediana (14 colonne)', shareFull: (eps) => `Passano con ε = ${IT.num(eps, 2)} (14 colonne)` },
+    tableNote: `‖w‖_q: la norma duale dei pesi (q = 1 per p = ∞); ε mediana: la mediana di s/‖w‖_q fra gli attacchi rilevati, la misura dell'attacco che basta per metà di loro; passano: la quota degli attacchi rilevati che una mossa di misura ε porta sotto la soglia.`,
+    reset: 'Torna alla connessione di partenza',
+  },
   parabola: {
     intro: `L'esercizio di regressione dell'Homework #8 adattava una retta y = a + b x a un dataset (X, Y) con i minimi quadrati, e trovava che r² era sia la quota di varianza spiegata dalla retta sia il prodotto dei due coefficienti di regressione. Qui la retta diventa una parabola, y = a + b x + c x²: lo stesso funzionale con un coefficiente in più, e un coefficiente di determinazione R² che non è più il quadrato di una correlazione fra X e Y.`,
   },
   dataset: {
-    intro: (q) => `Scegliete la fonte dei dati. All'apertura sono i byte inviati e ricevuti delle ${IT.int(DATA_SOURCE.records)} connessioni di NSL-KDD in logaritmo, il dataset predefinito dell'esercizio di regressione dell'Homework #8: lì la retta spiegava il ${IT.pct(q.r2)} della varianza, qui la parabola ne spiega il ${IT.pct(q.R2)}. Ogni scelta ricalcola la sezione 2.`,
+    intro: (q) => `Scegliete la fonte dei dati. All'apertura sono i byte inviati e ricevuti delle ${IT.int(DATA_SOURCE.records)} connessioni di NSL-KDD in logaritmo, il dataset predefinito dell'esercizio di regressione dell'Homework #8: lì la retta spiegava ${art('il', IT.pct(q.r2))} della varianza, qui la parabola ne spiega ${art('il', IT.pct(q.R2))}. Ogni scelta ricalcola la sezione 2.`,
     sourceLabel: 'Fonte',
     nLabel: (v) => `Punti: ${IT.int(v)}`,
     cLabel: (v) => `Curvatura c: ${IT.num(v, 1)}`,
@@ -520,11 +772,11 @@ const it = {
     note: `I valori esatti vengono dalle cifre decimali dei dati come il programma li contiene (8,04 è 804/100, non il numero binario più vicino), quindi sono le risposte esatte per quei dati. I logaritmi di NSL-KDD li calcola il browser, e Math.log10 può arrotondare l'ultima cifra binaria in modo diverso da un motore all'altro: su quei dati le ultime cifre esatte possono cambiare fra un browser e l'altro, mentre le verifiche, che confrontano ogni risultato con quello esatto sugli stessi dati, no.`,
   },
   checks: {
-    intro: `Ogni numero della pagina è controllato contro un riferimento indipendente: il laboratorio contro una lettura in Python dei file conn.log originali; il generatore, le traiettorie, le ripetizioni, i flussi della 1.6 e la parabola simulata contro un porting indipendente in Python degli stessi algoritmi; le leggi contro SciPy 1.17.1 e mpmath (la legge esatta di Kolmogorov anche contro la matrice di Durbin ricalcolata a 40 cifre, dove SciPy usa un'approssimazione sopra le 140 osservazioni); i test contro kstest di SciPy e le formule riscritte in NumPy; le parabole contro le equazioni normali risolte sulle frazioni esatte di Python e contro polyfit di NumPy; le equazioni normali della 2.7 contro le stesse operazioni in Python e i numeri di condizionamento contro numpy.linalg.cond.`,
+    intro: `Ogni numero della pagina è controllato contro un riferimento indipendente: il laboratorio contro una lettura in Python dei file conn.log originali; il generatore, le traiettorie, le ripetizioni, i flussi della 1.6, i campioni della 1.9 e la parabola simulata contro un porting indipendente in Python degli stessi algoritmi; le identità della 1.B contro le frazioni esatte di Python (Lagrange e Cauchy-Binet), i prodotti, le norme, le medie di potenza, il rivelatore e l'attacco contro NumPy, la legge di r contro la legge Beta di SciPy e Young contro mpmath; le leggi contro SciPy 1.17.1 e mpmath (la legge esatta di Kolmogorov anche contro la matrice di Durbin ricalcolata a 40 cifre, dove SciPy usa un'approssimazione sopra le 140 osservazioni); i test contro kstest di SciPy e le formule riscritte in NumPy; le parabole contro le equazioni normali risolte sulle frazioni esatte di Python e contro polyfit di NumPy; le equazioni normali della 2.7 contro le stesse operazioni in Python e i numeri di condizionamento contro numpy.linalg.cond.`,
     summary: (ok, total) => `${ok} verifiche superate su ${total}`,
     details: (n) => `Le ${n} verifiche, una per una`,
     cols: { check: 'Verifica', expected: 'Atteso', actual: 'Ottenuto', result: 'Esito' },
-    groups: { data: 'I dati', process: 'Il processo e le sue simulazioni', laws: 'Le leggi', tests: 'I test', regression: 'La parabola', exact: 'Aritmetica esatta', numerics: 'I metodi di calcolo', generator: 'Il generatore' },
+    groups: { data: 'I dati', process: 'Il processo e le sue simulazioni', laws: 'Le leggi', tests: 'I test', inequalities: 'Le disuguaglianze (1.B)', regression: 'La parabola', exact: 'Aritmetica esatta', numerics: 'I metodi di calcolo', generator: 'Il generatore' },
     ok: 'superata',
     failed: 'fallita',
   },
@@ -549,6 +801,7 @@ const it = {
       randomThin: { subject: 'Diradamento casuale (1.6)', hypothesis: 'interarrivi tenuti ~ Exp(pλ)' },
       regularThin: { subject: 'Uno ogni n (1.6)', hypothesis: 'interarrivi tenuti ~ Exp(pλ)' },
       lab: (name) => ({ subject: `${name} (1.7)`, hypothesis: 'interarrivi esponenziali, intensità stimata (Lilliefors)' }),
+      rLaw: (n) => ({ subject: `r di ${n} coppie indipendenti, ripetizioni (1.9)`, hypothesis: 'r segue la legge esatta (Fisher, 1915)' }),
       chosenF: (label) => ({ subject: `${label} (2.6)`, hypothesis: 'c = 0: la parabola non aggiunge nulla alla retta' }),
       F: (name) => ({ subject: `${name} (2.5)`, hypothesis: 'c = 0' }),
     },
@@ -556,15 +809,27 @@ const it = {
     pending: 'Le righe del laboratorio arrivano quando sono simulati i p-value di Lilliefors.',
   },
   history: {
-    intro: `I due esercizi incontrano due filoni di storia: la legge degli eventi rari, che è diventata il modello degli arrivi e del traffico delle reti, e i minimi quadrati, che da una retta sono diventati qualunque polinomio.`,
+    intro: `La consegna incontra tre filoni di storia: la legge degli eventi rari, che è diventata il modello degli arrivi e del traffico delle reti; le disuguaglianze di Cauchy-Schwarz e di Hölder, nate per le somme e gli integrali e diventate la geometria degli spazi di funzioni; i minimi quadrati, che da una retta sono diventati qualunque polinomio.`,
     items: [
+      { year: '1773', title: "Lagrange: un'identità sulle piramidi", text: `Studiando le piramidi triangolari Lagrange scrive l'identità (a² + b² + c²)(x² + y² + z²) - (ax + by + cz)² = (ay - bx)² + (bz - cy)² + (cx - az)²: la terza dimostrazione della 1.8, in tre dimensioni.` },
       { year: '1805-1809', title: 'Legendre e Gauss: i minimi quadrati', text: 'Legendre pubblica il metodo dei minimi quadrati nel 1805 per adattare le orbite delle comete; Gauss lo giustifica nel 1809 con la legge normale degli errori. Le equazioni normali sono loro.' },
+      { year: '1812', title: 'Binet e Cauchy: il prodotto dei determinanti', text: `Il 30 novembre 1812 Binet e Cauchy presentano all'Institut de France, ciascuno per conto suo, il teorema sul determinante di un prodotto di matrici: la formula di Cauchy-Binet, che nella 1.9 scrive 1 - r² come una somma di aree di triangoli.` },
       { year: '1815', title: 'Gergonne: i polinomi e il loro disegno', text: `Gergonne studia i minimi quadrati con i polinomi e come scegliere i punti in cui misurare: il primo lavoro sul disegno degli esperimenti per la regressione polinomiale.` },
+      { year: '1821', title: 'Cauchy: la disuguaglianza per le somme', text: `Nella Nota II del suo "Cours d'analyse" Cauchy dimostra |Σ a_i b_i| ≤ √(Σ a_i²) √(Σ b_i²) per le somme finite, con l'identità di Lagrange.` },
       { year: '1837', title: 'Poisson: la legge degli eventi rari', text: `Nelle sue "Recherches sur la probabilité des jugements" Poisson ottiene la legge che porta il suo nome come limite della binomiale con molte prove e probabilità piccola: il limite di "Prova: costruire il processo con lanci di moneta".` },
+      { year: '1859', title: 'Bunyakovsky: gli integrali', text: `Bunyakovsky dimostra la forma per gli integrali, (∫ f g)² ≤ ∫ f² ∫ g², in una memoria dell'Accademia delle scienze di San Pietroburgo: in Russia e altrove la disuguaglianza porta anche il suo nome.` },
+      { year: '1885-1888', title: 'Schwarz: il discriminante', text: `In un lavoro sulle superfici di area minima, scritto per i settant'anni di Weierstrass e stampato negli atti della Società delle scienze di Finlandia, Schwarz ritrova la forma per gli integrali doppi con la dimostrazione del discriminante, la prima della 1.8.` },
+      { year: '1888-1889', title: 'Rogers e Hölder', text: `Rogers pubblica la disuguaglianza con gli esponenti coniugati nel 1888, nel Messenger of Mathematics; Hölder la ritrova un anno dopo nelle Göttinger Nachrichten, da una disuguaglianza per le funzioni convesse che anticipa quella di Jensen, e cita Rogers. Il nome rimasto è quello di Hölder.` },
+      { year: '1896', title: 'Minkowski: la geometria dei numeri', text: `Nella "Geometrie der Zahlen" Minkowski studia i corpi convessi e le distanze che definiscono; la disuguaglianza triangolare di ‖·‖_p, che ne fa una norma, porta il suo nome.` },
       { year: '1898', title: 'Bortkiewicz: i calci dei cavalli', text: `Bortkiewicz adatta con la legge di Poisson i morti per calcio di cavallo nei corpi dell'esercito prussiano in vent'anni: la "legge dei piccoli numeri", i primi dati che la seguono.` },
       { year: '1900', title: 'Pearson: il test χ²', text: `Karl Pearson introduce il test χ² di adattamento, usato qui sui conteggi N(T).` },
+      { year: '1901', title: 'Lyapunov: i momenti', text: `Nella sua dimostrazione del teorema del limite centrale Lyapunov usa la disuguaglianza fra i momenti, (E|X|^p)^(1/p) ≤ (E|X|^r)^(1/r) per p < r: le medie di potenza della 1.10.` },
       { year: '1903-1909', title: 'Lundberg ed Erlang: il processo nel tempo', text: `Lundberg modella i sinistri di un assicuratore come un processo di Poisson nel tempo (1903); Erlang, ingegnere della Compagnia telefonica di Copenaghen, le chiamate che arrivano a una centrale (1909). La legge Gamma dei tempi di arrivo con forma intera porta il suo nome.` },
+      { year: '1908', title: 'Student: la legge di r indovinata', text: `In "The probable error of a correlation coefficient" Student studia r in piccoli campioni, anche estraendoli a mano da dati veri, e indovina la sua densità quando la correlazione vera è zero, proporzionale a (1 - r²)^((n - 4)/2): quella della 1.9.` },
       { year: '1910', title: 'Rutherford e Geiger: le particelle α', text: 'I conteggi delle particelle α emesse dal polonio in intervalli di 7,5 secondi seguono la legge di Poisson: la fisica trova il processo in natura.' },
+      { year: '1910', title: 'Riesz: gli spazi L^p', text: `Riesz introduce gli spazi delle funzioni con |f|^p integrabile, scrive Hölder con 1/p + 1/q = 1 e mostra che i funzionali lineari continui su L^p si rappresentano con le funzioni di L^q: la dualità che nella 1.10 trova l'attacco peggiore.` },
+      { year: '1912', title: 'W. H. Young: la disuguaglianza dei prodotti', text: `In una nota alla Royal Society sulle serie di Fourier William Henry Young dimostra a b ≤ ∫_0^a φ + ∫_0^b φ^(-1) per una funzione crescente φ: con φ(t) = t^(p-1) è la disuguaglianza di Young della 1.10, con le aree di "Prova: Young e le palle ℓ^p".` },
+      { year: '1915', title: 'Fisher: la legge esatta di r', text: `Con un argomento geometrico nello spazio a n dimensioni Fisher ottiene la legge di r per ogni correlazione vera ρ; con ρ = 0 è quella indovinata da Student e messa alla prova nella 1.9.` },
       { year: '1921-1930', title: 'Wright ed Ezekiel: R² e la sua correzione', text: 'Sewall Wright chiama il quadrato della correlazione "coefficiente di determinazione" (1921); Ezekiel (1930) introduce la correzione per i gradi di libertà che porta il suo nome.' },
       { year: '1925-1934', title: 'Fisher e Snedecor: la legge F', text: `L'analisi della varianza di Fisher confronta le riduzioni della somma dei quadrati; Snedecor tabula la legge e la chiama F in onore di Fisher (1934). Il test di c = 0 è uno dei suoi casi più semplici.` },
       { year: '1933', title: 'Kolmogorov e Smirnov', text: `Kolmogorov trova la legge limite della massima distanza fra la funzione di ripartizione empirica e quella vera; Smirnov (1939) la estende. Durbin (1973) dà la legge esatta per ogni n, calcolata qui come l'hanno scritta Marsaglia, Tsang e Wang (2003).` },
@@ -572,13 +837,15 @@ const it = {
       { year: '1957-1965', title: 'Forsythe e Golub: calcolarlo bene', text: 'Forsythe adatta polinomi con polinomi ortogonali generati da una ricorrenza (1957); Golub risolve i minimi quadrati con la QR di Householder (1965). Le equazioni normali smettono di essere il modo di calcolare.' },
       { year: '1967-1969', title: 'Lilliefors: i parametri stimati', text: 'Lilliefors mostra che il test KS con parametri stimati dai dati richiede una legge propria, e la tabula per simulazione, per la legge normale (1967) e per l\'esponenziale (1969): i p-value della 1.7.' },
       { year: '1995', title: 'Paxson e Floyd: il fallimento del modello di Poisson', text: '"Wide area traffic: the failure of Poisson modeling": gli arrivi delle sessioni degli utenti sono vicini a Poisson, le connessioni e i pacchetti al loro interno arrivano a raffiche su molte scale di tempo. Da allora un test degli interarrivi è un test della natura del traffico.' },
+      { year: '2015', title: 'Goodfellow, Shlens e Szegedy: gli esempi avversari', text: `"Explaining and harnessing adversarial examples": la fragilità delle reti neurali ai piccoli cambiamenti dell'ingresso si spiega con il loro comportamento quasi lineare, e la mossa -ε sign(w), il "fast gradient sign method", è il caso p = ∞ della dualità di Hölder.` },
     ],
-    after: `In sicurezza il processo di Poisson è l'ipotesi nulla di ogni rilevatore di intensità: un allarme sul numero di login falliti, una soglia sulle connessioni al secondo, un test della regolarità di uno scanner. La parabola è il primo passo oltre la retta nel modellare una relazione fra due misure del traffico: ciò che aggiunge si può provare, e il suo R² va letto per quello che è.`,
+    after: `In sicurezza il processo di Poisson è l'ipotesi nulla di ogni rilevatore di intensità: un allarme sul numero di login falliti, una soglia sulle connessioni al secondo, un test della regolarità di uno scanner. La parabola è il primo passo oltre la retta nel modellare una relazione fra due misure del traffico: ciò che aggiunge si può provare, e il suo R² va letto per quello che è. E la dualità di Hölder misura gli attacchi: quanto un avversario con un budget ε in una norma può spostare il punteggio di un modello lineare è ε per la norma duale dei pesi, e per un modello lineare essere robusto vuol dire tenere piccola quella norma.`,
   },
   conclusion: {
     paras: (f) => [
       `Esercizio 1. Il processo di Poisson è stato simulato in tre modi che seguono le sue tre definizioni, e i loro conteggi e interarrivi non si distinguono (il χ² dei loro conteggi dà p = ${listOf(f.methods.map((m) => IT.p(m.fit.p, m.fit.log10p)), 'e')}). Nella traiettoria della pagina i ${IT.int(f.path.n)} interarrivi hanno media ${IT.num(f.path.mean, 4)} contro 1/λ = ${IT.num(1 / f.lambda, 4)} e coefficiente di variazione ${IT.num(f.path.cv, 3)}; il test KS contro Exp(λ) dà p = ${IT.p(f.path.ks.p, f.path.ks.log10p)}. I tempi di arrivo di ${IT.int(f.R)} ripetizioni seguono Gamma(k, λ) per ogni k (p di Bonferroni = ${IT.p(f.bonferroni)}), i conteggi seguono Poisson(λT) con indice di dispersione ${IT.num(f.dispersion, 3)}. Ogni legge teorica è stata dimostrata: gli interarrivi dall'indipendenza degli incrementi, i tempi di arrivo in tre modi, i conteggi per dualità, gli arrivi uniformi dalla densità congiunta.`,
       `La sovrapposizione e il diradamento mantengono il processo di Poisson, purché il diradamento sia casuale: un pacchetto ogni ${IT.int(f.every)} dà interarrivi con coefficiente di variazione ${IT.num(f.cvRegular, 3)} e conteggi correlati ${IT.num(f.corrRegular, 3)}. Gli arrivi veri del laboratorio non sono di Poisson, per ragioni che si leggono nei dati: gli host benigni per le pause e i timeout (coefficiente di variazione fino a ${IT.num(f.lab.cvMax, 2)}), lo scanner per le raffiche con -T4 (${IT.num(f.lab.t4.cv, 2)}) e per il suo orologio con -T1 (${IT.num(f.lab.t1.cv, 2)}). Uniti, i venti host si avvicinano a Poisson finché sono tutti attivi (${IT.num(f.lab.active.cv, 3)}), come prevedono Palm e Khintchine, e se ne allontanano quando finiscono uno dopo l'altro. Un test degli interarrivi distingue uno scanner furtivo da traffico casuale della stessa intensità.`,
+      `Esercizio 1.B. La disuguaglianza di Cauchy-Schwarz è stata dimostrata in tre modi, con il caso di uguaglianza: il discriminante di ‖x - t y‖², la proiezione ortogonale e l'identità di Lagrange. Sui vettori centrati dice che r è il coseno di un angolo, quindi sta in [-1, 1] ed è ±1 solo per punti allineati; con l'identità di Cauchy-Binet, 1 - r² è la somma dei quadrati delle aree dei triangoli dei punti divisa per n S_xx S_yy, verificata in aritmetica esatta sui quattro insiemi di Anscombe. La legge esatta di r per coppie indipendenti, uniforme per n = 4, regge al test KS (${IT.int(f.rLaw.R)} ripetizioni, p = ${IT.p(f.rLaw.ks.p, f.rLaw.ks.log10p)}). La disuguaglianza di Hölder è stata dimostrata con quella di Young, con il vettore duale del caso di uguaglianza, Minkowski, Lyapunov e il confronto fra le norme. La dualità dà l'attacco peggiore a un rivelatore lineare${f.inequality ? `: con le quattordici colonne di NSL-KDD e ε = 0,5 deviazioni standard la mossa in norma ∞ fa passare ${art('il', IT.pct(f.inequality.full[0].half))} degli attacchi rilevati, quella in norma 2 ${art('il', IT.pct(f.inequality.full[1].half))}` : ''}.`,
       `Esercizio 2. Su ${f.label}, la retta spiega r² = ${IT.num(f.r2, 4)} della varianza, la parabola R² = ${IT.num(f.R2, 4)}${f.pF !== null ? `, e il test F di c = 0 dà p = ${IT.p(f.pF, f.log10pF)}` : ''}. R² della parabola è il quadrato di una correlazione, ma fra y e i valori adattati, non fra y e x: non è mai più piccolo di r², non è simmetrico in X e Y, ed è uguale a r² esattamente quando i residui della retta sono incorrelati con x², per l'identità R² = r² + (1 - r²)ρ², verificata in aritmetica esatta su ogni dataset della pagina. Calcolato con le equazioni normali perde le sue cifre appena x si allontana da 0; QR su x centrata le conserva tutte.`,
       `Tutte le ${f.checks} verifiche concordano con SciPy, mpmath, NumPy, le frazioni esatte di Python e un porting indipendente del generatore.`,
     ],
@@ -630,6 +897,40 @@ const it = {
     r2: 'r² della retta',
     adjR2: 'R² corretto',
     polynomial: 'polinomio dei minimi quadrati',
+    vectorX: 'vettore x',
+    vectorY: 'vettore y',
+    projection: 'proiezione t* y',
+    residualZ: 'z = x - t* y, ortogonale a y',
+    span: 'retta di y',
+    parallelogram: 'parallelogramma di x e y',
+    angle: 'angolo θ',
+    qCurve: 'q(t) = ‖x - t y‖²',
+    qMinimum: 'minimo ‖z‖² in t*',
+    qStart: 'q(0) = ‖x‖²',
+    rBars: (n) => `r di ${n} coppie (densità)`,
+    rDensity: (n) => `densità esatta di r, n = ${n}`,
+    rNormal: (n) => `normale N(0, 1/${n - 1})`,
+    triangles: 'triangoli',
+    largest: 'triangolo più grande',
+    meanColumn: (c) => (['duration', 'src_bytes', 'dst_bytes'].includes(c) ? `log10(1 + ${c})` : c),
+    holderPair: 'byte inviati e ricevuti (log)',
+    holderPartner: 'x e il compagno |x|^(p0 - 1)',
+    holderBound: 'limite 1 di Hölder',
+    youngCurve: 'curva s = t^(p-1)',
+    youngLeft: 'a^p/p, sotto la curva',
+    youngRight: 'b^q/q, a sinistra della curva',
+    youngRectangle: 'rettangolo a b',
+    ballP: 'sfera unitaria di ℓ^p',
+    ballQ: 'sfera unitaria di ℓ^q',
+    dual: 'duale y* e retta y*·z = 1',
+    normalRecords: 'connessioni normali',
+    attackRecords: 'attacchi',
+    boundary: 'soglia s(z) = 0',
+    strip: 'allarmi cancellati da una mossa di misura ε',
+    ball: 'palla di ℓ^p di raggio ε',
+    move: 'mossa peggiore δ*',
+    evasionPair: (p) => `p = ${p === Infinity ? '∞' : p}, 2 colonne`,
+    evasionFull: (p) => `p = ${p === Infinity ? '∞' : p}, 14 colonne`,
   },
   tips: {
     arrival: (i, t, gap) => `Arrivo ${IT.int(i)} a t = ${IT.num(t, 3)} s, ${IT.num(gap, 3)} s dopo il precedente`,
@@ -648,16 +949,30 @@ const it = {
     residual: (line, xName, x, e, w) => `${line ? 'Retta' : 'Parabola'}: ${xName} = ${IT.sig(x, 5)}, residuo ${IT.sig(e, 4)}${w > 1 ? ` (${IT.int(w)} punti)` : ''}`,
     equalityAt: (c, R2, r2) => `c = ${IT.num(c, 1)}${R2 !== null ? `: R² = ${IT.num(R2, 4)}` : ''}${r2 !== null ? `, r² = ${IT.num(r2, 4)}` : ''}`,
     degree: (d, r2, adj) => `Grado ${d}${r2 !== null ? `: R² = ${IT.num(r2, 5)}` : ''}${adj !== null && Number.isFinite(adj) ? `, corretto ${IT.num(adj, 5)}` : ''}`,
+    qStart: (xx) => `t = 0: q(0) = ‖x‖² = ${IT.sig(xx, 5)}`,
+    qMinimum: (t, least) => `Minimo in t* = ${IT.sig(t, 5)}: q(t*) = ‖z‖² = ${IT.sig(least, 5)}`,
+    qAt: (t, q) => `t = ${IT.sig(t, 4)}: q(t) = ${IT.sig(q, 4)}`,
+    meanPart: (name, ratio) => `${name} ${IT.num(ratio, 3)}`,
+    means: (p, parts) => `p = ${IT.short(p, 4)}, M_p / M_∞: ${parts.join('; ')}`,
+    holderAt: (theta, p, data, partner, p0) => {
+      const parts = [];
+      if (data !== null) parts.push(`byte ${IT.num(data, 4)}`);
+      if (partner !== null) parts.push(`compagno (p0 = ${IT.plain(p0)}) ${IT.num(partner, 4)}`);
+      return `θ = ${IT.num(theta, 3)}, p = ${p === Infinity ? '∞' : IT.short(p, 4)}${parts.length ? `: ${parts.join('; ')}` : ''}`;
+    },
+    evasionPart: (p, full, share) => `p = ${p === Infinity ? '∞' : p}, ${full ? 14 : 2} colonne: ${IT.pct(share)}`,
+    evasion: (eps, parts) => `ε = ${IT.num(eps, 2)}: ${parts.join('; ')}`,
+    record: (isAttack, weight, z, score) => `${weight > 1 ? `${IT.int(weight)} ${isAttack ? 'attacchi' : 'connessioni normali'}` : isAttack ? 'Un attacco' : 'Una connessione normale'} in (${IT.num(z[0], 2)}; ${IT.num(z[1], 2)}): punteggio s = ${IT.num(score, 3)}, ${score > 0 ? 'allarme' : 'nessun allarme'}`,
   },
   download: {
     title: 'Scarica il codice',
-    text: `Il programma completo in HTML, CSS e JavaScript, senza dipendenze, in italiano e in inglese, con gli arrivi del laboratorio e i dati di NSL-KDD, Anscombe e Galton dentro: dopo aver estratto l'archivio si apre con un doppio clic su index.html, anche offline. Con node homework9.js stampa nel terminale il processo (traiettoria, interarrivi, tempi di arrivo, conteggi, il laboratorio), la parabola (R², r², il test F, la verifica esatta) e le verifiche; --lambda, --T, --R, --k, --seed, --data, --file (un CSV qualsiasi), --x, --y, --class, --log, --n, --c, --sigma e --shift cambiano i parametri.`,
+    text: `Il programma completo in HTML, CSS e JavaScript, senza dipendenze, in italiano e in inglese, con gli arrivi del laboratorio e i dati di NSL-KDD, Anscombe e Galton dentro: dopo aver estratto l'archivio si apre con un doppio clic su index.html, anche offline. Con node homework9.js stampa nel terminale il processo (traiettoria, interarrivi, tempi di arrivo, conteggi, il laboratorio), le disuguaglianze della 1.B (Cauchy-Schwarz sui dati, i triangoli di Anscombe, la legge di r, Hölder, l'attacco peggiore), la parabola (R², r², il test F, la verifica esatta) e le verifiche; --lambda, --T, --R, --k, --seed, --data, --file (un CSV qualsiasi), --x, --y, --class, --log, --n, --c, --sigma e --shift cambiano i parametri.`,
     contents: 'Contenuto: index.html, style.css, homework9.js (dati, calcoli, grafici e riga di comando), app.js (interfaccia e testi), README.txt.',
     zip: 'Scarica homework9',
     online: 'Apri il programma online',
   },
   standalone: {
-    subtitle: 'Il processo di Poisson, simulato in tre modi, con le leggi dei suoi interarrivi e dei suoi tempi di arrivo dimostrate e provate, e arrivi veri da un laboratorio; la regressione con una parabola, R² e quando è uguale a r².',
+    subtitle: "Il processo di Poisson, simulato in tre modi, con le leggi dei suoi interarrivi e dei suoi tempi di arrivo dimostrate e provate, e arrivi veri da un laboratorio; le disuguaglianze di Cauchy-Schwarz e di Hölder, la normalizzazione di r e l'attacco peggiore a un rivelatore lineare; la regressione con una parabola, R² e quando è uguale a r².",
     course: 'Statistics, laurea magistrale in Cybersecurity, Sapienza Università di Roma',
     online: 'Versione online',
   },
@@ -726,7 +1041,7 @@ const en = {
   },
   sections: {
     assignment: '0. The assignment',
-    poisson: '1. Exercise 1: the Poisson process',
+    poisson: '1. Exercise 1: the Poisson process and the Cauchy-Schwarz inequality',
     definition: '1.1 The process and its three definitions',
     simulation: '1.2 Simulating it, in three ways',
     tryLive: 'Try it: the live process',
@@ -736,6 +1051,13 @@ const en = {
     tryBuild: 'Try it: building the process from coin tosses',
     superposition: '1.6 Superposition and thinning',
     lab: '1.7 Real arrivals: the laboratory of the thesis',
+    cauchy: '1.8 Exercise 1.B: Cauchy-Schwarz, three proofs',
+    tryVectors: 'Try it: two vectors and the parabola',
+    normalization: '1.9 The normalization of r',
+    tryTriangles: 'Try it: 1 - r² as triangles',
+    holder: "1.10 Hölder's inequality",
+    tryYoung: 'Try it: Young and the ℓ^p balls',
+    tryAttack: 'Try it: the worst attack on an IDS',
     parabola: '2. Exercise 2: the parabola',
     dataset: '2.1 The dataset (X, Y)',
     tryParabola: 'Try it: the parabola to drag',
@@ -753,8 +1075,8 @@ const en = {
   },
   assignment: {
     intro: [
-      'The assignment has two exercises. The first asks to simulate a Poisson process with rate λ, to find the empirical distributions of the arrival times and of the interarrival times, to compare them with the theoretical ones, and to prove the theoretical results. The second asks to redo the regression exercise of Homework #8 with a parabola instead of a straight line, and to discuss the coefficient of determination R²: what changes from the linear case, and whether and when it coincides with the square of Pearson\'s correlation coefficient.',
-      'Section 1 follows the first exercise. It defines the process in three equivalent ways (1.1) and simulates it in three ways that follow the three definitions (1.2). The interarrival times are compared with Exp(λ) and the result is proved (1.3), and the arrival times are compared with Gamma(k, λ) and proved three times (1.4). The counts N(T) and the arrivals given their number complete the picture (1.5). Two results that matter in security come next, superposition and thinning (1.6), and then a question the simulation cannot answer: are real arrivals Poisson? The connections of the laboratory of my thesis say no, and say why (1.7).',
+      "The assignment has two exercises and a part 1.B between them. The first asks to simulate a Poisson process with rate λ, to find the empirical distributions of the arrival times and of the interarrival times, to compare them with the theoretical ones, and to prove the theoretical results. Part 1.B asks to prove the Cauchy-Schwarz inequality |x·y| ≤ ‖x‖ ‖y‖, useful for the normalization of r, and optionally its generalization, Hölder's inequality. The second asks to redo the regression exercise of Homework #8 with a parabola instead of a straight line, and to discuss the coefficient of determination R²: what changes from the linear case, and whether and when it coincides with the square of Pearson's correlation coefficient.",
+      "Section 1 follows the first exercise. It defines the process in three equivalent ways (1.1) and simulates it in three ways that follow the three definitions (1.2). The interarrival times are compared with Exp(λ) and the result is proved (1.3), and the arrival times are compared with Gamma(k, λ) and proved three times (1.4). The counts N(T) and the arrivals given their number complete the picture (1.5). Two results that matter in security come next, superposition and thinning (1.6), and then a question the simulation cannot answer: are real arrivals Poisson? The connections of the laboratory of my thesis say no, and say why (1.7). Part 1.B closes the section: three proofs of Cauchy-Schwarz, with the case of equality (1.8); what follows for r, the cosine of an angle, with 1 - r² written as a sum of areas of triangles and the exact law of r for independent data (1.9); Hölder's inequality, proved through Young's, with Minkowski, Lyapunov and the duality of the norms, which says which is the worst attack on a linear detector (1.10).",
       'Section 2 follows the second exercise on the same datasets as Homework #8. It poses and solves the least squares problem for the parabola (2.2), draws the two parabolas, y on x and x on y, as Homework #8 drew the two lines (2.3), and defines R² for the parabola and lists what changes (2.4). The question of the assignment is answered with a theorem and its proof (2.5): R² = r² exactly when the residuals of the line are uncorrelated with x², with the cases where it happens. The F test, adjusted R² and higher degrees follow (2.6), and then how to compute all this without losing digits, checked in exact arithmetic (2.7). The page ends with the checks, the summary of the tests, the historical context and the conclusions.',
       'All the numbers are computed in the browser from the generator with seed 2026, and the downloadable program prints the same ones. The charts zoom (Ctrl + wheel, or a dragged rectangle; double click for the whole view), and the entries of the legends are buttons that hide the parts of the drawing.',
     ],
@@ -940,6 +1262,233 @@ const en = {
     files: (f) => Object.values(f).map((v) => `${v.path}: ${EN.int(v.connections)} connections, SHA-256 ${v.sha256.slice(0, 16)}...`),
     pending: 'Lilliefors\' p-values are being simulated...',
   },
+  cauchy: {
+    intro: `Part 1.B asks to prove the Cauchy-Schwarz inequality, which is what normalizes r, and optionally its generalization, Hölder's inequality. For vectors x, y of R^n, with the dot product x·y = x_1 y_1 + ... + x_n y_n and the norm ‖x‖ = √(x·x):`,
+    theorem: `Theorem (Cauchy-Schwarz). |x·y| ≤ ‖x‖ ‖y‖, with equality if and only if x and y are linearly dependent, that is if one of them is a multiple of the other.`,
+    proofsIntro: `Three proofs, each with an idea that comes back later: a polynomial of degree two that is never negative, an orthogonal projection, a sum of squares.`,
+    formulas: `Proof 1 (the discriminant, Schwarz's idea). If y = 0 both sides are 0.
+Otherwise, for every real t,
+   q(t) = ‖x - t y‖² = ‖y‖² t² - 2 (x·y) t + ‖x‖² ≥ 0.
+A parabola with a positive coefficient of t² that never goes below zero
+has at most one real root, so its discriminant is not positive:
+   Δ/4 = (x·y)² - ‖x‖² ‖y‖² ≤ 0,   that is   |x·y| ≤ ‖x‖ ‖y‖.
+Equality: Δ = 0, that is q(t*) = ‖x - t* y‖² = 0 for some t*, that is
+x = t* y.
+
+Proof 2 (the projection). With y ≠ 0 let t* = x·y / ‖y‖² and z = x - t* y.
+Then z·y = x·y - t* ‖y‖² = 0: z is orthogonal to y, and x = t* y + z.
+By Pythagoras
+   ‖x‖² = t*² ‖y‖² + ‖z‖² = (x·y)² / ‖y‖² + ‖z‖² ≥ (x·y)² / ‖y‖²,
+which is the inequality; equality holds when z = 0. It is the same t*
+that minimizes q(t): the least squares line through the origin, with y
+as the regressor and x as the response, and ‖z‖² = q(t*) its residual
+sum of squares.
+
+Proof 3 (Lagrange's identity). Expanding the products,
+   ‖x‖² ‖y‖² - (x·y)² = Σ_i Σ_j (x_i² y_j² - x_i y_i x_j y_j)
+                      = ½ Σ_i Σ_j (x_i y_j - x_j y_i)²
+                      = Σ_(i<j) (x_i y_j - x_j y_i)²,
+a sum of squares, hence not negative. It is 0 only if all the minors
+x_i y_j - x_j y_i vanish, that is if x and y are proportional. For n = 2
+there is a single term, (x_1 y_2 - x_2 y_1)²: the area of the
+parallelogram of x and y, squared.`,
+    after: (f) => [
+      `The first two proofs do not look at the coordinates: they only use that x·y is bilinear and symmetric and that x·x ≥ 0. This is why the inequality holds in every space with an inner product, and also with a product that is only positive semidefinite. For square integrable functions it becomes (∫ f g)² ≤ ∫ f² ∫ g², the form of Bunyakovsky and of Schwarz; for random variables with a finite second moment, with the product E[XY], it becomes E[XY]² ≤ E[X²] E[Y²]; applied to X - E[X] and Y - E[Y], with the product Cov(X, Y), it becomes Cov(X, Y)² ≤ Var(X) Var(Y). This last one is the form that normalizes r (1.9).`,
+      `On the data of the page: the logarithms of the bytes sent and received of the ${EN.int(f.n)} connections of NSL-KDD, taken as two vectors x and y with ${EN.int(f.n)} coordinates, have x·y = ${EN.sig(f.dot, 6)} and ‖x‖ ‖y‖ = ${EN.sig(f.normX * f.normY, 6)}: the ratio |x·y|/(‖x‖ ‖y‖) is ${EN.num(f.cosine, 4)}. With the means taken away, the same ratio is r = ${EN.num(f.r, 4)}. Cauchy-Schwarz bounds both; the first is larger because two vectors with all their coordinates non-negative always form an angle of at most 90 degrees, even when the two variables are loosely related.`,
+    ],
+  },
+  tryVectors: {
+    intro: [
+      `Drag the tips of x and of y. The coordinates lie on a grid of quarters, so every product below is exact. The coloured region is the parallelogram of x and y: its area squared is ‖x‖² ‖y‖² - (x·y)², how far the inequality is from equality. The chart below is the parabola q(t) = ‖x - t y‖² of the first proof: it never goes below zero, and it touches zero only when x and y are aligned, that is when the parallelogram becomes flat.`,
+      'From the keyboard, with the drawing selected: the arrows move the chosen tip by a quarter, Page Up and Page Down choose the other vector.',
+    ],
+    canvasLabel: 'Two vectors of the plane to drag: arrows to move the chosen tip, Page Up and Page Down to choose the other vector',
+    names: { x: 'coordinate 1', y: 'coordinate 2' },
+    handle: (id, x, y) => `${id} = (${EN.plain(x)}, ${EN.plain(y)})`,
+    parabolaTitle: 'q(t) = ‖x - t y‖², the parabola of the first proof',
+    readout: (f, x, y) => {
+      if (f.xx === 0) return `x is the zero vector: x·y = 0 = ‖x‖ ‖y‖, equality holds (x = 0 y), and q(t) = ‖y‖² t² touches zero at t = 0.`;
+      const det = x[0] * y[1] - x[1] * y[0];
+      const head = `x·y = ${EN.plain(f.dot)} and ‖x‖ ‖y‖ = ${EN.short(f.product, 5)}`;
+      if (f.gap === 0) return `${head}: x and y are aligned, |x·y| = ‖x‖ ‖y‖ and cos θ = ${EN.num(f.cos, 0)}. The parallelogram is flat and q(t) touches zero at t* = ${EN.short(f.t, 5)}: x = t* y.`;
+      return `${head}: |x·y| < ‖x‖ ‖y‖, and their ratio is cos θ = ${EN.num(f.cos, 4)} (θ = ${EN.num(f.angle, 1)}°). ‖x‖² ‖y‖² - (x·y)² = ${EN.plain(f.xx * f.yy)} - ${EN.plain(f.dot * f.dot)} = ${EN.plain(f.gap)} = (x_1 y_2 - x_2 y_1)² = ${det < 0 ? `(${EN.plain(det)})` : EN.plain(det)}², the area of the parallelogram squared. q(t) has its minimum ‖z‖² = ${EN.short(f.least, 5)} at t* = ${EN.short(f.t, 5)}.`;
+    },
+    reset: 'Back to the starting vectors',
+  },
+  normalization: {
+    intro: `Pearson's coefficient is r = S_xy/√(S_xx S_yy), with S_xy = Σ (x_i - x̄)(y_i - ȳ), S_xx = Σ (x_i - x̄)² and S_yy = Σ (y_i - ȳ)². They are dot products of the centred vectors u = (x_1 - x̄, ..., x_n - x̄) and v = (y_1 - ȳ, ..., y_n - ȳ): S_xy = u·v, S_xx = ‖u‖², S_yy = ‖v‖². So r = u·v/(‖u‖ ‖v‖) is the cosine of the angle between u and v, and Cauchy-Schwarz says exactly that -1 ≤ r ≤ 1. This is the normalization the assignment speaks of: dividing the covariance by the product of the standard deviations brings the number into [-1, 1], and the two ends have a precise meaning.`,
+    formulas: `r = u·v / (‖u‖ ‖v‖) = cos θ,     |r| ≤ 1     (Cauchy-Schwarz for u and v)
+|r| = 1  ⟺  v = t u for some t ≠ 0  ⟺  y_i = ȳ + t (x_i - x̄) for every i:
+           the points lie on a line, increasing if r = 1,
+           decreasing if r = -1
+SSE = Σ (y_i - a - b x_i)² = S_yy (1 - r²) = ‖z‖²,   z = v - t* u
+           (proof 2): 1 - r² is the part of ‖v‖² that the projection
+           on u does not explain
+In the population: Cov(X, Y)² ≤ Var(X) Var(Y), so |ρ| ≤ 1.`,
+    triangles: `The case of equality is the point: r = ±1 does not mean "very correlated", it means that the points lie exactly on a line. And Lagrange's identity says more: it says how far from equality we are, as a sum of terms with a geometric meaning.`,
+    trianglesFormulas: `Lagrange on the centred vectors:
+   S_xx S_yy - S_xy²
+      = Σ_(i<j) ((x_i - x̄)(y_j - ȳ) - (x_j - x̄)(y_i - ȳ))²
+      = Σ_(i<j) (2 A_Gij)²,
+   with A_Gij the area of the triangle whose corners are the centroid
+   G = (x̄, ȳ) and the points i and j.
+Cauchy-Binet on the matrix M = [1, x, y] with n rows:
+   det(M'M) = n (S_xx S_yy - S_xy²) = Σ_(i<j<k) det(M_ijk)²
+            = Σ_(i<j<k) (2 A_ijk)²,
+   with A_ijk the area of the triangle of the points i, j, k
+   (M_ijk: the rows i, j, k of M).
+Hence
+   1 - r² = Σ_(i<j<k) (2 A_ijk)² / (n S_xx S_yy)
+          = Σ_(i<j) (2 A_Gij)² / (S_xx S_yy):
+r = ±1 exactly when every triangle is flat.`,
+    anscombe: `Anscombe's quartet is built on purpose: four sets of 11 points with the same r to the third digit and different shapes. The areas of their 165 triangles are different, but the sum of the squares is almost the same in the four sets, because r, S_xx and S_yy are; and the Cauchy-Binet identity holds digit by digit, checked in exact arithmetic on the decimal digits of the data.`,
+    tableTitle: "Anscombe's quartet in triangles",
+    cols: { set: 'Set', r: 'r', oneMinus: '1 - r²', sum: 'Σ (2A)²', denominator: 'n S_xx S_yy', ratio: 'Σ (2A)² / (n S_xx S_yy)', exact: 'Exact' },
+    exact: (a, b) => `${a ? 'yes' : 'no'}, ${b ? 'yes' : 'no'}`,
+    tableNote: `Σ (2A)²: the sum of the squares of twice the areas of the 165 triangles of the points taken three at a time; exact: the two identities (Cauchy-Binet, and Lagrange with the centroid) checked on whole numbers, with the decimal digits of the data.`,
+    lawIntro: `What a value of r means depends on n. If X and Y are normal and independent, r has an exact law (Fisher, 1915), the same that lies behind the test of r = 0:`,
+    lawFormulas: `f_n(r) = (1 - r²)^((n - 4)/2) / B(1/2, (n - 2)/2),     -1 < r < 1
+equivalently  (1 + r)/2 ~ Beta(n/2 - 1, n/2 - 1),
+or            t = r √(n - 2) / √(1 - r²) ~ Student's t
+              with n - 2 degrees of freedom;
+E[r] = 0,   Var(r) = 1/(n - 1).
+For n = 4 the density is constant, 1/2: r is uniform on (-1, 1).`,
+    lawWhy: `The case n = 4 has a geometric reason. Once centred, u and v lie in the subspace of dimension n - 1 orthogonal to (1, ..., 1), and if Y is normal with constant variance the direction of v is uniform on the sphere of that subspace, independent of u. Then r is the cosine between a fixed direction and a uniform one, that is a coordinate of a uniform point on the sphere; for n = 4 the sphere is that of R³, and by Archimedes' hat-box theorem (the area of a band of the sphere between two parallel planes depends only on their distance) that coordinate is uniform on (-1, 1). With more points the sphere has more dimensions and the law narrows around 0.`,
+    sizeLabel: 'Number of pairs n',
+    chartTitle: (n, R) => `r of n = ${n} independent pairs, ${EN.int(R)} repetitions, against the exact law`,
+    chartNote: (R) => `Every repetition draws n pairs of independent normals from the stream 'null-r' of the generator (first the n x, then the n y) and computes their r; the KS test compares the ${EN.int(R)} values with the exact distribution function.`,
+    readout: (law) => `n = ${law.n}: the mean of the ${EN.int(law.R)} values of r is ${EN.num(law.mean, 4)} (0 in theory), their variance ${EN.num(law.variance, 4)} against 1/(n - 1) = ${EN.num(law.theoryVariance, 4)}; the KS distance from the exact law is D = ${EN.num(law.ks.D, 4)}, p = ${EN.p(law.ks.p, law.ks.log10p)}.`,
+    after: (p4, p30) => `The same law, read on another scale, is that of the t statistic of the test of independence of Homework #8 and of 1.6. And it says that the same r means different things: |r| ≥ 0.5 happens with probability ${EN.num(p4, 4)} with 4 independent pairs, and with probability ${EN.num(p30, 4)} with 30.`,
+  },
+  tryTriangles: {
+    intro: [
+      `The page opens on the points of Anscombe's set I. Drag them: a click on an empty place adds a point, a double click removes it (from ${LIMITS.points[0]} to ${EDITOR_MAX} points). The triangles that the points form three at a time are drawn so transparent that the colour darkens only where many overlap; the sum of the squares of their areas, doubled and divided by n S_xx S_yy, is 1 - r². Put the points on a line and the triangles vanish: r becomes ±1. With "the centroid" the triangles are those that every pair of points forms with G, and the sum is divided by S_xx S_yy.`,
+      `Beyond ${TRIANGLES_EXACT_MAX} points the drawing shows the 2,300 largest triangles and the exact check stops; the sum still runs over all of them.`,
+    ],
+    canvasLabel: 'The points of the triangles, to drag: arrows to move the chosen point, Page Up and Page Down to choose another, + to add one, Delete to remove it',
+    point: (i, x, y) => `Point ${i + 1}: (${EN.plain(x)}, ${EN.plain(y)})`,
+    modeLabel: 'Triangles',
+    modes: { triples: 'of the points three at a time (Cauchy-Binet)', centroid: 'with the centroid (Lagrange)' },
+    summary: (t) => {
+      if (!t) return `At least ${LIMITS.points[0]} points are needed.`;
+      if (t.constant) return 'One of the two coordinates has a single value: r does not exist.';
+      const what = t.centroid ? `The ${EN.int(t.count)} triangles with the centroid have Σ (2A)² = ${EN.sig(t.sum, 7)}; divided by S_xx S_yy = ${EN.sig(t.denominator, 7)}` : `The ${EN.int(t.count)} triangles have Σ (2A)² = ${EN.sig(t.sum, 7)}; divided by n S_xx S_yy = ${EN.sig(t.denominator, 7)}`;
+      const exact = t.exact === null ? `the exact check is made up to ${TRIANGLES_EXACT_MAX} points` : `in exact arithmetic the identity ${t.exact ? 'holds' : 'fails'}`;
+      return `n = ${EN.int(t.n)}: r = ${EN.num(t.r, 6)}, 1 - r² = ${EN.num(t.oneMinus, 6)}. ${what} it gives ${EN.num(t.ratio, 6)}, the same number; the largest triangle alone makes ${EN.pct(t.largestShare)} of it. ${exact[0].toUpperCase()}${exact.slice(1)}.`;
+    },
+    reset: "Back to Anscombe's set I",
+  },
+  holder: {
+    intro: `Cauchy-Schwarz measures x and y with the same norm, the Euclidean one. Hölder measures them with two different norms, as long as they are conjugate: for 1 ≤ p ≤ ∞ and q with 1/p + 1/q = 1 (q = ∞ if p = 1, and the other way round),`,
+    formulas: `‖x‖_p = (|x_1|^p + ... + |x_n|^p)^(1/p),     ‖x‖_∞ = max |x_i|,
+|x·y| ≤ Σ |x_i y_i| ≤ ‖x‖_p ‖y‖_q          (Rogers, 1888; Hölder, 1889).
+p = q = 2 is Cauchy-Schwarz; p = 1, q = ∞ says
+|Σ x_i y_i| ≤ max |y_i| · Σ |x_i|.`,
+    youngIntro: `The proof goes through an inequality between two numbers, Young's:`,
+    youngFormulas: `For a, b ≥ 0 and 1 < p < ∞:   a b ≤ a^p/p + b^q/q,
+equal if and only if a^p = b^q, that is b = a^(p-1).
+First proof (the concavity of the logarithm). For a, b > 0,
+   log(a^p/p + b^q/q) ≥ (1/p) log a^p + (1/q) log b^q = log(a b):
+   Jensen's inequality for the logarithm, which is concave, with the
+   weights 1/p and 1/q, equal only if a^p = b^q (the logarithm is
+   strictly concave).
+Second proof (the areas). The curve s = t^(p-1) and its inverse
+   t = s^(q-1) ((p - 1)(q - 1) = 1) separate two regions:
+   the one under the curve up to a has area ∫_0^a t^(p-1) dt = a^p/p,
+   the one at its left up to b has area ∫_0^b s^(q-1) ds = b^q/q.
+   Together they cover the rectangle [0, a] x [0, b], of area a b, with
+   a leftover that vanishes only if the corner (a, b) lies on the curve.`,
+    proofIntro: `From Young to Hölder a normalization is enough, and the case of equality says which vector makes the inequality an equality:`,
+    proofFormulas: `If x = 0 or y = 0 there is nothing to prove. Otherwise apply Young to
+a = |x_i| / ‖x‖_p and b = |y_i| / ‖y‖_q and sum over i:
+   Σ |x_i y_i| / (‖x‖_p ‖y‖_q)
+      ≤ (1/p) Σ |x_i|^p / ‖x‖_p^p + (1/q) Σ |y_i|^q / ‖y‖_q^q
+      = 1/p + 1/q = 1.
+Equality: every Young is an equality,
+   |y_i|^q / ‖y‖_q^q = |x_i|^p / ‖x‖_p^p,
+that is |y_i| is proportional to |x_i|^(p-1); and |x·y| = Σ |x_i y_i|
+needs the signs of x_i y_i all equal. The vector of the equality with
+‖y*‖_q = 1 is the dual of x:
+   y*_i = sign(x_i) |x_i|^(p-1) / ‖x‖_p^(p-1),     x·y* = ‖x‖_p,
+so ‖x‖_p = max { x·y : ‖y‖_q ≤ 1 }: the norm of ℓ^p is the dual norm of
+that of ℓ^q. (p = 1: y* = sign(x); p = ∞: y* = sign(x_k) e_k, with k the
+largest coordinate in absolute value.)`,
+    consequencesIntro: `Three consequences, all used further on:`,
+    consequences: `Minkowski, the triangle inequality of ‖·‖_p (this is why it is a norm):
+   ‖x + y‖_p = max_(‖z‖_q ≤ 1) (x + y)·z
+             ≤ max_z x·z + max_z y·z = ‖x‖_p + ‖y‖_p.
+The comparison of the norms, for 1 ≤ p ≤ r ≤ ∞ in R^n:
+   ‖x‖_r ≤ ‖x‖_p ≤ n^(1/p - 1/r) ‖x‖_r
+   (the second is Hölder for |x|^p and 1, with the exponent r/p).
+Lyapunov, the moments: for 0 < p < r, with the power means
+   M_p = (Σ |x_i|^p / n)^(1/p),   M_p ≤ M_r,
+   and for a random variable (E|X|^p)^(1/p) ≤ (E|X|^r)^(1/r):
+   Hölder with the exponents r/p and r/(r - p) applied to |X|^p and 1.
+Log-convexity: log ‖x‖_(1/θ) is convex in θ in [0, 1] (Hölder again),
+   so the ratio |x·y| / (‖x‖_p ‖y‖_q), read at θ = 1/p, is log-concave:
+   it has a single peak.`,
+    meansText: (c) => `The power means grow with p, and the chart shows them divided by the largest value M_∞ for four columns of NSL-KDD (bytes and durations in logarithms). A column concentrated on a few large values starts low and rises late: the duration, zero in ${EN.pct(c[0].zeros)} of the connections, has M_1 at ${EN.pct(c[0].ratios[8])} of its maximum; same_srv_rate, almost always close to its maximum 1, starts from ${EN.pct(c[3].ratios[8])}. No curve goes down: that is Lyapunov.`,
+    meansTitle: 'The power means M_p / M_∞ of four columns of NSL-KDD',
+    meansTableTitle: 'The power means, in the values of the columns',
+    meansCols: { column: 'Column', m1: 'M_1', m2: 'M_2', m4: 'M_4', m16: 'M_16', max: 'M_∞ (largest)', zeros: 'Zeros' },
+    column: (c) => (['duration', 'src_bytes', 'dst_bytes'].includes(c) ? `log10(1 + ${c})` : c),
+    ratioText: (rows, p0) => `The next chart shows the ratio |x·y|/(‖x‖_p ‖y‖_q) for the two vectors of 1.8 (the logarithms of the bytes sent and received) as a function of θ = 1/p. It stays below 1 for every p, as Hölder says, and it has a single peak: at θ = 1/2 (p = q = 2) it is ${EN.num(rows[2].ratio, 4)}, the Cauchy-Schwarz ratio of 1.8; at the ends, p = ∞ and p = 1, it drops to ${EN.num(rows[5].ratio, 4)} and ${EN.num(rows[0].ratio, 4)}. The dashed curve uses, instead of y, the partner of x for p0, y = |x|^(p0 - 1): for that pair Hölder with p = p0 is an equality, and the curve touches 1 exactly at θ = 1/p0 (p0 = ${p0} as the page opens). Drag the line to change p0.`,
+    ratioTitle: (p0) => `Hölder's ratio against θ = 1/p, for the bytes of NSL-KDD and for the partner of p0 = ${EN.plain(p0)}`,
+    tableTitle: 'Hölder and Minkowski on the bytes of NSL-KDD',
+    cols: { p: 'p', q: 'q', normX: '‖x‖_p', normY: '‖y‖_q', dot: '|x·y|', ratio: 'Ratio', sum: '‖x + y‖_p', bound: '‖x‖_p + ‖y‖_p' },
+    tableNote: `One row for every p: the two sides of Hölder and their ratio, and the two sides of Minkowski. The pointer on a row shows its point on the chart, and the other way round.`,
+    security: (f) => [
+      `In security the duality of Hölder answers a precise question. A linear detector gives a connection z the score s(z) = b + w·z and raises the alarm when s(z) > 0. An attacker can change their connection by a small δ in some norm, ‖δ‖_p ≤ ε. How much can they lower the score? By Hölder w·δ ≥ -‖w‖_q ‖δ‖_p ≥ -ε ‖w‖_q, and the case of equality says which move is the best: δ* = -ε y*, with y* the dual of w for the norm q. So the attack succeeds if and only if s(z) ≤ ε ‖w‖_q, and the ℓ^p distance of the connection from the threshold is s(z)/‖w‖_q. With p = ∞ (every coordinate changes by at most ε) the move is δ* = -ε sign(w): the "fast gradient sign method" of Goodfellow, Shlens and Szegedy (2015), exact for a linear model; with p = 1 it is best to move only the coordinate with the largest weight in absolute value.`,
+      `On the data: a least squares linear detector on the standardized columns of NSL-KDD (bytes and durations in logarithms, the alarm when the fitted value exceeds 1/2) recognizes ${EN.int(f.detectors.pair.detected)} attacks out of ${EN.int(f.detectors.pair.attacks)} with ${EN.int(f.detectors.pair.falseAlarms)} false alarms using two columns, and ${EN.int(f.detectors.full.detected)} with ${EN.int(f.detectors.full.falseAlarms)} using all fourteen. With fourteen columns ‖w‖_1 = ${EN.num(f.full[0].normW, 3)} is much larger than ‖w‖_2 = ${EN.num(f.full[1].normW, 3)}: with ε = 0.5 standard deviations per column, the attack in the ∞ norm lets ${EN.pct(f.full[0].half)} of the detected attacks through, the one in the 2 norm ${EN.pct(f.full[1].half)}. This is the linear explanation of Goodfellow and colleagues: in many dimensions many small changes, each below ε, add up along w.`,
+      `A limit to state: the space is that of the standardized features, not that of the connections. Not every z is a possible connection (bytes do not go below zero, a count is a whole number) and a real attack must remain an attack: the inequality gives the worst case for the detector, not an attack ready to use.`,
+    ],
+  },
+  tryYoung: {
+    intro: [
+      `The slider chooses p, and q = p/(p - 1), for both drawings. On the left, Young: drag the corner (a, b) of the rectangle. The two coloured areas, a^p/p under the curve and b^q/q at its left, always cover it; the leftover that sticks out of the rectangle vanishes when the corner touches the curve s = t^(p-1), where it snaps.`,
+      `On the right, the unit spheres of ℓ^p (solid) and of ℓ^q (dashed): x moves on the first, y on the second, and x·y never exceeds ‖x‖_p ‖y‖_q = 1. The point y* is the dual of x: there equality holds, y snaps to it, and the line y*·z = 1 touches the ball of ℓ^p exactly at x, leaving all of it on one side. With p = 2 the two spheres coincide and y* is x itself; with p = 1 and p = ∞ they become a diamond and a square.`,
+      'From the keyboard, with a drawing selected: the arrows move the chosen point, Page Up and Page Down choose another.',
+    ],
+    pLabel: (p, q) => `p = ${p === Infinity ? '∞' : EN.plain(p)}, q = ${q === Infinity ? '∞' : EN.short(q, 4)}`,
+    youngTitle: 'Young: a b ≤ a^p/p + b^q/q',
+    ballsTitle: 'The unit spheres of ℓ^p and of ℓ^q',
+    youngLabel: "Young's rectangle: drag the corner (a, b), or use the arrows",
+    ballsLabel: 'The spheres of ℓ^p and of ℓ^q: drag x and y, arrows to move the chosen point, Page Up and Page Down to choose another',
+    corner: (a, b) => `Corner (a, b) = (${EN.short(a, 4)}, ${EN.short(b, 4)})`,
+    point: (id, v) => `${id} = (${EN.num(v[0], 3)}, ${EN.num(v[1], 3)})`,
+    youngReadout: (y) => {
+      if (y.p === 1) return `With p = 1 the curve is the line s = 1 and q = ∞: a b ≤ a as long as b ≤ 1. Here a b = ${EN.short(y.product, 4)} ≤ a = ${EN.short(y.a, 4)}, with equality for b = 1.`;
+      if (y.p === Infinity) return `With p = ∞ the curve is the line t = 1 and q = 1: a b ≤ b as long as a ≤ 1. Here a b = ${EN.short(y.product, 4)} ≤ b = ${EN.short(y.b, 4)}, with equality for a = 1.`;
+      const equal = y.gap <= 1e-12 * Math.max(1, y.bound);
+      return `a = ${EN.short(y.a, 4)}, b = ${EN.short(y.b, 4)}: a b = ${EN.short(y.product, 4)} ${equal ? '=' : '<'} a^p/p + b^q/q = ${EN.short(y.left, 4)} + ${EN.short(y.right, 4)} = ${EN.short(y.bound, 4)}${equal ? ': the corner lies on the curve, b = a^(p-1), and this is the equality.' : `; the leftover is ${EN.short(y.gap, 3)}, and it vanishes for b = a^(p-1) = ${EN.short(y.curve, 4)}.`}`;
+    },
+    ballsReadout: (b) => `x = (${EN.num(b.x[0], 3)}, ${EN.num(b.x[1], 3)}) with ‖x‖_p = 1, y = (${EN.num(b.y[0], 3)}, ${EN.num(b.y[1], 3)}) with ‖y‖_q = 1: x·y = ${EN.num(b.dot, 4)} ≤ ‖x‖_p ‖y‖_q = 1. ${b.equal ? 'y is the dual of x: x·y = 1, the equality.' : `The dual of x is y* = (${EN.num(b.star[0], 3)}, ${EN.num(b.star[1], 3)}), with x·y* = 1.`}`,
+  },
+  tryAttack: {
+    intro: [
+      `The plane shows the connections of NSL-KDD on two standardized columns, the bytes received in logarithms and dst_host_srv_count, the normal ones and the attacks, and the threshold of the linear detector built on those two columns: on the side of the connections with few bytes received and few connections to the same service, the alarm goes off. Drag the attacker's connection (the highlighted point), or pick a place with a click. The coloured region around it is the ℓ^p ball of radius ε, the arrow is the worst move δ*, and the band is where the alarms lie that a move of that size undoes.`,
+      `Change the norm: the ball changes shape and the arrow direction, always towards the point of the ball farthest along -w. The chart below counts, for every ε, the share of the detected attacks that the worst move lets through, with the detector on two columns (solid lines) and with the one on fourteen (dashed): the vertical line is the ε of the slider, and it can be dragged too.`,
+      'From the keyboard, with the plane selected: the arrows move the connection.',
+    ],
+    canvasLabel: "The plane of the attack: drag the attacker's connection, or use the arrows",
+    names: { x: 'log10(1 + dst_bytes), standardized', y: 'dst_host_srv_count, standardized' },
+    pLabel: "The attacker's norm",
+    norms: { inf: 'ℓ^∞: every column by at most ε', two: 'ℓ^2: the Euclidean distance', one: 'ℓ^1: the sum of the changes' },
+    epsLabel: (eps) => `ε = ${EN.num(eps, 2)} standard deviations`,
+    handle: (z, s) => `Connection at (${EN.num(z[0], 2)}, ${EN.num(z[1], 2)}): score s = ${EN.num(s, 3)}`,
+    readout: (a, share) => {
+      const norm = a.q === Infinity ? '‖w‖_∞' : `‖w‖_${a.q}`;
+      const head = `Connection at (${EN.num(a.z[0], 2)}, ${EN.num(a.z[1], 2)}): score s = ${EN.num(a.score, 3)}`;
+      if (!a.alarm) return `${head}, below the threshold: no alarm to undo. Move it to the side of the alarms.`;
+      const verdict = a.evades ? 'the alarm is gone' : 'the alarm stays';
+      return `${head}, alarm. With ‖δ‖_${a.p === Infinity ? '∞' : a.p} ≤ ${EN.num(a.eps, 2)} the worst move lowers s by ε ${norm} = ${EN.num(a.drop, 3)}, to ${EN.num(a.after, 3)}: ${verdict}. It takes ε ≥ s/${norm} = ${EN.num(a.distance, 3)}. With this ε the worst move lets ${EN.pct(share)} of the attacks detected by the two-column detector through.`;
+    },
+    chartTitle: 'The share of the detected attacks that the worst move lets through, against ε',
+    tableTitle: 'The norms of the weights and the distances from the threshold',
+    cols: { p: 'Norm', q: 'q', normPair: '‖w‖_q (2 columns)', medianPair: 'Median ε (2 columns)', sharePair: (eps) => `Through with ε = ${EN.num(eps, 2)} (2 columns)`, normFull: '‖w‖_q (14 columns)', medianFull: 'Median ε (14 columns)', shareFull: (eps) => `Through with ε = ${EN.num(eps, 2)} (14 columns)` },
+    tableNote: `‖w‖_q: the dual norm of the weights (q = 1 for p = ∞); median ε: the median of s/‖w‖_q among the detected attacks, the size of the attack that is enough for half of them; through: the share of the detected attacks that a move of size ε brings below the threshold.`,
+    reset: 'Back to the starting connection',
+  },
   parabola: {
     intro: 'The regression exercise of Homework #8 fitted a straight line y = a + b x to a dataset (X, Y) by least squares, and found that r² was both the share of variance explained by the line and the product of the two regression coefficients. Here the line becomes a parabola, y = a + b x + c x²: the same functional with one more coefficient, and a coefficient of determination R² that is no longer the square of a correlation between X and Y.',
   },
@@ -1116,11 +1665,11 @@ const en = {
     note: 'The exact values come from the decimal digits of the data as the program holds them (8.04 is 804/100, not the binary number nearest to it), so they are the exact answers for those data. The logarithms of NSL-KDD are computed by the browser, and Math.log10 may round the last binary digit differently from one engine to another: on those data the last exact digits can change from one browser to another, while the checks, which compare each result with the exact one on the same data, do not.',
   },
   checks: {
-    intro: 'Every number of the page is checked against an independent reference: the laboratory against a Python reading of the original conn.log files; the generator, the paths, the repetitions, the streams of 1.6 and the simulated parabola against an independent port in Python of the same algorithms; the laws against SciPy 1.17.1 and mpmath (Kolmogorov\'s exact law also against Durbin\'s matrix computed again at 40 digits, where SciPy uses an approximation above 140 observations); the tests against SciPy\'s kstest and the formulas written again in NumPy; the parabolas against the normal equations solved on Python\'s exact fractions and NumPy\'s polyfit; the normal equations of 2.7 against the same operations in Python and the condition numbers against numpy.linalg.cond.',
+    intro: 'Every number of the page is checked against an independent reference: the laboratory against a Python reading of the original conn.log files; the generator, the paths, the repetitions, the streams of 1.6, the samples of 1.9 and the simulated parabola against an independent port in Python of the same algorithms; the identities of 1.B against Python\'s exact fractions (Lagrange and Cauchy-Binet), the products, the norms, the power means, the detector and the attack against NumPy, the law of r against SciPy\'s Beta law and Young against mpmath; the laws against SciPy 1.17.1 and mpmath (Kolmogorov\'s exact law also against Durbin\'s matrix computed again at 40 digits, where SciPy uses an approximation above 140 observations); the tests against SciPy\'s kstest and the formulas written again in NumPy; the parabolas against the normal equations solved on Python\'s exact fractions and NumPy\'s polyfit; the normal equations of 2.7 against the same operations in Python and the condition numbers against numpy.linalg.cond.',
     summary: (ok, total) => `${ok} of ${total} checks passed`,
     details: (n) => `The ${n} checks, one by one`,
     cols: { check: 'Check', expected: 'Expected', actual: 'Obtained', result: 'Result' },
-    groups: { data: 'The data', process: 'The process and its simulations', laws: 'The laws', tests: 'The tests', regression: 'The parabola', exact: 'Exact arithmetic', numerics: 'The methods of computation', generator: 'The generator' },
+    groups: { data: 'The data', process: 'The process and its simulations', laws: 'The laws', tests: 'The tests', inequalities: 'The inequalities (1.B)', regression: 'The parabola', exact: 'Exact arithmetic', numerics: 'The methods of computation', generator: 'The generator' },
     ok: 'passed',
     failed: 'failed',
   },
@@ -1145,6 +1694,7 @@ const en = {
       randomThin: { subject: 'Random thinning (1.6)', hypothesis: 'kept gaps ~ Exp(pλ)' },
       regularThin: { subject: 'One every n (1.6)', hypothesis: 'kept gaps ~ Exp(pλ)' },
       lab: (name) => ({ subject: `${name} (1.7)`, hypothesis: 'gaps exponential, rate estimated (Lilliefors)' }),
+      rLaw: (n) => ({ subject: `r of ${n} independent pairs, repetitions (1.9)`, hypothesis: 'r follows the exact law (Fisher, 1915)' }),
       chosenF: (label) => ({ subject: `${label} (2.6)`, hypothesis: 'c = 0: the parabola adds nothing to the line' }),
       F: (name) => ({ subject: `${name} (2.5)`, hypothesis: 'c = 0' }),
     },
@@ -1152,15 +1702,27 @@ const en = {
     pending: 'The rows of the laboratory arrive when Lilliefors\' p-values are simulated.',
   },
   history: {
-    intro: 'The two exercises meet two lines of history: the law of rare events, which became the model of arrivals and of the traffic of networks, and the least squares, which from a line became any polynomial.',
+    intro: "The assignment meets three lines of history: the law of rare events, which became the model of arrivals and of the traffic of networks; the inequalities of Cauchy-Schwarz and Hölder, born for sums and integrals and become the geometry of the spaces of functions; the least squares, which from a line became any polynomial.",
     items: [
+      { year: '1773', title: 'Lagrange: an identity on pyramids', text: 'Studying triangular pyramids, Lagrange writes the identity (a² + b² + c²)(x² + y² + z²) - (ax + by + cz)² = (ay - bx)² + (bz - cy)² + (cx - az)²: the third proof of 1.8, in three dimensions.' },
       { year: '1805-1809', title: 'Legendre and Gauss: least squares', text: 'Legendre publishes the method of least squares in 1805 to fit the orbits of comets; Gauss justifies it in 1809 with the normal law of the errors. The normal equations are theirs.' },
+      { year: '1812', title: 'Binet and Cauchy: the product of determinants', text: 'On 30 November 1812 Binet and Cauchy present to the Institut de France, each on his own, the theorem on the determinant of a product of matrices: the Cauchy-Binet formula, which in 1.9 writes 1 - r² as a sum of areas of triangles.' },
       { year: '1815', title: 'Gergonne: polynomials and their design', text: 'Gergonne studies least squares with polynomials and how to choose the points where to measure: the first paper on the design of experiments for polynomial regression.' },
+      { year: '1821', title: 'Cauchy: the inequality for sums', text: 'In Note II of his "Cours d\'analyse" Cauchy proves |Σ a_i b_i| ≤ √(Σ a_i²) √(Σ b_i²) for finite sums, with Lagrange\'s identity.' },
       { year: '1837', title: 'Poisson: the law of rare events', text: 'In his "Recherches sur la probabilité des jugements" Poisson obtains the law that bears his name as the limit of the binomial with many trials and a small probability: the limit of "Try it: building the process".' },
+      { year: '1859', title: 'Bunyakovsky: the integrals', text: 'Bunyakovsky proves the form for integrals, (∫ f g)² ≤ ∫ f² ∫ g², in a memoir of the Academy of Sciences of Saint Petersburg: in Russia and elsewhere the inequality bears his name too.' },
+      { year: '1885-1888', title: 'Schwarz: the discriminant', text: 'In a paper on surfaces of least area, written for the seventieth birthday of Weierstrass and printed in the acts of the Finnish Society of Sciences, Schwarz finds the form for double integrals again, with the proof of the discriminant, the first of 1.8.' },
+      { year: '1888-1889', title: 'Rogers and Hölder', text: 'Rogers publishes the inequality with conjugate exponents in 1888, in the Messenger of Mathematics; Hölder finds it again a year later in the Göttinger Nachrichten, from an inequality for convex functions that anticipates Jensen\'s, and cites Rogers. The name that stayed is Hölder\'s.' },
+      { year: '1896', title: 'Minkowski: the geometry of numbers', text: 'In the "Geometrie der Zahlen" Minkowski studies convex bodies and the distances they define; the triangle inequality of ‖·‖_p, which makes it a norm, bears his name.' },
       { year: '1898', title: 'Bortkiewicz: the horse kicks', text: 'Bortkiewicz fits the deaths by horse kicks in the corps of the Prussian army over twenty years with the Poisson law: the "law of small numbers", the first data that follow it.' },
       { year: '1900', title: 'Pearson: the χ² test', text: 'Karl Pearson introduces the χ² test of goodness of fit, used here on the counts N(T).' },
+      { year: '1901', title: 'Lyapunov: the moments', text: 'In his proof of the central limit theorem Lyapunov uses the inequality between moments, (E|X|^p)^(1/p) ≤ (E|X|^r)^(1/r) for p < r: the power means of 1.10.' },
       { year: '1903-1909', title: 'Lundberg and Erlang: the process in time', text: 'Lundberg models the claims of an insurer as a Poisson process in time (1903); Erlang, an engineer of the Copenhagen Telephone Company, the calls reaching an exchange (1909). The Gamma law of the arrival times with whole shape is named after him.' },
+      { year: '1908', title: 'Student: the law of r guessed', text: 'In "The probable error of a correlation coefficient" Student studies r in small samples, also drawing them by hand from real data, and guesses its density when the true correlation is zero, proportional to (1 - r²)^((n - 4)/2): the one of 1.9.' },
       { year: '1910', title: 'Rutherford and Geiger: the α particles', text: 'The counts of the α particles emitted by polonium in intervals of 7.5 seconds follow the Poisson law: physics finds the process in nature.' },
+      { year: '1910', title: 'Riesz: the L^p spaces', text: 'Riesz introduces the spaces of the functions with |f|^p integrable, writes Hölder with 1/p + 1/q = 1 and shows that the continuous linear functionals on L^p are represented by the functions of L^q: the duality that in 1.10 finds the worst attack.' },
+      { year: '1912', title: 'W. H. Young: the inequality of products', text: 'In a note to the Royal Society on Fourier series William Henry Young proves a b ≤ ∫_0^a φ + ∫_0^b φ^(-1) for an increasing function φ: with φ(t) = t^(p-1) it is the Young inequality of 1.10, with the areas of "Try it: Young and the ℓ^p balls".' },
+      { year: '1915', title: 'Fisher: the exact law of r', text: 'With a geometric argument in the space of n dimensions Fisher obtains the law of r for every true correlation ρ; with ρ = 0 it is the one Student guessed, put to the test in 1.9.' },
       { year: '1921-1930', title: 'Wright and Ezekiel: R² and its correction', text: 'Sewall Wright calls the square of the correlation the "coefficient of determination" (1921); Ezekiel (1930) introduces the adjustment for the degrees of freedom that bears his name.' },
       { year: '1925-1934', title: 'Fisher and Snedecor: the F law', text: 'Fisher\'s analysis of variance compares the reductions of the sum of squares; Snedecor tabulates the law and calls it F after Fisher (1934). The test of c = 0 is one of its simplest cases.' },
       { year: '1933', title: 'Kolmogorov and Smirnov', text: 'Kolmogorov finds the limit law of the largest distance between the empirical and the true distribution function; Smirnov (1939) extends it. Durbin (1973) gives the exact law for every n, computed here as Marsaglia, Tsang and Wang wrote it (2003).' },
@@ -1168,13 +1730,15 @@ const en = {
       { year: '1957-1965', title: 'Forsythe and Golub: computing it right', text: 'Forsythe fits polynomials with orthogonal polynomials generated by a recurrence (1957); Golub solves least squares with Householder\'s QR (1965). The normal equations stop being the way to compute.' },
       { year: '1967-1969', title: 'Lilliefors: estimated parameters', text: 'Lilliefors shows that the KS test with parameters estimated from the data needs its own law, and tabulates it by simulation, for the normal law (1967) and for the exponential (1969): the p-values of 1.7.' },
       { year: '1995', title: 'Paxson and Floyd: the failure of Poisson modelling', text: '"Wide area traffic: the failure of Poisson modeling": the arrivals of user sessions are close to Poisson, the connections and packets inside them come in bursts at many time scales. Since then a test of the gaps is a test of the nature of the traffic.' },
+      { year: '2015', title: 'Goodfellow, Shlens and Szegedy: adversarial examples', text: '"Explaining and harnessing adversarial examples": the fragility of neural networks to small changes of the input is explained by their nearly linear behaviour, and the move -ε sign(w), the "fast gradient sign method", is the case p = ∞ of Hölder\'s duality.' },
     ],
-    after: 'In security the Poisson process is the null hypothesis of every detector of rates: an alarm on the number of failed logins, a threshold on the connections per second, a test of the regularity of a scanner. The parabola is the first step beyond the line in modelling a relation between two measures of the traffic: what it adds can be tested, and its R² read for what it is.',
+    after: 'In security the Poisson process is the null hypothesis of every detector of rates: an alarm on the number of failed logins, a threshold on the connections per second, a test of the regularity of a scanner. The parabola is the first step beyond the line in modelling a relation between two measures of the traffic: what it adds can be tested, and its R² read for what it is. And Hölder\'s duality measures attacks: how far an adversary with a budget ε in a norm can move the score of a linear model is ε times the dual norm of the weights, and for a linear model being robust means keeping that norm small.',
   },
   conclusion: {
     paras: (f) => [
       `Exercise 1. The Poisson process was simulated in three ways that follow its three definitions, and their counts and gaps cannot be told apart (the χ² of their counts gives p = ${listOf(f.methods.map((m) => EN.p(m.fit.p, m.fit.log10p)), 'and')}). In the path of the page the ${EN.int(f.path.n)} gaps have mean ${EN.num(f.path.mean, 4)} against 1/λ = ${EN.num(1 / f.lambda, 4)} and coefficient of variation ${EN.num(f.path.cv, 3)}; the KS test against Exp(λ) gives p = ${EN.p(f.path.ks.p, f.path.ks.log10p)}. The arrival times of ${EN.int(f.R)} repetitions follow Gamma(k, λ) for every k (Bonferroni p = ${EN.p(f.bonferroni)}), the counts follow Poisson(λT) with index of dispersion ${EN.num(f.dispersion, 3)}. Each theoretical law was proved: the gaps from the independence of the increments, the arrival times in three ways, the counts by duality, the uniform arrivals from the joint density.`,
       `Superposition and thinning keep the process Poisson, provided that the thinning is random: one packet every ${EN.int(f.every)} gives gaps with coefficient of variation ${EN.num(f.cvRegular, 3)} and counts correlated ${EN.num(f.corrRegular, 3)}. The real arrivals of the laboratory are not Poisson, for reasons that can be read in the data: the benign hosts by their pauses and timeouts (coefficient of variation up to ${EN.num(f.lab.cvMax, 2)}), the scanner by its bursts with -T4 (${EN.num(f.lab.t4.cv, 2)}) and by its clock with -T1 (${EN.num(f.lab.t1.cv, 2)}). Merged, the twenty hosts come close to Poisson while all are active (${EN.num(f.lab.active.cv, 3)}), as Palm and Khintchine predict, and move away from it when they end one after another. A test of the gaps tells a stealthy scanner from random traffic of the same rate.`,
+      `Exercise 1.B. The Cauchy-Schwarz inequality was proved in three ways, with the case of equality: the discriminant of ‖x - t y‖², the orthogonal projection and Lagrange's identity. On the centred vectors it says that r is the cosine of an angle, so it lies in [-1, 1] and it is ±1 only for aligned points; with the Cauchy-Binet identity, 1 - r² is the sum of the squares of the areas of the triangles of the points divided by n S_xx S_yy, checked in exact arithmetic on the four sets of Anscombe. The exact law of r for independent pairs, uniform for n = 4, stands the KS test (${EN.int(f.rLaw.R)} repetitions, p = ${EN.p(f.rLaw.ks.p, f.rLaw.ks.log10p)}). Hölder's inequality was proved through Young's, with the dual vector of the case of equality, Minkowski, Lyapunov and the comparison of the norms. The duality gives the worst attack on a linear detector${f.inequality ? `: with the fourteen columns of NSL-KDD and ε = 0.5 standard deviations the move in the ∞ norm lets ${EN.pct(f.inequality.full[0].half)} of the detected attacks through, the one in the 2 norm ${EN.pct(f.inequality.full[1].half)}` : ''}.`,
       `Exercise 2. On ${f.label}, the line explains r² = ${EN.num(f.r2, 4)} of the variance, the parabola R² = ${EN.num(f.R2, 4)}${f.pF !== null ? `, and the F test of c = 0 gives p = ${EN.p(f.pF, f.log10pF)}` : ''}. R² of the parabola is a squared correlation, but between y and the fitted values, not between y and x: it is never smaller than r², it is not symmetric in X and Y, and it equals r² exactly when the residuals of the line are uncorrelated with x², by the identity R² = r² + (1 - r²)ρ², checked in exact arithmetic on every dataset of the page. Computed through the normal equations it loses its digits as soon as x moves away from 0; QR on the centred x keeps all of them.`,
       `All ${f.checks} checks agree with SciPy, mpmath, NumPy, Python's exact fractions and an independent port of the generator.`,
     ],
@@ -1226,6 +1790,40 @@ const en = {
     r2: 'r² of the line',
     adjR2: 'adjusted R²',
     polynomial: 'polynomial of least squares',
+    vectorX: 'vector x',
+    vectorY: 'vector y',
+    projection: 'projection t* y',
+    residualZ: 'z = x - t* y, orthogonal to y',
+    span: 'line of y',
+    parallelogram: 'parallelogram of x and y',
+    angle: 'angle θ',
+    qCurve: 'q(t) = ‖x - t y‖²',
+    qMinimum: 'minimum ‖z‖² at t*',
+    qStart: 'q(0) = ‖x‖²',
+    rBars: (n) => `r of ${n} pairs (density)`,
+    rDensity: (n) => `exact density of r, n = ${n}`,
+    rNormal: (n) => `normal N(0, 1/${n - 1})`,
+    triangles: 'triangles',
+    largest: 'largest triangle',
+    meanColumn: (c) => (['duration', 'src_bytes', 'dst_bytes'].includes(c) ? `log10(1 + ${c})` : c),
+    holderPair: 'bytes sent and received (log)',
+    holderPartner: 'x and the partner |x|^(p0 - 1)',
+    holderBound: "Hölder's bound 1",
+    youngCurve: 'curve s = t^(p-1)',
+    youngLeft: 'a^p/p, under the curve',
+    youngRight: 'b^q/q, left of the curve',
+    youngRectangle: 'rectangle a b',
+    ballP: 'unit sphere of ℓ^p',
+    ballQ: 'unit sphere of ℓ^q',
+    dual: 'dual y* and line y*·z = 1',
+    normalRecords: 'normal connections',
+    attackRecords: 'attacks',
+    boundary: 'threshold s(z) = 0',
+    strip: 'alarms undone by a move of size ε',
+    ball: 'ℓ^p ball of radius ε',
+    move: 'worst move δ*',
+    evasionPair: (p) => `p = ${p === Infinity ? '∞' : p}, 2 columns`,
+    evasionFull: (p) => `p = ${p === Infinity ? '∞' : p}, 14 columns`,
   },
   tips: {
     arrival: (i, t, gap) => `Arrival ${EN.int(i)} at t = ${EN.num(t, 3)} s, ${EN.num(gap, 3)} s after the one before`,
@@ -1244,16 +1842,30 @@ const en = {
     residual: (line, xName, x, e, w) => `${line ? 'Line' : 'Parabola'}: ${xName} = ${EN.sig(x, 5)}, residual ${EN.sig(e, 4)}${w > 1 ? ` (${EN.int(w)} points)` : ''}`,
     equalityAt: (c, R2, r2) => `c = ${EN.num(c, 1)}${R2 !== null ? `: R² = ${EN.num(R2, 4)}` : ''}${r2 !== null ? `, r² = ${EN.num(r2, 4)}` : ''}`,
     degree: (d, r2, adj) => `Degree ${d}${r2 !== null ? `: R² = ${EN.num(r2, 5)}` : ''}${adj !== null && Number.isFinite(adj) ? `, adjusted ${EN.num(adj, 5)}` : ''}`,
+    qStart: (xx) => `t = 0: q(0) = ‖x‖² = ${EN.sig(xx, 5)}`,
+    qMinimum: (t, least) => `Minimum at t* = ${EN.sig(t, 5)}: q(t*) = ‖z‖² = ${EN.sig(least, 5)}`,
+    qAt: (t, q) => `t = ${EN.sig(t, 4)}: q(t) = ${EN.sig(q, 4)}`,
+    meanPart: (name, ratio) => `${name} ${EN.num(ratio, 3)}`,
+    means: (p, parts) => `p = ${EN.short(p, 4)}, M_p / M_∞: ${parts.join('; ')}`,
+    holderAt: (theta, p, data, partner, p0) => {
+      const parts = [];
+      if (data !== null) parts.push(`bytes ${EN.num(data, 4)}`);
+      if (partner !== null) parts.push(`partner (p0 = ${EN.plain(p0)}) ${EN.num(partner, 4)}`);
+      return `θ = ${EN.num(theta, 3)}, p = ${p === Infinity ? '∞' : EN.short(p, 4)}${parts.length ? `: ${parts.join('; ')}` : ''}`;
+    },
+    evasionPart: (p, full, share) => `p = ${p === Infinity ? '∞' : p}, ${full ? 14 : 2} columns: ${EN.pct(share)}`,
+    evasion: (eps, parts) => `ε = ${EN.num(eps, 2)}: ${parts.join('; ')}`,
+    record: (isAttack, weight, z, score) => `${weight > 1 ? `${EN.int(weight)} ${isAttack ? 'attacks' : 'normal connections'}` : isAttack ? 'An attack' : 'A normal connection'} at (${EN.num(z[0], 2)}, ${EN.num(z[1], 2)}): score s = ${EN.num(score, 3)}, ${score > 0 ? 'alarm' : 'no alarm'}`,
   },
   download: {
     title: 'Download the code',
-    text: 'The complete program in HTML, CSS and JavaScript, with no dependencies, in Italian and English, with the arrivals of the laboratory and the data of NSL-KDD, Anscombe and Galton inside: after extracting the archive it opens with a double click on index.html, even offline. With node homework9.js it prints the process (path, gaps, arrival times, counts, the laboratory), the parabola (R², r², the F test, the exact check) and the checks in the terminal; --lambda, --T, --R, --k, --seed, --data, --file (any CSV), --x, --y, --class, --log, --n, --c, --sigma and --shift change the parameters.',
+    text: 'The complete program in HTML, CSS and JavaScript, with no dependencies, in Italian and English, with the arrivals of the laboratory and the data of NSL-KDD, Anscombe and Galton inside: after extracting the archive it opens with a double click on index.html, even offline. With node homework9.js it prints the process (path, gaps, arrival times, counts, the laboratory), the inequalities of 1.B (Cauchy-Schwarz on the data, Anscombe\'s triangles, the law of r, Hölder, the worst attack), the parabola (R², r², the F test, the exact check) and the checks in the terminal; --lambda, --T, --R, --k, --seed, --data, --file (any CSV), --x, --y, --class, --log, --n, --c, --sigma and --shift change the parameters.',
     contents: 'Contents: index.html, style.css, homework9.js (data, computations, charts and command line), app.js (interface and texts), README.txt.',
     zip: 'Download homework9',
     online: 'Open the program online',
   },
   standalone: {
-    subtitle: 'The Poisson process, simulated in three ways, with the laws of its gaps and of its arrival times proved and tested, and real arrivals from a laboratory; the regression with a parabola, R² and when it equals r².',
+    subtitle: 'The Poisson process, simulated in three ways, with the laws of its gaps and of its arrival times proved and tested, and real arrivals from a laboratory; the inequalities of Cauchy-Schwarz and Hölder, the normalization of r and the worst attack on a linear detector; the regression with a parabola, R² and when it equals r².',
     course: 'Statistics, MSc in Cybersecurity, Sapienza University of Rome',
     online: 'Online version',
   },

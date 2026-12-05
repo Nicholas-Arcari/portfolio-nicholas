@@ -168,18 +168,35 @@ export const HOMEWORK = [
     route: '/statistics/homework-9',
     zip: 'homework9',
     anchors: ['hw9-conclusion'],
-    // 28 grafici del kit e la parabola da trascinare
-    charts: 29,
+    // 33 grafici del kit, la parabola da trascinare e i cinque piani da trascinare della 1.B
+    // (i due vettori, i triangoli, Young, le sfere, l'attacco)
+    charts: 39,
     players: 2,
-    checks: 65,
+    checks: 84,
     steps: [
       { type: 'slider', title: '1.2, l\'intensità', section: 'hw9-simulation' },
       { type: 'slider', title: 'prova dal vivo, l\'intensità', section: 'hw9-try-live', chart: 0 },
       { type: 'box', title: '1.3, gli interarrivi', section: 'hw9-interarrival', chart: 0, tip: true },
       { type: 'choice', title: '1.4, k = 50', section: 'hw9-arrival', button: '^k = 50$' },
+      { type: 'choice', title: '1.9, la legge di r con n = 30', section: 'hw9-normalization', button: '^30$' },
+      { type: 'choice', title: 'prova triangoli, il baricentro', section: 'hw9-try-triangles', button: 'centroid|baricentro' },
+      { type: 'wheel', title: '1.10, le medie di potenza', section: 'hw9-holder', chart: 0, tip: true },
+      { type: 'handle', title: '1.10, il p0 del compagno', section: 'hw9-holder', chart: 1, by: 130 },
+      { type: 'slider', title: 'prova Young, l\'esponente p', section: 'hw9-try-young' },
+      { type: 'choice', title: 'prova attacco, la norma l^2', section: 'hw9-try-attack', button: 'euclidean|euclidea' },
+      { type: 'slider', title: 'prova attacco, epsilon', section: 'hw9-try-attack', chart: 1 },
+      { type: 'handle', title: 'prova attacco, la linea di epsilon', section: 'hw9-try-attack', chart: 1 },
       { type: 'wheel', title: '2.1, NSL-KDD', section: 'hw9-dataset', chart: 0, tip: true },
       { type: 'slider', title: 'prova R² = r², la curvatura', section: 'hw9-try-equality' },
     ],
-    sources: [{ kind: 'drag', title: 'la parabola da trascinare', section: 'hw9-try-parabola', site: 'canvas.hw7-editor', zip: 'canvas.editor', zoomAt: [0.5, 0.5], rows: POINT_ROWS }],
+    // i punti da prendere sono dove li mette la pagina all'apertura: lo zoom si fa su uno di loro
+    sources: [
+      { kind: 'drag', title: 'i due vettori', section: 'hw9-try-vectors', site: 'canvas.hw9-vectors', zip: 'canvas.editor.vectors', zoomAt: [0.6, 0.29], rows: POINT_ROWS },
+      { kind: 'drag', title: 'i punti dei triangoli', section: 'hw9-try-triangles', site: 'canvas.hw9-triangles', zip: 'canvas.editor.triangles', zoomAt: [0.59, 0.43], rows: POINT_ROWS },
+      { kind: 'drag', title: 'l\'angolo di Young', section: 'hw9-try-young', site: 'canvas.hw9-young', zip: 'canvas.editor.young', zoomAt: [0.6, 0.6], rows: POINT_ROWS },
+      { kind: 'drag', title: 'i punti sulle sfere', section: 'hw9-try-young', site: 'canvas.hw9-balls', zip: 'canvas.editor.balls', zoomAt: [0.82, 0.32], rows: POINT_ROWS },
+      { kind: 'drag', title: 'la connessione dell\'attaccante', section: 'hw9-try-attack', site: 'canvas.hw9-attack', zip: 'canvas.editor.attack', zoomAt: [0.11, 0.78], rows: POINT_ROWS },
+      { kind: 'drag', title: 'la parabola da trascinare', section: 'hw9-try-parabola', site: 'canvas.hw7-editor', zip: 'canvas.editor', zoomAt: [0.5, 0.5], rows: POINT_ROWS },
+    ],
   },
 ];

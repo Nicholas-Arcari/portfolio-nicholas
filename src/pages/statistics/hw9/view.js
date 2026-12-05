@@ -20,6 +20,13 @@ export const SECTIONS = [
   { id: 'hw9-try-build', key: 'tryBuild', level: 2 },
   { id: 'hw9-superposition', key: 'superposition', level: 1 },
   { id: 'hw9-lab', key: 'lab', level: 1 },
+  { id: 'hw9-cauchy', key: 'cauchy', level: 1 },
+  { id: 'hw9-try-vectors', key: 'tryVectors', level: 2 },
+  { id: 'hw9-normalization', key: 'normalization', level: 1 },
+  { id: 'hw9-try-triangles', key: 'tryTriangles', level: 2 },
+  { id: 'hw9-holder', key: 'holder', level: 1 },
+  { id: 'hw9-try-young', key: 'tryYoung', level: 2 },
+  { id: 'hw9-try-attack', key: 'tryAttack', level: 2 },
   { id: 'hw9-parabola', key: 'parabola', level: 0 },
   { id: 'hw9-dataset', key: 'dataset', level: 1 },
   { id: 'hw9-try-parabola', key: 'tryParabola', level: 2 },
@@ -490,6 +497,511 @@ export function labRateData(times, decimal = '.') {
 }
 
 // ---------------------------------------------------------------------------
+// L'Esercizio 1.B: le scene da trascinare e i dati dei grafici
+// ---------------------------------------------------------------------------
+
+/** The height over the width of the planes of 1.B: squarer than the others, since a circle must look round there. */
+const squareAspect = (width) => (width < 520 ? 0.95 : 0.72);
+const clampTo = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const hundredths = (v) => Math.round(v * 100) / 100;
+
+// --- Prova: due vettori e la parabola ---
+
+/** The two vectors as the box opens, the grid of their tips and how far they reach. */
+export const VECTORS_START = Object.freeze({ x: Object.freeze([3, 1]), y: Object.freeze([1, 2]) });
+export const VECTORS_STEP = 0.25;
+const VECTORS_REACH = 4;
+
+/** The handles of the box: the tips of x and of y. */
+export const vectorsHandles = () => [
+  { id: 'x', x: VECTORS_START.x[0], y: VECTORS_START.x[1], part: 'x' },
+  { id: 'y', x: VECTORS_START.y[0], y: VECTORS_START.y[1], part: 'y' },
+];
+
+/** The rule of the tips: a grid of quarters in [-4, 4]^2 (the products stay exact), and y never the zero vector, which has no line to project on. */
+export function vectorsConstrain(id, x, y) {
+  const snap = (v) => clampTo(Math.round(v / VECTORS_STEP) * VECTORS_STEP, -VECTORS_REACH, VECTORS_REACH);
+  const p = [snap(x), snap(y)];
+  if (id === 'y' && p[0] === 0 && p[1] === 0) return null;
+  return p;
+}
+
+/**
+ * The picture of the two vectors: x and y as arrows from the origin
+ * (parts 'x' and 'y'), the line of y (part 'span'), the projection t* y
+ * (part 'projection'), z = x - t* y with its right angle (part 'residual'),
+ * the parallelogram of x and y, whose area squared is ||x||^2 ||y||^2 -
+ * (x.y)^2 (part 'parallelogram'), and the angle theta (part 'angle').
+ */
+export function vectorsScene(state, width) {
+  const x = state.at.x;
+  const y = state.at.y;
+  const f = hw.cauchySchwarz(x, y);
+  const names = (state.params && state.params.names) || { x: '1', y: '2' };
+  const axes = hw.equalAxes({ x0: -4.6, x1: 4.6, y0: -4.6, y1: 4.6 }, width, squareAspect(width));
+  const ty = [f.projection[0], f.projection[1]];
+  const data = {
+    ...axes,
+    xName: names.x,
+    yName: names.y,
+    polygons: [{ points: [[0, 0], [x[0], x[1]], [x[0] + y[0], x[1] + y[1]], [y[0], y[1]]], color: 3, alpha: 0.16, stroke: 3, width: 1, part: 'parallelogram' }],
+    lines: [Math.abs(y[0]) >= Math.abs(y[1]) ? { a: 0, b: y[1] / y[0], along: 'x', color: 6, dashed: true, width: 1.2, part: 'span' } : { a: 0, b: y[0] / y[1], along: 'y', color: 6, dashed: true, width: 1.2, part: 'span' }],
+    curves: [],
+    arrows: [
+      { from: [0, 0], to: ty, color: 2, width: 2, part: 'projection' },
+      { from: ty, to: [x[0], x[1]], color: 1, width: 1.8, dashed: true, part: 'residual' },
+      { from: [0, 0], to: [y[0], y[1]], color: 4, width: 2.6, part: 'y' },
+      { from: [0, 0], to: [x[0], x[1]], color: 0, width: 2.6, part: 'x' },
+    ],
+    markers: [
+      { x: y[0], y: y[1], color: 4, radius: 4.5, part: 'y' },
+      { x: x[0], y: x[1], color: 0, radius: 4.5, part: 'x' },
+    ],
+    texts: [
+      { x: x[0], y: x[1], text: 'x', color: 0, bold: true, dx: 9, dy: -9, part: 'x' },
+      { x: y[0], y: y[1], text: 'y', color: 4, bold: true, dx: 9, dy: -9, part: 'y' },
+      { x: ty[0], y: ty[1], text: 't*y', color: 2, dx: 8, dy: 16, part: 'projection' },
+      { x: (ty[0] + x[0]) / 2, y: (ty[1] + x[1]) / 2, text: 'z', color: 1, dx: 7, dy: -7, part: 'residual' },
+    ],
+  };
+  // the right angle between the line of y and z: a small square at t* y
+  const zn = Math.hypot(f.z[0], f.z[1]);
+  const side = 0.028 * (axes.x1 - axes.x0);
+  if (zn > 2 * side && Math.abs(f.t) * f.normY > 2 * side) {
+    const u = [(-Math.sign(f.t) * y[0]) / f.normY, (-Math.sign(f.t) * y[1]) / f.normY];
+    const v = [f.z[0] / zn, f.z[1] / zn];
+    data.polygons.push({ points: [ty, [ty[0] + side * u[0], ty[1] + side * u[1]], [ty[0] + side * (u[0] + v[0]), ty[1] + side * (u[1] + v[1])], [ty[0] + side * v[0], ty[1] + side * v[1]]], fill: false, stroke: 'text', width: 1, part: 'residual' });
+  }
+  // the angle theta between x and y: an arc near the origin
+  if (f.normX > 0) {
+    const ax = Math.atan2(x[1], x[0]);
+    const ay = Math.atan2(y[1], y[0]);
+    let d = ax - ay;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d <= -Math.PI) d += 2 * Math.PI;
+    const rho = Math.min(0.9, 0.45 * Math.min(f.normX, f.normY));
+    data.curves.push({ points: Array.from({ length: 41 }, (_, k) => [rho * Math.cos(ay + (d * k) / 40), rho * Math.sin(ay + (d * k) / 40)]), color: 1, width: 1.6, part: 'angle' });
+    const mid = ay + d / 2;
+    data.texts.push({ x: (rho + 0.32) * Math.cos(mid), y: (rho + 0.32) * Math.sin(mid), text: 'θ', color: 1, dx: -4, dy: 4, part: 'angle' });
+  }
+  return data;
+}
+
+/**
+ * The parabola q(t) = ||x - t y||^2 of the box (part 'curve'), never below
+ * zero: its minimum ||z||^2 at t* (part 'minimum'), q(0) = ||x||^2 (part
+ * 'start'), the zero line (part 'zero'); the curve also as hidden points
+ * that answer the pointer. The window is t* +- 2.
+ */
+export function schwarzParabolaData(f, decimal = '.') {
+  const t0 = f.t - 2;
+  const t1 = f.t + 2;
+  const top = Math.max(1, f.least + 4 * f.yy) * 1.08;
+  const ts = Float64Array.from({ length: 81 }, (_, k) => t0 + (k / 80) * (t1 - t0));
+  return {
+    x0: t0,
+    x1: t1,
+    y0: -0.06 * top,
+    y1: top,
+    xTicks: hw.niceTicks(t0, t1, 6),
+    yTicks: hw.niceTicks(0, top, 5),
+    xName: 't',
+    yName: 'q(t)',
+    decimal,
+    points: [{ xs: ts, ys: ts.map((t) => f.at(t)), ghost: true, part: 'curve' }],
+    lines: [{ a: 0, b: 0, along: 'x', color: 6, width: 1.2, part: 'zero' }],
+    curves: [{ points: hw.curvePoints(f.at, t0, t1, 200), color: 0, width: 2.4, part: 'curve' }],
+    markers: [
+      { x: 0, y: f.xx, color: 4, radius: 4.5, part: 'start' },
+      { x: f.t, y: f.least, color: 'highlight', radius: 5.5, part: 'minimum' },
+    ],
+  };
+}
+
+// --- 1.9 La normalizzazione di r: la legge di r, e i triangoli ---
+
+/** The size n of the law of r as the section opens (an index of hw.R_SIZES). */
+export const R_LAW_START = hw.R_SIZES.indexOf(hw.R_SIZE_DEFAULT);
+
+const rLawCache = new Map();
+
+/** The law of r for n pairs, simulated once and kept. */
+export function rLawFacts(n) {
+  if (!rLawCache.has(n)) rLawCache.set(n, hw.rLaw(n));
+  return rLawCache.get(n);
+}
+
+/** The histogram of the simulated r (part 'bars') against its exact density (part 'curve') and the normal law N(0, 1/(n - 1)) with the same variance (part 'normal'). */
+export function rLawData(law, decimal = '.') {
+  const hist = histogram(law.rs, { x0: -1, x1: 1, bins: hw.R_BINS });
+  const sd = Math.sqrt(1 / (law.n - 1));
+  return {
+    x0: -1,
+    x1: 1,
+    bars: hist.bars,
+    total: hist.total,
+    curve: densityPoints((r) => hw.rDensity(r, law.n), -1, 1, 400),
+    curves: [{ points: densityPoints((r) => hw.phi(r / sd) / sd, -1, 1, 200), color: 3, dashed: true, part: 'normal' }],
+    xTicks: [-1, -0.5, 0, 0.5, 1],
+    decimal,
+  };
+}
+
+/** Anscombe's four sets as triangles: r, 1 - r^2, the sum of (2A)^2 over the 165 triples, n Sxx Syy, and the two identities checked in exact arithmetic. */
+export function anscombeTriangles() {
+  return [0, 1, 2, 3].map((k) => {
+    const { xs, ys } = hw.anscombeSet(k);
+    const m = hw.bivariate(xs, ys);
+    const t = hw.triangleList(xs, ys, { limit: Infinity });
+    const e = hw.trianglesExact(xs, ys);
+    return { set: k, r: m.r, oneMinus: 1 - m.r * m.r, ratio: t.sum / (xs.length * m.sxx * m.syy), count: t.count, sum: t.sum, denominator: xs.length * m.sxx * m.syy, cauchyBinet: e.cauchyBinet, centred: e.centred };
+  });
+}
+
+/** "Try it: 1 - r^2 as triangles" as it opens: Anscombe's set I, the triangles of the triples. */
+export const TRIANGLES_START = Object.freeze({ xs: hw.ANSCOMBE.x[0], ys: hw.ANSCOMBE.y[0] });
+export const TRIANGLE_MODES = Object.freeze(['triples', 'centroid']);
+export const TRIANGLES_EXACT_MAX = 25;
+
+/** The triangles drawn over the points (part 'triangles'), so pale that only where many overlap they darken; the largest outlined (part 'largest'); the centroid (part 'centre'). */
+export function trianglesDecoration(mode) {
+  return (xs, ys) => {
+    const n = xs.length;
+    if (n < 3) return {};
+    const t = hw.triangleList(xs, ys, { centroid: mode === 'centroid' });
+    const gx = hw.sum(xs) / n;
+    const gy = hw.sum(ys) / n;
+    const corner = (k) => (k < 0 ? [gx, gy] : [xs[k], ys[k]]);
+    const alpha = clampTo(3 / Math.max(1, t.list.length), 0.012, 0.2);
+    const polygons = t.list.map((tr) => ({ points: [corner(tr.i), corner(tr.j), corner(tr.k)], color: 3, alpha, part: 'triangles' }));
+    if (t.largest && t.largest.area > 0) polygons.push({ points: [corner(t.largest.i), corner(t.largest.j), corner(t.largest.k)], fill: false, stroke: 1, width: 1.6, part: 'largest' });
+    return { polygons, markers: [{ x: gx, y: gy, color: 'text', radius: 4.5, part: 'centre' }] };
+  };
+}
+
+/** What the box says of the points: r, 1 - r^2 and the same number from the triangles, their count and the largest one, the exact check up to 25 points. */
+export function trianglesFacts(xs, ys, mode) {
+  const n = xs.length;
+  if (n < 3) return null;
+  const m = hw.bivariate(xs, ys);
+  if (m.r === null) return { n, constant: true };
+  const centroid = mode === 'centroid';
+  const t = hw.triangleList(xs, ys, { centroid, limit: Infinity });
+  const denominator = centroid ? m.sxx * m.syy : n * m.sxx * m.syy;
+  const exact = n <= TRIANGLES_EXACT_MAX ? hw.trianglesExact(xs, ys) : null;
+  const largest = t.largest ? (2 * t.largest.area) ** 2 : 0;
+  return { n, centroid, r: m.r, oneMinus: 1 - m.r * m.r, count: t.count, sum: t.sum, denominator, ratio: t.sum / denominator, largestShare: t.sum > 0 ? largest / t.sum : 0, exact: exact ? (centroid ? exact.centred : exact.cauchyBinet) : null };
+}
+
+// --- 1.10 Hölder: le medie di potenza, il rapporto di Hölder ---
+
+let meansCache = null;
+
+/** The power means of 1.10, computed once. */
+export function powerMeans() {
+  if (!meansCache) meansCache = hw.powerMeanCurves();
+  return meansCache;
+}
+
+/** M_p/M_infinity against p (logarithmic axis) for the columns of hw.MEAN_COLUMNS, one series each ('series:i'): curves that never go down (Lyapunov). */
+export function powerMeanData(curves, decimal = '.') {
+  return {
+    x: hw.MEAN_PS.slice(),
+    logX: true,
+    xMin: hw.MEAN_PS[0],
+    xMax: hw.MEAN_PS[hw.MEAN_PS.length - 1],
+    xTicks: [0.25, 1, 4, 16, 64],
+    yMin: 0,
+    yMax: 1.02,
+    yTicks: [0, 0.25, 0.5, 0.75, 1],
+    decimal,
+    series: curves.map((c, i) => ({ values: c.ratios, colorIndex: [0, 1, 2, 4][i] })),
+  };
+}
+
+/** The partner of Hölder's chart as it opens, and the specs of its handle: theta0 = 1/p0 among the partners of hw.PARTNER_PS. */
+export const PARTNER_START = hw.HOLDER_P_DEFAULT;
+export const partnerHandles = (p0, F) => [{ id: 'p0', axis: 'x', value: 1 / p0, values: hw.PARTNER_PS.map((p) => 1 / p), label: `p0 = ${F.plain(p0)}` }];
+
+/** Hölder's ratio against theta = 1/p: the pair of NSL-KDD (series 0), the partner of p0 (series 1, dashed), the bound 1 (series 2, dotted). */
+export function holderData(curves, decimal = '.') {
+  return {
+    x: hw.THETAS.slice(),
+    xMin: 0,
+    xMax: 1,
+    xTicks: [0, 0.25, 0.5, 0.75, 1],
+    yMin: 0,
+    yMax: 1.05,
+    yTicks: [0, 0.25, 0.5, 0.75, 1],
+    decimal,
+    series: [
+      { values: curves.data, colorIndex: 0 },
+      { values: curves.partner, colorIndex: 2, dashed: true },
+      { values: hw.THETAS.map(() => 1), colorIndex: 6, dotted: true },
+    ],
+  };
+}
+
+// --- Prova: Young e le palle di l^p ---
+
+/** The exponent p as the box opens (an index of hw.HOLDER_PS), the corner (a, b) and the directions (in degrees) of x and y. */
+export const YOUNG_START = Object.freeze({ p: hw.HOLDER_PS.indexOf(hw.HOLDER_P_DEFAULT), a: 1.2, b: 0.8 });
+const YOUNG_BOX = 2;
+const BALLS_START = Object.freeze({ x: 30, y: 100 });
+
+/** The rule of the corner (a, b): within [0, 2]^2 in hundredths, b <= 1 when p = 1 and a <= 1 when p = infinity; near the curve b = a^(p - 1) it sits on it, the case of equality. */
+export function youngConstrain(id, x, y, state, magnet) {
+  const p = state.params.p;
+  let a = hundredths(clampTo(x, 0, YOUNG_BOX));
+  let b = hundredths(clampTo(y, 0, YOUNG_BOX));
+  if (p === 1) {
+    b = Math.min(b, 1);
+    if (Math.abs(b - 1) <= magnet) b = 1;
+  } else if (p === Infinity) {
+    a = Math.min(a, 1);
+    if (Math.abs(a - 1) <= magnet) a = 1;
+  } else {
+    const c = a ** (p - 1);
+    if (c <= YOUNG_BOX && Math.abs(b - c) <= magnet) b = c;
+  }
+  return [a, b];
+}
+
+/** The handle of Young's box: the corner (a, b) of the rectangle. */
+export const youngHandles = () => [{ id: 'corner', x: YOUNG_START.a, y: YOUNG_START.b }];
+
+/**
+ * Young's inequality as areas: the curve s = t^(p - 1) (part 'curve'), the
+ * area under it from 0 to a, a^p/p (part 'left'), the area at its left from
+ * 0 to b, b^q/q (part 'right'), and the rectangle a b (part 'rectangle'),
+ * which the two areas always cover. For p = 1 the curve is the line s = 1,
+ * for p = infinity the line t = 1.
+ */
+export function youngScene(state, width) {
+  const p = state.params.p;
+  const q = hw.conjugate(p);
+  const [a, b] = state.at.corner;
+  const axes = hw.equalAxes({ x0: 0, x1: 2.1, y0: 0, y1: 2.1 }, width, squareAspect(width), 'origin');
+  const data = { ...axes, xName: 't', yName: 's', polygons: [], lines: [], curves: [], markers: [], texts: [] };
+  if (p === 1) {
+    data.lines.push({ a: 1, b: 0, along: 'x', color: 6, width: 2, part: 'curve' });
+    data.polygons.push({ points: [[0, 0], [a, 0], [a, 1], [0, 1]], color: 0, alpha: 0.28, part: 'left' });
+  } else if (p === Infinity) {
+    data.lines.push({ a: 1, b: 0, along: 'y', color: 6, width: 2, part: 'curve' });
+    data.polygons.push({ points: [[0, 0], [1, 0], [1, b], [0, b]], color: 2, alpha: 0.28, part: 'right' });
+  } else {
+    const f = (t) => t ** (p - 1);
+    const g = (s) => s ** (q - 1);
+    data.curves.push({ points: hw.curvePoints(f, 0, axes.x1, 240), color: 6, width: 2, part: 'curve' });
+    if (a > 0) data.polygons.push({ points: [[0, 0], ...hw.curvePoints(f, 0, a, 120), [a, 0]], color: 0, alpha: 0.28, part: 'left' });
+    if (b > 0) data.polygons.push({ points: [[0, 0], ...hw.curvePoints(g, 0, b, 120).map(([s, t]) => [t, s]), [0, b]], color: 2, alpha: 0.28, part: 'right' });
+  }
+  data.polygons.push({ points: [[0, 0], [a, 0], [a, b], [0, b]], fill: false, stroke: 1, width: 2, dashed: true, part: 'rectangle' });
+  data.markers.push({ x: a, y: b, color: 1, radius: 6 });
+  data.texts.push({ x: a, y: b, text: '(a, b)', color: 1, bold: true, dx: 9, dy: -9 });
+  return data;
+}
+
+/** A point of the plane brought onto the unit sphere of l^p along its direction (null for the origin). */
+const onSphere = (x, y, p) => {
+  const r = hw.pNorm([x, y], p);
+  return r > 0 ? [x / r, y / r] : null;
+};
+
+/** The handles of the box of the balls: x on the sphere of l^p, y on the sphere of l^q. */
+export function ballsHandles(p) {
+  const q = hw.conjugate(p);
+  const dir = (deg) => [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+  const x = onSphere(...dir(BALLS_START.x), p);
+  const y = onSphere(...dir(BALLS_START.y), q);
+  return [
+    { id: 'x', x: x[0], y: x[1], part: 'x' },
+    { id: 'y', x: y[0], y: y[1], part: 'y' },
+  ];
+}
+
+/** The rule of the balls: x stays on the sphere of l^p, y on the sphere of l^q, and near y* (the dual of x) y sits on it. */
+export function ballsConstrain(id, x, y, state, magnet) {
+  const p = state.params.p;
+  if (id === 'x') return onSphere(x, y, p);
+  const s = onSphere(x, y, hw.conjugate(p));
+  if (!s) return null;
+  const star = hw.dualVector(state.at.x, p);
+  if (Math.hypot(s[0] - star[0], s[1] - star[1]) <= magnet) return [star[0], star[1]];
+  return s;
+}
+
+/**
+ * The two unit spheres in the plane: of l^p (part 'ballP', with its ball)
+ * and of l^q (part 'ballQ', dashed); x and y on them (parts 'x' and 'y');
+ * y*, the dual of x, with the line y*.z = 1 that touches the ball of l^p in
+ * x and leaves it all on one side (part 'dual'): that is Hölder, x.y <= 1
+ * for every y of the sphere of l^q, with equality at y*.
+ */
+export function ballsScene(state, width) {
+  const p = state.params.p;
+  const q = hw.conjugate(p);
+  const x = state.at.x;
+  const y = state.at.y;
+  const star = hw.dualVector(x, p);
+  const axes = hw.equalAxes({ x0: -1.45, x1: 1.45, y0: -1.45, y1: 1.45 }, width, squareAspect(width));
+  const tangent = Math.abs(star[1]) >= Math.abs(star[0]) ? { a: 1 / star[1], b: -star[0] / star[1], along: 'x' } : { a: 1 / star[0], b: -star[1] / star[0], along: 'y' };
+  return {
+    ...axes,
+    xName: '1',
+    yName: '2',
+    polygons: [
+      { points: hw.unitSphere(p), color: 0, alpha: 0.1, stroke: 0, width: 2, part: 'ballP' },
+      { points: hw.unitSphere(q), fill: false, stroke: 2, width: 1.8, dashed: true, part: 'ballQ' },
+    ],
+    lines: [{ ...tangent, color: 3, dashed: true, width: 1.4, part: 'dual' }],
+    arrows: [
+      { from: [0, 0], to: [x[0], x[1]], color: 0, width: 2.2, part: 'x' },
+      { from: [0, 0], to: [y[0], y[1]], color: 2, width: 2.2, part: 'y' },
+    ],
+    markers: [
+      { x: star[0], y: star[1], color: 3, radius: 5, part: 'dual' },
+      { x: y[0], y: y[1], color: 2, radius: 4.5, part: 'y' },
+      { x: x[0], y: x[1], color: 0, radius: 4.5, part: 'x' },
+    ],
+    texts: [
+      { x: x[0], y: x[1], text: 'x', color: 0, bold: true, dx: 9, dy: -9, part: 'x' },
+      { x: y[0], y: y[1], text: 'y', color: 2, bold: true, dx: 9, dy: -9, part: 'y' },
+      { x: star[0], y: star[1], text: 'y*', color: 3, dx: 9, dy: 16, part: 'dual' },
+    ],
+  };
+}
+
+// --- Prova: l'attacco peggiore a un IDS ---
+
+/** The box as it opens: indices of hw.ATTACK_PS and hw.ATTACK_EPS. */
+export const ATTACK_START = Object.freeze({ p: hw.ATTACK_PS.indexOf(hw.ATTACK_DEFAULT.p), eps: hw.ATTACK_EPS.indexOf(hw.ATTACK_DEFAULT.eps) });
+
+let attackCache = null;
+
+/** The plane of the attack: the detector of the two columns, the records grouped by class on a grid of fiftieths (part 'normal' and part 'attacks'), the box of the axes and the record the box opens on. */
+export function attackPlane() {
+  if (attackCache) return attackCache;
+  const det = hw.linearDetector(hw.DETECTOR_PAIR);
+  const [f1, f2] = det.features;
+  const fifty = (v) => Math.round(v * 50) / 50;
+  const groups = [0, 1].map((cls) => {
+    const xs = [];
+    const ys = [];
+    for (let i = 0; i < det.n; i++) {
+      if (det.label[i] !== cls) continue;
+      xs.push(fifty(f1.z[i]));
+      ys.push(fifty(f2.z[i]));
+    }
+    return hw.groupPoints(xs, ys);
+  });
+  let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (let i = 0; i < det.n; i++) {
+    x0 = Math.min(x0, f1.z[i]);
+    x1 = Math.max(x1, f1.z[i]);
+    y0 = Math.min(y0, f2.z[i]);
+    y1 = Math.max(y1, f2.z[i]);
+  }
+  const pad = 0.25;
+  attackCache = { det, groups, box: { x0: x0 - pad, x1: x1 + pad, y0: y0 - pad, y1: y1 + pad }, start: hw.attackStart() };
+  return attackCache;
+}
+
+/** The handle of the box: the record the attacker starts from. */
+export function attackHandles() {
+  const { start } = attackPlane();
+  return [{ id: 'record', x: hundredths(start.z[0]), y: hundredths(start.z[1]) }];
+}
+
+/** The record moves anywhere in the box, in hundredths of a standard deviation. */
+export function attackConstrain(id, x, y) {
+  const { box } = attackPlane();
+  return [hundredths(clampTo(x, box.x0, box.x1)), hundredths(clampTo(y, box.y0, box.y1))];
+}
+
+/** What the box computes for the record z0: its score, the drop eps ||w||_q of the worst move, the landing point and whether it passes; the distance s/||w||_q. */
+export function attackFacts(z0, p, eps) {
+  const { det } = attackPlane();
+  const move = hw.worstAttack(det.w, p, eps);
+  const score = det.b + det.w[0] * z0[0] + det.w[1] * z0[1];
+  const land = [z0[0] + move.delta[0], z0[1] + move.delta[1]];
+  const after = score - move.drop;
+  return { z: z0, p, q: move.q, eps, score, normW: move.normW, drop: move.drop, delta: move.delta, land, after, alarm: score > 0, evades: score > 0 && after <= 0, distance: score / move.normW };
+}
+
+/**
+ * The plane of the attack: the records (normal and attacks), the
+ * threshold s(z) = 0 of the detector (part 'boundary'), the strip of the
+ * alarms that a move of size eps undoes, 0 < s <= eps ||w||_q (part
+ * 'strip'), the ball of l^p of radius eps around the record (part 'ball'),
+ * and the worst move delta* with the landing point (part 'move').
+ */
+export function attackScene(state, width) {
+  const { det, groups, box } = attackPlane();
+  const { p, eps } = state.params;
+  const names = state.params.names || { x: 'z1', y: 'z2' };
+  const z0 = state.at.record;
+  const a = attackFacts(z0, p, eps);
+  const axes = hw.equalAxes(box, width, width < 520 ? 0.95 : 0.66);
+  const level = (s) => ({ a: (s - det.b) / det.w[1], b: -det.w[0] / det.w[1] });
+  const L0 = level(0);
+  const L1 = level(a.drop);
+  const on = (L, x) => L.a + L.b * x;
+  return {
+    ...axes,
+    xName: names.x,
+    yName: names.y,
+    points: [
+      { xs: groups[0].xs, ys: groups[0].ys, weights: groups[0].weights, color: 2, alpha: 0.4, part: 'normal' },
+      { xs: groups[1].xs, ys: groups[1].ys, weights: groups[1].weights, color: 1, alpha: 0.4, part: 'attacks' },
+    ],
+    polygons: [
+      { points: [[axes.x0, on(L0, axes.x0)], [axes.x1, on(L0, axes.x1)], [axes.x1, on(L1, axes.x1)], [axes.x0, on(L1, axes.x0)]], color: 3, alpha: 0.16, part: 'strip' },
+      { points: hw.unitSphere(p, 120).map(([u, v]) => [z0[0] + eps * u, z0[1] + eps * v]), color: 4, alpha: 0.12, stroke: 4, width: 1.6, part: 'ball' },
+    ],
+    lines: [
+      { a: L0.a, b: L0.b, along: 'x', color: 'text', width: 1.8, part: 'boundary' },
+      { a: L1.a, b: L1.b, along: 'x', color: 3, dashed: true, width: 1.2, part: 'strip' },
+    ],
+    arrows: eps > 0 ? [{ from: z0, to: a.land, color: 4, width: 2.4, part: 'move' }] : [],
+    markers: [
+      { x: a.land[0], y: a.land[1], color: a.evades ? 2 : 4, radius: 4.5, part: 'move' },
+      { x: z0[0], y: z0[1], color: 'highlight', radius: 6.5 },
+    ],
+  };
+}
+
+let evasionCache = null;
+
+/** The share of the detected attacks that the worst move undoes, for the three norms, with the detector of two columns (pair) and of fourteen (full). */
+export function evasionCurves() {
+  if (!evasionCache) {
+    const pair = hw.linearDetector(hw.DETECTOR_PAIR);
+    const full = hw.fullDetector();
+    evasionCache = { pair: hw.ATTACK_PS.map((p) => hw.evasion(pair, p)), full: hw.ATTACK_PS.map((p) => hw.evasion(full, p)), detectors: { pair, full } };
+  }
+  return evasionCache;
+}
+
+/** The shares against eps: the detector of two columns solid (series 0 to 2: p = infinity, 2, 1), of fourteen dashed (series 3 to 5). */
+export function evasionData(curves, decimal = '.') {
+  return {
+    x: hw.ATTACK_EPS.slice(),
+    xMin: 0,
+    xMax: 3,
+    xTicks: [0, 0.5, 1, 1.5, 2, 2.5, 3],
+    yMin: 0,
+    yMax: 1.02,
+    yTicks: [0, 0.25, 0.5, 0.75, 1],
+    decimal,
+    series: [...curves.pair.map((e, i) => ({ values: e.shares, colorIndex: i })), ...curves.full.map((e, i) => ({ values: e.shares, colorIndex: i, dashed: true }))],
+  };
+}
+
+/** The handle of the chart of the shares: eps, the same as the slider. */
+export const epsHandles = (eps, F) => [{ id: 'eps', axis: 'x', value: eps, values: hw.ATTACK_EPS, label: `ε = ${F.plain(eps)}` }];
+
+// ---------------------------------------------------------------------------
 // I dati dei grafici dell'Esercizio 2
 // ---------------------------------------------------------------------------
 
@@ -726,6 +1238,64 @@ export const legends = {
     { label: text.legends.points, color: 0, box: true, parts: ['points'] },
     { label: text.legends.polynomial, color: 2, parts: ['fit'] },
   ],
+  vectors: (text) => [
+    { label: text.legends.vectorX, color: 0, parts: ['x'] },
+    { label: text.legends.vectorY, color: 4, parts: ['y'] },
+    { label: text.legends.projection, color: 2, parts: ['projection'] },
+    { label: text.legends.residualZ, color: 1, dashed: true, parts: ['residual'] },
+    { label: text.legends.span, color: 6, dashed: true, parts: ['span'] },
+    { label: text.legends.parallelogram, color: 3, box: true, parts: ['parallelogram'] },
+    { label: text.legends.angle, color: 1, parts: ['angle'] },
+  ],
+  schwarzParabola: (text) => [
+    { label: text.legends.qCurve, color: 0, parts: ['curve'] },
+    { label: text.legends.qMinimum, paletteKey: 'highlight', box: true, parts: ['minimum'] },
+    { label: text.legends.qStart, color: 4, box: true, parts: ['start'] },
+    { label: text.legends.zero, color: 6, parts: ['zero'] },
+  ],
+  rLaw: (text, n) => [
+    { label: text.legends.rBars(n), color: 0, box: true, parts: ['bars'] },
+    { label: text.legends.rDensity(n), color: 2, parts: ['curve'] },
+    { label: text.legends.rNormal(n), color: 3, dashed: true, parts: ['normal'] },
+  ],
+  triangles: (text) => [
+    { label: text.legends.points, color: 0, box: true, parts: ['points'] },
+    { label: text.legends.line, color: 1, parts: ['line'] },
+    { label: text.legends.triangles, color: 3, box: true, parts: ['triangles'] },
+    { label: text.legends.largest, color: 1, parts: ['largest'] },
+    { label: text.legends.centre, paletteKey: 'text', box: true, parts: ['centre'] },
+  ],
+  powerMeans: (text) => hw.MEAN_COLUMNS.map((c, i) => ({ label: text.legends.meanColumn(c), color: [0, 1, 2, 4][i], parts: [`series:${i}`] })),
+  holder: (text) => [
+    { label: text.legends.holderPair, color: 0, parts: ['series:0'] },
+    { label: text.legends.holderPartner, color: 2, dashed: true, parts: ['series:1'] },
+    { label: text.legends.holderBound, color: 6, dashed: true, parts: ['series:2'] },
+  ],
+  young: (text) => [
+    { label: text.legends.youngCurve, color: 6, parts: ['curve'] },
+    { label: text.legends.youngLeft, color: 0, box: true, parts: ['left'] },
+    { label: text.legends.youngRight, color: 2, box: true, parts: ['right'] },
+    { label: text.legends.youngRectangle, color: 1, dashed: true, parts: ['rectangle'] },
+  ],
+  balls: (text) => [
+    { label: text.legends.ballP, color: 0, parts: ['ballP'] },
+    { label: text.legends.ballQ, color: 2, dashed: true, parts: ['ballQ'] },
+    { label: text.legends.vectorX, color: 0, box: true, parts: ['x'] },
+    { label: text.legends.vectorY, color: 2, box: true, parts: ['y'] },
+    { label: text.legends.dual, color: 3, dashed: true, parts: ['dual'] },
+  ],
+  attack: (text) => [
+    { label: text.legends.normalRecords, color: 2, box: true, parts: ['normal'] },
+    { label: text.legends.attackRecords, color: 1, box: true, parts: ['attacks'] },
+    { label: text.legends.boundary, paletteKey: 'text', parts: ['boundary'] },
+    { label: text.legends.strip, color: 3, box: true, parts: ['strip'] },
+    { label: text.legends.ball, color: 4, box: true, parts: ['ball'] },
+    { label: text.legends.move, color: 4, parts: ['move'] },
+  ],
+  evasion: (text) => [
+    ...hw.ATTACK_PS.map((p, i) => ({ label: text.legends.evasionPair(p), color: i, parts: [`series:${i}`] })),
+    ...hw.ATTACK_PS.map((p, i) => ({ label: text.legends.evasionFull(p), color: i, dashed: true, parts: [`series:${i + 3}`] })),
+  ],
 };
 
 // ---------------------------------------------------------------------------
@@ -812,6 +1382,42 @@ export const tips = {
     const r = rows[hit.index];
     return T.degree(r.degree, seriesOn(hidden, 0) ? r.r2 : null, seriesOn(hidden, 1) ? r.adjR2 : null);
   },
+  /** The parabola q(t): a value of the curve, its minimum, its value at t = 0. */
+  schwarzParabola: (f, T) => (hit) => {
+    if (hit.kind === 'marker') return hit.index === 0 ? T.qStart(f.xx) : T.qMinimum(f.t, f.least);
+    if (hit.set !== 0) return null;
+    const t = f.t - 2 + hit.index / 20;
+    return T.qAt(t, f.at(t));
+  },
+  /** The power means at p, one value per column shown. */
+  powerMeans: (curves, T) => (hit, hidden = []) => {
+    const parts = curves.map((c, k) => (seriesOn(hidden, k) ? T.meanPart(c.name, c.ratios[hit.index]) : null)).filter(Boolean);
+    return T.means(hw.MEAN_PS[hit.index], parts);
+  },
+  /** Hölder's ratio at theta = 1/p, for the pair and for the partner. */
+  holder: (curves, T) => (hit, hidden = []) => {
+    const theta = hw.THETAS[hit.index];
+    return T.holderAt(theta, hw.thetaP(theta), seriesOn(hidden, 0) ? curves.data[hit.index] : null, seriesOn(hidden, 1) ? curves.partner[hit.index] : null, curves.p0);
+  },
+  /** The shares of the attacks undone at eps, by norm and by detector. */
+  evasion: (curves, T) => (hit, hidden = []) => {
+    const parts = [];
+    curves.pair.forEach((e, i) => {
+      if (seriesOn(hidden, i)) parts.push(T.evasionPart(e.p, false, e.shares[hit.index]));
+    });
+    curves.full.forEach((e, i) => {
+      if (seriesOn(hidden, i + 3)) parts.push(T.evasionPart(e.p, true, e.shares[hit.index]));
+    });
+    return T.evasion(hw.ATTACK_EPS[hit.index], parts);
+  },
+  /** A dot of the plane of the attack: how many records of that class it stands for, and their score. */
+  attackPoint: (T) => (hit) => {
+    if (!(hit.set === 0 || hit.set === 1)) return null;
+    const { groups, det } = attackPlane();
+    const g = groups[hit.set];
+    const z = [g.xs[hit.index], g.ys[hit.index]];
+    return T.record(hit.set === 1, g.weights[hit.index], z, det.b + det.w[0] * z[0] + det.w[1] * z[1]);
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -822,6 +1428,7 @@ export const tips = {
 export const LINKED_TABLES = Object.freeze({
   distances: 'hw9-distances-table',
   degrees: 'hw9-degrees-table',
+  holder: 'hw9-holder-table',
 });
 
 const tableById = (id) => () => document.getElementById(id);
@@ -831,6 +1438,12 @@ export const links = {
   distances: Object.freeze({ table: tableById(LINKED_TABLES.distances), row: (hit) => hit.index, point: (row) => row }),
   /** The degrees: a row is a degree, the same point of the chart. */
   degrees: Object.freeze({ table: tableById(LINKED_TABLES.degrees), row: (hit) => hit.index, point: (row) => row }),
+  /** Hölder: a row is an exponent p, the point theta = 1/p of the chart. */
+  holder: Object.freeze({
+    table: tableById(LINKED_TABLES.holder),
+    row: (hit) => hw.HOLDER_TABLE_PS.findIndex((p) => hw.THETAS[hit.index] === (p === Infinity ? 0 : 1 / p)),
+    point: (row) => hw.THETAS.indexOf(hw.HOLDER_TABLE_PS[row] === Infinity ? 0 : 1 / hw.HOLDER_TABLE_PS[row]),
+  }),
 };
 
 // ---------------------------------------------------------------------------
@@ -1065,7 +1678,7 @@ export function liveCharts(snap, decimal = '.', names = { x: 't', y: 'N(t)' }) {
  * kind), 'reject' (it is false) or 'depends' (real data, or a choice of the
  * reader).
  */
-export function testRows({ path, reps, k, superposition, repeats, thin, lab, lilliefors, model, label, equality }) {
+export function testRows({ path, reps, k, superposition, repeats, thin, lab, lilliefors, rLaw, model, label, equality }) {
   const rows = [];
   const add = (key, statistic, value, p, log10p, expected, extra = {}) => rows.push({ key, statistic, value, p, log10p, reject: p < hw.SIGNIFICANCE, expected, ...extra });
   if (path) {
@@ -1102,6 +1715,7 @@ export function testRows({ path, reps, k, superposition, repeats, thin, lab, lil
       if (row && l) rows.push({ key: `lab:${key}`, statistic: 'D', value: row.ks.D, p: l.p, log10p: Math.log10(l.p), reject: l.p < hw.SIGNIFICANCE, expected: 'depends', lab: key, B: l.B });
     }
   }
+  if (rLaw) add('rLaw', 'D', rLaw.ks.D, rLaw.ks.p, rLaw.ks.log10p, 'accept', { n: rLaw.n });
   if (model && model.identifiable && model.df > 0) add('chosenF', 'F', model.F, model.pF, model.log10pF, 'depends', { label });
   if (equality) {
     const byKey = Object.fromEntries(equality.map((r) => [r.key, r]));
@@ -1174,6 +1788,27 @@ export function pathFacts({ lambda, T, draw, method }) {
 /** The repetitions summarised: every order against Gamma, the counts against Poisson and their dispersion. */
 export function repsFacts(reps, lambda, T) {
   return { reps, orders: orderRows(reps, lambda), fit: hw.poissonFitTest(reps.counts, lambda * T), dispersion: hw.dispersionTest(reps.counts) };
+}
+
+/** The facts of 1.8 to 1.10 that the texts quote, computed once (a few tenths of a second, after the first drawing): the pair of NSL-KDD as two vectors, Anscombe's triangles, the detectors. */
+export function inequalityFacts() {
+  const { xs, ys, weights } = hw.holderPair();
+  const cs = hw.holderSides(xs, ys, 2, weights);
+  const m = hw.bivariate(hw.inequalityColumn(hw.HOLDER_PAIR[0]), hw.inequalityColumn(hw.HOLDER_PAIR[1]));
+  const ev = evasionCurves();
+  const at = (e, eps) => e.at(eps);
+  return {
+    n: m.n,
+    dot: cs.dot,
+    normX: cs.normX,
+    normY: cs.normY,
+    cosine: cs.ratio,
+    r: m.r,
+    anscombe: anscombeTriangles(),
+    detectors: ev.detectors,
+    pair: ev.pair.map((e) => ({ p: e.p, normW: e.normW, median: e.median, half: at(e, 0.5), one: at(e, 1) })),
+    full: ev.full.map((e) => ({ p: e.p, normW: e.normW, median: e.median, half: at(e, 0.5), one: at(e, 1) })),
+  };
 }
 
 /** The fixed facts the texts quote, computed once: they do not depend on the reader's choices. */

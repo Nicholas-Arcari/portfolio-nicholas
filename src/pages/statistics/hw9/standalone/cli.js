@@ -15,7 +15,7 @@
 //     ricava dalla traccia dello stack, l'unico modo che non richiede
 //     import.meta (che in uno script classico sarebbe un errore di sintassi).
 
-// Command line: node homework9.js [--lambda 2] [--T 100] [--R 2000] [--seed 2026] [--k 5] [--data anscombe2] [--file points.csv [--header]] [--x src_bytes] [--y dst_bytes] [--class all] [--log] [--n 100] [--c 1] [--sigma 0.5] [--shift 0]
+// Command line: node homework9.js [--lambda 2] [--T 100] [--R 2000] [--seed 2026] [--k 5] [--data anscombe2] [--file points.csv [--header]] [--x src_bytes] [--y dst_bytes] [--class all] [--log] [--n 100] [--c 1] [--sigma 0.5] [--shift 0] [--rn 4] [--eps 1]
 (function () {
   if (typeof window !== 'undefined' || typeof process !== 'object' || !process || !process.versions || !process.versions.node) return;
   // --file reads a CSV of the reader: fs through require (CommonJS) or getBuiltinModule (an ES module, Node 20.16 and later)

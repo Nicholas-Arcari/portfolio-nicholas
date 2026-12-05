@@ -8,7 +8,11 @@
 // regressione dell'Homework #8 con una parabola: il funzionale, le due
 // parabole, R^2 e quando coincide con r^2 (con la dimostrazione e la verifica
 // in aritmetica esatta), il test F e i gradi piu' alti, il condizionamento.
-// Quattro riquadri "Prova" lasciano mettere le mani sui numeri.
+// Fra le due, la parte 1.B: tre dimostrazioni della disuguaglianza di
+// Cauchy-Schwarz, la normalizzazione di r (1 - r^2 come somma di triangoli, la
+// legge esatta di r) e la disuguaglianza di Hölder con Young, Minkowski,
+// Lyapunov e la dualita' che da' l'attacco peggiore a un rivelatore lineare.
+// Otto riquadri "Prova" lasciano mettere le mani sui numeri.
 //
 // Qui c'e' solo la pagina React. I dati, i calcoli e i grafici sono in
 // hw9/homework9.js (gli arrivi del laboratorio in hw9/lab.js, i record di
@@ -18,7 +22,7 @@
 // il download non possono raccontare due cose diverse. I calcoli lenti (le
 // ripetizioni, il confronto dei tre modi, i p-value di Lilliefors) avanzano
 // a fette di pochi millisecondi, e la pagina continua a rispondere.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
@@ -708,6 +712,438 @@ const Lab = ({ rows, facts, lilliefors, text, palette }) => {
   );
 };
 
+// --- 1.8-1.10 L'Esercizio 1.B -----------------------------------------------------------------------------------
+
+// Le maniglie da trascinare (attachHandlesEditor in homework9.js): le punte
+// dei vettori, l'angolo di Young, i punti delle sfere, la connessione
+// dell'attacco. Il canvas resta lo stesso; cambiano i parametri della scena,
+// la tavolozza, i decimali, le parti nascoste e le parole. `place` riporta
+// le maniglie dove dice (il pulsante che torna all'inizio): ogni oggetto
+// nuovo e' una nuova richiesta.
+const HandlesEditor = ({ setup, params, onChange, palette, decimal, hidden, describe, tip = null, label, className, place = null }) => {
+  const ref = useRef(null);
+  const controls = useRef(null);
+  const chartRef = useRef(null);
+  const { attach, tools } = useChartTools();
+  const change = useRef(onChange);
+  useEffect(() => {
+    change.current = onChange;
+  }, [onChange]);
+  useEffect(() => {
+    const canvas = ref.current;
+    let chart = null;
+    const editor = hw.attachHandlesEditor(canvas, { ...setup, params, palette, decimal, hidden, describe, tip, onChange: (s) => change.current && change.current(s), requestDraw: () => chart && chart.redraw() });
+    controls.current = editor;
+    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false, panKeys: 'shift' })] });
+    chartRef.current = chart;
+    const detachTools = attach(chart);
+    const observer = new ResizeObserver((entries) => {
+      const width = Math.round(entries[entries.length - 1].contentRect.width);
+      if (width > 0) chart.resize(width);
+    });
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      detachTools();
+      chart.destroy();
+      editor.destroy();
+      controls.current = null;
+      chartRef.current = null;
+    };
+    // the editor is created once; the effects below pass it the new values
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (controls.current) controls.current.setParams(params);
+  }, [params]);
+  useEffect(() => {
+    if (controls.current) controls.current.setPalette(palette);
+    if (chartRef.current) chartRef.current.setPalette(palette);
+  }, [palette]);
+  useEffect(() => {
+    if (controls.current) controls.current.setDecimal(decimal);
+  }, [decimal]);
+  useEffect(() => {
+    if (controls.current) controls.current.setHidden(hidden);
+  }, [hidden]);
+  useEffect(() => {
+    if (!controls.current) return;
+    controls.current.setDescribe(describe);
+    controls.current.setTip(tip);
+  }, [describe, tip]);
+  useEffect(() => {
+    if (controls.current && place) controls.current.setAt(place);
+  }, [place]);
+  return (
+    <div className="kit-stage kit-source">
+      <div className="kit-plot">
+        <canvas ref={ref} className={`hw1-canvas hw7-editor ${className}`} tabIndex={0} role="application" aria-label={label} />
+      </div>
+      {tools}
+    </div>
+  );
+};
+
+/** The parts a legend hides, as a stable array: the same array until the reader presses a button. */
+function useHiddenParts(legend) {
+  const [off, toggle] = useHidden();
+  const key = hiddenParts(legend, off).join(' ');
+  const parts = useMemo(() => (key ? key.split(' ') : []), [key]);
+  return [off, toggle, parts];
+}
+
+// --- 1.8 Cauchy-Schwarz ---
+
+const Cauchy = ({ facts, text }) => {
+  const C = text.cauchy;
+  return (
+    <>
+      <p>{C.intro}</p>
+      <Theorem>{C.theorem}</Theorem>
+      <p>{C.proofsIntro}</p>
+      <Formulas>{C.formulas}</Formulas>
+      {facts ? <Paras list={C.after(facts)} /> : <p className="hw1-note hw1-pending">{text.ui.computing}</p>}
+    </>
+  );
+};
+
+const TryVectors = ({ text, palette }) => {
+  const T = text.tryVectors;
+  const F = text.fmt;
+  const [place, setPlace] = useState(null);
+  const setup = useMemo(() => ({ handles: view.vectorsHandles(), scene: view.vectorsScene, constrain: view.vectorsConstrain, step: view.VECTORS_STEP }), []);
+  const [at, setAt] = useState(() => ({ x: view.VECTORS_START.x, y: view.VECTORS_START.y }));
+  const f = useMemo(() => hw.cauchySchwarz(at.x, at.y), [at]);
+  const params = useMemo(() => ({ names: T.names }), [T]);
+  const describe = useCallback((id, s) => T.handle(id, s.at[id][0], s.at[id][1]), [T]);
+  const onChange = useCallback((s) => setAt({ x: s.at.x, y: s.at.y }), []);
+  const legend = useMemo(() => view.legends.vectors(text), [text]);
+  const [off, toggle, hidden] = useHiddenParts(legend);
+  const parabola = useMemo(() => view.schwarzParabolaData(f, F.decimal), [f, F]);
+  const parabolaLegend = useMemo(() => view.legends.schwarzParabola(text), [text]);
+  const parabolaTip = useMemo(() => view.tips.schwarzParabola(f, text.tips), [f, text]);
+  const reset = () => setPlace({ x: view.VECTORS_START.x, y: view.VECTORS_START.y });
+  return (
+    <div className="hw4-try">
+      <Title id="hw9-try-vectors" level={2}>{text.sections.tryVectors}</Title>
+      <Paras list={T.intro} />
+      <HandlesEditor setup={setup} params={params} onChange={onChange} palette={palette} decimal={F.decimal} hidden={hidden} describe={describe} label={T.canvasLabel} className="hw9-vectors" place={place} />
+      <ChartLegend items={legend} palette={palette} hidden={off} onToggle={toggle} />
+      <Caption>{T.readout(f, at.x, at.y)}</Caption>
+      <div className="hw1-charts">
+        <Figure title={T.parabolaTitle} draw={hw.drawPlane} data={parabola} palette={palette} tip={parabolaTip} wide legend={parabolaLegend} />
+      </div>
+      <p className="hw1-buttons">
+        <button type="button" className="button alt" onClick={reset}>{T.reset}</button>
+      </p>
+    </div>
+  );
+};
+
+// --- 1.9 La normalizzazione di r ---
+
+const Normalization = ({ facts, rSize, setRSize, text, palette }) => {
+  const N = text.normalization;
+  const F = text.fmt;
+  const n = hw.R_SIZES[rSize];
+  const law = useMemo(() => view.rLawFacts(n), [n]);
+  const data = useMemo(() => view.rLawData(law, F.decimal), [law, F]);
+  const legend = useMemo(() => view.legends.rLaw(text, n), [text, n]);
+  const tip = useMemo(() => view.tips.bar(data, text.tips), [data, text]);
+  // P(|r| >= 1/2) for independent pairs: a half with 4 pairs, almost nothing with 30
+  const beyond = (size) => 2 * (1 - hw.rCdf(0.5, size));
+  return (
+    <>
+      <p>{N.intro}</p>
+      <Formulas>{N.formulas}</Formulas>
+      <p>{N.triangles}</p>
+      <Formulas>{N.trianglesFormulas}</Formulas>
+      <p>{N.anscombe}</p>
+      <TableTitle>{N.tableTitle}</TableTitle>
+      {facts ? (
+        <div tabIndex={0} className="hw1-scroll">
+          <table className="hw1-table hw1-compact hw9-wide">
+            <thead><tr>{['set', 'r', 'oneMinus', 'sum', 'denominator', 'ratio', 'exact'].map((c) => <th key={c} scope="col">{N.cols[c]}</th>)}</tr></thead>
+            <tbody>
+              {facts.anscombe.map((a) => (
+                <tr key={a.set}>
+                  <th scope="row">{['I', 'II', 'III', 'IV'][a.set]}</th>
+                  <td>{F.num(a.r, 6)}</td>
+                  <td>{F.num(a.oneMinus, 6)}</td>
+                  <td>{F.sig(a.sum, 7)}</td>
+                  <td>{F.sig(a.denominator, 7)}</td>
+                  <td>{F.num(a.ratio, 6)}</td>
+                  <td>{N.exact(a.cauchyBinet, a.centred)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="hw1-note hw1-pending">{text.ui.computing}</p>
+      )}
+      <p className="hw1-note">{N.tableNote}</p>
+      <p>{N.lawIntro}</p>
+      <Formulas>{N.lawFormulas}</Formulas>
+      <p>{N.lawWhy}</p>
+      <Choices label={N.sizeLabel} options={hw.R_SIZES.map((v, i) => [i, String(v)])} value={rSize} onChange={setRSize} />
+      <div className="hw1-charts">
+        <Figure title={N.chartTitle(n, law.R)} draw={hw.drawHistogram} data={data} palette={palette} tip={tip} wide legend={legend} note={N.chartNote(law.R)} />
+      </div>
+      <Caption>{N.readout(law)}</Caption>
+      <p>{N.after(beyond(4), beyond(30))}</p>
+    </>
+  );
+};
+
+const trianglesStart = () => ({ xs: Float64Array.from(view.TRIANGLES_START.xs), ys: Float64Array.from(view.TRIANGLES_START.ys) });
+
+const TryTriangles = ({ text, palette }) => {
+  const T = text.tryTriangles;
+  const F = text.fmt;
+  const [points, setPoints] = useState(trianglesStart);
+  const [mode, setMode] = useState(view.TRIANGLE_MODES[0]);
+  const decorate = useMemo(() => view.trianglesDecoration(mode), [mode]);
+  const facts = useMemo(() => view.trianglesFacts(points.xs, points.ys, mode), [points, mode]);
+  const labels = useMemo(() => ({ point: T.point, xName: 'X', yName: 'Y' }), [T]);
+  const legend = useMemo(() => view.legends.triangles(text), [text]);
+  const [off, toggle, hidden] = useHiddenParts(legend);
+  const onChange = useCallback((p) => setPoints({ xs: p.xs, ys: p.ys }), []);
+  return (
+    <div className="hw4-try">
+      <Title id="hw9-try-triangles" level={2}>{text.sections.tryTriangles}</Title>
+      <Paras list={T.intro} />
+      <Choices label={T.modeLabel} options={view.TRIANGLE_MODES.map((m) => [m, T.modes[m]])} value={mode} onChange={setMode} />
+      <PointsEditor points={points} onChange={onChange} palette={palette} decimal={F.decimal} labels={labels} label={T.canvasLabel} hidden={hidden} fits={TRIANGLE_FITS} decorate={decorate} className="hw9-triangles" />
+      <ChartLegend items={legend} palette={palette} hidden={off} onToggle={toggle} />
+      <Caption>{T.summary(facts)}</Caption>
+      <p className="hw1-buttons">
+        <button type="button" className="button alt" onClick={() => setPoints(trianglesStart())}>{T.reset}</button>
+      </p>
+    </div>
+  );
+};
+
+// --- 1.10 Hölder ---
+
+const Holder = ({ text, palette }) => {
+  const H = text.holder;
+  const F = text.fmt;
+  const means = useMemo(() => view.powerMeans(), []);
+  const meansData = useMemo(() => view.powerMeanData(means, F.decimal), [means, F]);
+  const meansLegend = useMemo(() => view.legends.powerMeans(text), [text]);
+  const meansTip = useMemo(() => view.tips.powerMeans(means, text.tips), [means, text]);
+  // a column hidden in the legend also leaves the table
+  const [meansOff, meansToggle] = useHidden();
+  const [p0, setP0] = useState(view.PARTNER_START);
+  const ratio = useMemo(() => hw.holderCurves(p0), [p0]);
+  const rows = useMemo(() => hw.holderRows(), []);
+  const ratioData = useMemo(() => view.holderData(ratio, F.decimal), [ratio, F]);
+  const ratioLegend = useMemo(() => view.legends.holder(text), [text]);
+  const ratioTip = useMemo(() => view.tips.holder(ratio, text.tips), [ratio, text]);
+  const handles = useMemo(
+    () => ({
+      items: view.partnerHandles(p0, F),
+      onChange: (id, theta) => setP0(hw.PARTNER_PS.reduce((best, p) => (Math.abs(1 / p - theta) < Math.abs(1 / best - theta) ? p : best), hw.PARTNER_PS[0])),
+    }),
+    [p0, F],
+  );
+  const pText = (p) => (p === Infinity ? '∞' : F.short(p, 4));
+  return (
+    <>
+      <p>{H.intro}</p>
+      <Formulas>{H.formulas}</Formulas>
+      <p>{H.youngIntro}</p>
+      <Formulas>{H.youngFormulas}</Formulas>
+      <p>{H.proofIntro}</p>
+      <Formulas>{H.proofFormulas}</Formulas>
+      <p>{H.consequencesIntro}</p>
+      <Formulas>{H.consequences}</Formulas>
+      <p>{H.meansText(means)}</p>
+      <div className="hw1-charts">
+        <Figure title={H.meansTitle} draw={hw.drawLineChart} data={meansData} palette={palette} tip={meansTip} wide legend={meansLegend} hidden={meansOff} onToggle={meansToggle} />
+      </div>
+      <TableTitle>{H.meansTableTitle}</TableTitle>
+      <div tabIndex={0} className="hw1-scroll">
+        <table className="hw1-table hw1-compact hw9-wide hw9-whole">
+          <thead><tr>{['column', 'm1', 'm2', 'm4', 'm16', 'max', 'zeros'].map((c) => <th key={c} scope="col">{H.meansCols[c]}</th>)}</tr></thead>
+          <tbody>
+            {means.map((c, i) =>
+              meansOff.has(i) ? null : (
+                <tr key={c.name}>
+                  <th scope="row">{H.column(c.name)}</th>
+                  {c.table.map((v, k) => <td key={k}>{F.sig(v, 4)}</td>)}
+                  <td>{F.sig(c.max, 4)}</td>
+                  <td>{F.pct(c.zeros)}</td>
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p>{H.ratioText(rows, view.PARTNER_START)}</p>
+      <div className="hw1-charts">
+        <Figure title={H.ratioTitle(p0)} draw={hw.drawLineChart} data={ratioData} palette={palette} tip={ratioTip} wide legend={ratioLegend} link={view.links.holder} handles={handles} />
+      </div>
+      <TableTitle>{H.tableTitle}</TableTitle>
+      <div tabIndex={0} className="hw1-scroll">
+        <table id={view.LINKED_TABLES.holder} className="hw1-table hw1-compact hw9-wide hw9-whole">
+          <thead><tr>{['p', 'q', 'normX', 'normY', 'dot', 'ratio', 'sum', 'bound'].map((c) => <th key={c} scope="col">{H.cols[c]}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.p} className={r.p === 2 ? 'is-marked' : ''}>
+                <th scope="row">{pText(r.p)}</th>
+                <td>{pText(r.q)}</td>
+                <td>{F.sig(r.normX, 6)}</td>
+                <td>{F.sig(r.normY, 6)}</td>
+                <td>{F.sig(Math.abs(r.dot), 6)}</td>
+                <td>{F.num(r.ratio, 4)}</td>
+                <td>{F.sig(r.sumNorm, 6)}</td>
+                <td>{F.sig(r.normXp + r.normYp, 6)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="hw1-note">{H.tableNote}</p>
+    </>
+  );
+};
+
+const TryYoung = ({ text, palette }) => {
+  const T = text.tryYoung;
+  const F = text.fmt;
+  const [pIndex, setPIndex] = useState(view.YOUNG_START.p);
+  const p = hw.HOLDER_PS[pIndex];
+  const q = hw.conjugate(p);
+  const params = useMemo(() => ({ p }), [p]);
+  const youngSetup = useMemo(() => ({ handles: view.youngHandles(), scene: view.youngScene, constrain: view.youngConstrain, step: 0.05 }), []);
+  const ballsSetup = useMemo(() => ({ handles: view.ballsHandles(hw.HOLDER_PS[view.YOUNG_START.p]), scene: view.ballsScene, constrain: view.ballsConstrain, step: 0.05 }), []);
+  const [corner, setCorner] = useState([view.YOUNG_START.a, view.YOUNG_START.b]);
+  const [balls, setBalls] = useState(() => {
+    const [x, y] = ballsSetup.handles;
+    return { x: [x.x, x.y], y: [y.x, y.y] };
+  });
+  const onYoung = useCallback((s) => setCorner(s.at.corner), []);
+  const onBalls = useCallback((s) => setBalls({ x: s.at.x, y: s.at.y }), []);
+  const describeYoung = useCallback((id, s) => T.corner(s.at.corner[0], s.at.corner[1]), [T]);
+  const describeBalls = useCallback((id, s) => T.point(id, s.at[id]), [T]);
+  const youngLegend = useMemo(() => view.legends.young(text), [text]);
+  const ballsLegend = useMemo(() => view.legends.balls(text), [text]);
+  const [youngOff, youngToggle, youngHidden] = useHiddenParts(youngLegend);
+  const [ballsOff, ballsToggle, ballsHidden] = useHiddenParts(ballsLegend);
+  const star = hw.dualVector(balls.x, p);
+  const dot = balls.x[0] * balls.y[0] + balls.x[1] * balls.y[1];
+  const equal = Math.hypot(balls.y[0] - star[0], balls.y[1] - star[1]) < 1e-9;
+  return (
+    <div className="hw4-try">
+      <Title id="hw9-try-young" level={2}>{text.sections.tryYoung}</Title>
+      <Paras list={T.intro} />
+      <Slider id="hw9-young-p" label={T.pLabel(p, q)} valueText={T.pLabel(p, q)} max={hw.HOLDER_PS.length - 1} value={pIndex} onChange={setPIndex} />
+      <div className="hw1-charts">
+        <figure className="hw1-figure kit-figure">
+          <HandlesEditor setup={youngSetup} params={params} onChange={onYoung} palette={palette} decimal={F.decimal} hidden={youngHidden} describe={describeYoung} label={T.youngLabel} className="hw9-young" />
+          <ChartLegend items={youngLegend} palette={palette} hidden={youngOff} onToggle={youngToggle} />
+          <figcaption>{T.youngTitle}</figcaption>
+        </figure>
+        <figure className="hw1-figure kit-figure">
+          <HandlesEditor setup={ballsSetup} params={params} onChange={onBalls} palette={palette} decimal={F.decimal} hidden={ballsHidden} describe={describeBalls} label={T.ballsLabel} className="hw9-balls" />
+          <ChartLegend items={ballsLegend} palette={palette} hidden={ballsOff} onToggle={ballsToggle} />
+          <figcaption>{T.ballsTitle}</figcaption>
+        </figure>
+      </div>
+      <Caption>{T.youngReadout(hw.young(corner[0], corner[1], p))}</Caption>
+      <Caption>{T.ballsReadout({ x: balls.x, y: balls.y, dot, equal, star })}</Caption>
+    </div>
+  );
+};
+
+const Security = ({ facts, text }) => (facts ? <Paras list={text.holder.security(facts)} /> : <p className="hw1-note hw1-pending">{text.ui.computing}</p>);
+
+const TryAttack = ({ text, palette }) => {
+  const T = text.tryAttack;
+  const F = text.fmt;
+  const [place, setPlace] = useState(null);
+  const [pIndex, setPIndex] = useState(view.ATTACK_START.p);
+  const [epsIndex, setEpsIndex] = useState(view.ATTACK_START.eps);
+  const p = hw.ATTACK_PS[pIndex];
+  const eps = hw.ATTACK_EPS[epsIndex];
+  const plane = useMemo(() => view.attackPlane(), []);
+  const curves = useMemo(() => view.evasionCurves(), []);
+  const setup = useMemo(() => ({ handles: view.attackHandles(), scene: view.attackScene, constrain: view.attackConstrain, step: 0.05, jump: true }), []);
+  const params = useMemo(() => ({ p, eps, names: T.names }), [p, eps, T]);
+  const [z, setZ] = useState(() => [setup.handles[0].x, setup.handles[0].y]);
+  const onChange = useCallback((s) => setZ(s.at.record), []);
+  const score = useCallback((v) => plane.det.b + plane.det.w[0] * v[0] + plane.det.w[1] * v[1], [plane]);
+  const describe = useCallback((id, s) => T.handle(s.at.record, score(s.at.record)), [T, score]);
+  const tip = useMemo(() => view.tips.attackPoint(text.tips), [text]);
+  const legend = useMemo(() => view.legends.attack(text), [text]);
+  const [off, toggle, hidden] = useHiddenParts(legend);
+  const data = useMemo(() => view.evasionData(curves, F.decimal), [curves, F]);
+  const evasionLegend = useMemo(() => view.legends.evasion(text), [text]);
+  const evasionTip = useMemo(() => view.tips.evasion(curves, text.tips), [curves, text]);
+  const handles = useMemo(
+    () => ({
+      items: view.epsHandles(eps, F),
+      onChange: (id, v) => setEpsIndex(hw.ATTACK_EPS.reduce((best, e, i) => (Math.abs(e - v) < Math.abs(hw.ATTACK_EPS[best] - v) ? i : best), 0)),
+    }),
+    [eps, F],
+  );
+  const facts = view.attackFacts(z, p, eps);
+  const share = curves.pair[pIndex].shares[epsIndex];
+  const normName = (v) => (v === Infinity ? T.norms.inf : v === 2 ? T.norms.two : T.norms.one);
+  const pText = (v) => (v === Infinity ? '∞' : F.plain(v));
+  const reset = () => setPlace({ record: [setup.handles[0].x, setup.handles[0].y] });
+  return (
+    <div className="hw4-try">
+      <Title id="hw9-try-attack" level={2}>{text.sections.tryAttack}</Title>
+      <Paras list={T.intro} />
+      <Choices label={T.pLabel} options={hw.ATTACK_PS.map((v, i) => [i, normName(v)])} value={pIndex} onChange={setPIndex} />
+      <Slider id="hw9-attack-eps" label={T.epsLabel(eps)} valueText={F.num(eps, 2)} max={hw.ATTACK_EPS.length - 1} value={epsIndex} onChange={setEpsIndex} />
+      <HandlesEditor setup={setup} params={params} onChange={onChange} palette={palette} decimal={F.decimal} hidden={hidden} describe={describe} tip={tip} label={T.canvasLabel} className="hw9-attack" place={place} />
+      <ChartLegend items={legend} palette={palette} hidden={off} onToggle={toggle} />
+      <Caption>{T.readout(facts, share)}</Caption>
+      <div className="hw1-charts">
+        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={evasionTip} wide legend={evasionLegend} handles={handles} />
+      </div>
+      <TableTitle>{T.tableTitle}</TableTitle>
+      <div tabIndex={0} className="hw1-scroll">
+        <table className="hw1-table hw1-compact hw9-wide hw9-whole">
+          <thead>
+            <tr>
+              {['p', 'q', 'normPair', 'medianPair', 'sharePair', 'normFull', 'medianFull', 'shareFull'].map((c) => (
+                <th key={c} scope="col">{typeof T.cols[c] === 'function' ? T.cols[c](eps) : T.cols[c]}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {hw.ATTACK_PS.map((v, i) => {
+              const pair = curves.pair[i];
+              const full = curves.full[i];
+              return (
+                <tr key={String(v)} className={i === pIndex ? 'is-marked' : ''}>
+                  <th scope="row">ℓ^{pText(v)}</th>
+                  <td>{pText(hw.conjugate(v))}</td>
+                  <td>{F.sig(pair.normW, 4)}</td>
+                  <td>{F.num(pair.median, 3)}</td>
+                  <td>{F.pct(pair.shares[epsIndex])}</td>
+                  <td>{F.sig(full.normW, 4)}</td>
+                  <td>{F.num(full.median, 3)}</td>
+                  <td>{F.pct(full.shares[epsIndex])}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="hw1-note">{T.tableNote}</p>
+      <p className="hw1-buttons">
+        <button type="button" className="button alt" onClick={reset}>{T.reset}</button>
+      </p>
+    </div>
+  );
+};
+
 // --- 2.1 Il dataset ---------------------------------------------------------------------------------
 
 const DatasetControls = ({ choice, setChoice, text }) => {
@@ -822,7 +1258,10 @@ const Dataset = ({ choice, setChoice, points, q, names, label, facts, text, pale
 // I punti da trascinare (attachPointsEditor in homework9.js, che disegna la
 // retta e la parabola): il canvas resta lo stesso, cambiano i punti, la
 // tavolozza, i decimali e i nomi.
-const PointsEditor = ({ points, onChange, palette, decimal, labels, label, hidden }) => {
+// the triangles of 1.9 are drawn with the line only
+const TRIANGLE_FITS = ['line'];
+
+const PointsEditor = ({ points, onChange, palette, decimal, labels, label, hidden, fits = null, decorate = null, className = '' }) => {
   const ref = useRef(null);
   const controls = useRef(null);
   const chartRef = useRef(null);
@@ -834,7 +1273,7 @@ const PointsEditor = ({ points, onChange, palette, decimal, labels, label, hidde
   useEffect(() => {
     const canvas = ref.current;
     let chart = null;
-    const editor = hw.attachPointsEditor(canvas, { xs: points.xs, ys: points.ys, onChange: (p) => change.current(p), palette, decimal, labels, hidden, requestDraw: () => chart && chart.redraw() });
+    const editor = hw.attachPointsEditor(canvas, { xs: points.xs, ys: points.ys, onChange: (p) => change.current(p), palette, decimal, labels, hidden, ...(fits ? { fits } : {}), decorate, requestDraw: () => chart && chart.redraw() });
     controls.current = editor;
     chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false, panKeys: 'shift' })] });
     chartRef.current = chart;
@@ -876,10 +1315,13 @@ const PointsEditor = ({ points, onChange, palette, decimal, labels, label, hidde
   useEffect(() => {
     if (controls.current) controls.current.setHidden(hidden);
   }, [hidden]);
+  useEffect(() => {
+    if (controls.current) controls.current.setDecorate(decorate);
+  }, [decorate]);
   return (
     <div className="kit-stage kit-source">
       <div className="kit-plot">
-        <canvas ref={ref} className="hw1-canvas hw7-editor" tabIndex={0} role="application" aria-label={label} />
+        <canvas ref={ref} className={`hw1-canvas hw7-editor${className ? ` ${className}` : ''}`} tabIndex={0} role="application" aria-label={label} />
       </div>
       {tools}
     </div>
@@ -1299,6 +1741,7 @@ function testCells(r, text, label, labNames) {
   if (r.key === 'order') head = rows.order(r.k);
   else if (r.key === 'bonferroni') head = rows.bonferroni(r.tests);
   else if (r.key === 'chosenF') head = rows.chosenF(label);
+  else if (r.key === 'rLaw') head = rows.rLaw(r.n);
   else if (r.key.startsWith('lab:')) head = rows.lab(labNames[r.lab]);
   else if (r.key.startsWith('F:')) head = rows.F(text.names.datasets[r.dataset]);
   else head = rows[r.key];
@@ -1406,6 +1849,11 @@ const Homework9 = () => {
   const lilliefors = useSteps(() => view.labLillieforsSteps(), 'lab');
   const labNames = useMemo(() => Object.fromEntries(labRows.map((r) => [r.key, streamName(r, N)])), [labRows, N]);
 
+  // --- la parte 1.B: la legge di r per la n scelta, i numeri che i testi citano ---
+  const [rSize, setRSize] = useState(view.R_LAW_START);
+  const rLaw = useMemo(() => view.rLawFacts(hw.R_SIZES[rSize]), [rSize]);
+  const ineq = useDeferred(() => view.inequalityFacts(), []);
+
   // --- il dataset (X, Y) della sezione 2 e i suoi numeri ---
   const [choice, setChoice] = useState(view.DATA_DEFAULT);
   const [yours, setYours] = useState(startYours);
@@ -1427,9 +1875,9 @@ const Homework9 = () => {
   const testRows = useMemo(
     () =>
       reps && repeats && equality
-        ? view.testRows({ path: path.analysis ? { ...path.analysis, uniform: path.uniform } : null, reps, k, superposition: merged, repeats, thin, lab: labRows, lilliefors: lill, model: usable ? q : null, label, equality })
+        ? view.testRows({ path: path.analysis ? { ...path.analysis, uniform: path.uniform } : null, reps, k, superposition: merged, repeats, thin, lab: labRows, lilliefors: lill, rLaw, model: usable ? q : null, label, equality })
         : null,
-    [reps, repeats, equality, path, k, merged, thin, labRows, lill, usable, q, label],
+    [reps, repeats, equality, path, k, merged, thin, labRows, lill, rLaw, usable, q, label],
   );
   const conclusion = useMemo(() => {
     if (!reps || !methods.value || !repeats || !checks || !path.analysis) return null;
@@ -1451,8 +1899,11 @@ const Homework9 = () => {
       pF: usable && q.identifiable && q.df > 0 ? q.pF : null,
       log10pF: q.log10pF,
       checks: checks.length,
+      // the conclusion quotes the law of r at n = 4, where it is uniform
+      rLaw: view.rLawFacts(4),
+      inequality: ineq,
     };
-  }, [reps, methods.value, repeats, checks, path, lambda, R, thin, labFacts, label, q, usable]);
+  }, [reps, methods.value, repeats, checks, path, lambda, R, thin, labFacts, label, q, usable, ineq]);
 
   const toc = useMemo(
     () => ({
@@ -1509,6 +1960,20 @@ const Homework9 = () => {
 
         <Title id="hw9-lab" level={1}>{S.lab}</Title>
         <Lab rows={labRows} facts={labFacts} lilliefors={lilliefors} text={text} palette={palette} />
+
+        <Title id="hw9-cauchy" level={1}>{S.cauchy}</Title>
+        <Cauchy facts={ineq} text={text} />
+        <TryVectors text={text} palette={palette} />
+
+        <Title id="hw9-normalization" level={1}>{S.normalization}</Title>
+        <Normalization facts={ineq} rSize={rSize} setRSize={setRSize} text={text} palette={palette} />
+        <TryTriangles text={text} palette={palette} />
+
+        <Title id="hw9-holder" level={1}>{S.holder}</Title>
+        <Holder text={text} palette={palette} />
+        <TryYoung text={text} palette={palette} />
+        <Security facts={ineq} text={text} />
+        <TryAttack text={text} palette={palette} />
       </section>
 
       {/* 2. La parabola */}

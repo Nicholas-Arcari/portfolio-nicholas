@@ -137,10 +137,10 @@ export const STATISTICS_HOMEWORK = [
     type: 'homework',
     theory: true,
     description: {
-      it: 'Il processo di Poisson simulato in tre modi, dalle sue tre definizioni: le leggi dei tempi di interarrivo e di arrivo, Exp(λ) e Gamma(k, λ), confrontate con quelle empiriche e dimostrate; sovrapposizione, diradamento e gli arrivi veri del laboratorio della tesina. Poi la regressione con una parabola: R², le due parabole, quando R² coincide con r² (con dimostrazione e verifica esatta) e il test F.',
-      en: 'The Poisson process simulated in three ways, from its three definitions: the laws of the interarrival and arrival times, Exp(λ) and Gamma(k, λ), compared with the empirical ones and proved; superposition, thinning and the real arrivals of the thesis laboratory. Then regression with a parabola: R², the two parabolas, when R² equals r² (with a proof and an exact check) and the F test.',
+      it: 'Il processo di Poisson simulato in tre modi: le leggi dei tempi di interarrivo e di arrivo, Exp(λ) e Gamma(k, λ), confrontate con quelle empiriche e dimostrate, e gli arrivi veri del laboratorio della tesina. Le disuguaglianze di Cauchy-Schwarz, che normalizza r, e di Hölder, fino all\'attacco peggiore a un rivelatore. Poi la regressione con una parabola: R², quando coincide con r² e il test F.',
+      en: 'The Poisson process simulated in three ways: the laws of the interarrival and arrival times, Exp(λ) and Gamma(k, λ), compared with the empirical ones and proved, and the real arrivals of the thesis laboratory. The Cauchy-Schwarz inequality, which normalizes r, and Hölder\'s, up to the worst attack on a detector. Then regression with a parabola: R², when it equals r², and the F test.',
     },
-    completed: '2026-12-04T15:32:00+01:00',
+    completed: '2026-12-05T21:36:00+01:00',
     due: '2026-12-10T21:00:00+01:00',
   },
   {

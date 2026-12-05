@@ -3,7 +3,7 @@
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
 // stessi calcoli (homework9.js, con gli arrivi del laboratorio della tesina
-// e i dati di NSL-KDD, Anscombe e Galton). La build
+// e i dati di NSL-KDD, Anscombe e Galton), Esercizio 1.B compreso. La build
 // (build/homework-standalone.js) lo unisce a view.js e texts.js in un unico
 // app.js, uno script classico che si apre anche da file:// con un doppio
 // clic su index.html.
@@ -83,6 +83,20 @@ const state = {
   draft: null,
   // "Prova: quando R^2 = r^2"
   equality: { ...view.EQUALITY_START },
+  // l'Esercizio 1.B: i due vettori, la legge di r, i punti dei triangoli,
+  // il partner di Hölder, l'esponente e i punti di Young e delle sfere,
+  // la norma, epsilon e il record dell'attacco (null: quelli di partenza)
+  vectors: { x: view.VECTORS_START.x.slice(), y: view.VECTORS_START.y.slice() },
+  rSize: view.R_LAW_START,
+  triangles: null,
+  trianglesMode: view.TRIANGLE_MODES[0],
+  p0: view.PARTNER_START,
+  youngP: view.YOUNG_START.p,
+  corner: [view.YOUNG_START.a, view.YOUNG_START.b],
+  balls: null,
+  attackP: view.ATTACK_START.p,
+  attackEps: view.ATTACK_START.eps,
+  record: null,
 };
 let text = HW9_TEXTS[state.lang];
 const regions = {};
@@ -101,6 +115,8 @@ let data = null;
 // i calcoli lenti, fatti una volta dopo il primo disegno
 let equalityRows = null;
 let checkRows = null;
+// i numeri fissi dell'Esercizio 1.B (la coppia di NSL-KDD, Anscombe, i rivelatori)
+let ineq = null;
 // il processo dal vivo: l'oggetto che scorre e il fotogramma in attesa
 const live = { process: null, frame: 0, figures: null };
 
@@ -132,6 +148,10 @@ const subtitle = (label) => h('p', { class: 'table-title' }, h('strong', { text:
 const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad' }, h('strong', { text: label }));
 const formulas = (content) => h('pre', { text: content });
 const caption = (label, live = 'polite') => h('div', { class: 'caption line', 'aria-live': live }, h('p', null, h('strong', { text: label })));
+/** A new text for a caption, in place: the live region stays the same and announces it. */
+const setCaption = (el, label) => {
+  el.querySelector('strong').textContent = label;
+};
 const strong = (t) => h('p', null, h('strong', { text: t }));
 const theorem = (t) => h('p', null, h('strong', { text: t }));
 const note = (t) => h('p', { class: 'note', text: t });
@@ -153,8 +173,8 @@ const keep = (name) => {
  * zoom, and the player of an `animation`. `keep` is the set of hidden
  * items that outlives the chart.
  */
-function figure(label, draw, chartData, { wide = false, tip = null, items = null, note: noteText = null, link = null, table: tableId = null, keep: hiddenItems = null, animation = null } = {}) {
-  return kit.createFigure({ label, draw, data: chartData, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note: noteText, link, table: tableId, keep: hiddenItems, wide, animation });
+function figure(label, draw, chartData, { wide = false, tip = null, items = null, note: noteText = null, link = null, table: tableId = null, keep: hiddenItems = null, animation = null, handles = null } = {}) {
+  return kit.createFigure({ label, draw, data: chartData, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note: noteText, link, table: tableId, keep: hiddenItems, wide, animation, handles });
 }
 
 /** Redraws a chart in place, with new data, label and tip, without replacing its canvas. */
@@ -171,7 +191,7 @@ function fill(region, ...nodes) {
   region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
 }
 
-/** A table: column headers, then rows of cells, each { text | node, class?, head? }; `id` for a table tied to a chart. */
+/** A table: column headers, then rows of cells, each { text | node, class?, head? }, with the part of the chart a row belongs to (`part`: the legend hides it); `id` for a table tied to a chart. */
 function table(className, headers, rows, id = null) {
   return h(
     'div',
@@ -185,7 +205,7 @@ function table(className, headers, rows, id = null) {
         null,
         rows.map((row) => h(
           'tr',
-          { class: row.class || null },
+          { class: row.class || null, 'data-part': row.part || null },
           row.cells.map((cell, i) => h(cell.head ? 'th' : 'td', { scope: cell.head ? 'row' : null, 'data-label': cell.head ? null : headers[i], class: cell.class || null }, cell.node || cell.text)),
         )),
       ),
@@ -876,6 +896,7 @@ function poissonSection() {
   regions.interarrival = h('div');
   regions.arrival = h('div');
   regions.counts = h('div');
+  regions.security = h('div', null, securityText());
   return h(
     'section',
     { class: SECTION_CLASS },
@@ -904,6 +925,377 @@ function poissonSection() {
     superpositionBlock(),
     title('hw9-lab', 1, S.lab),
     labBlock(),
+    title('hw9-cauchy', 1, S.cauchy),
+    cauchyBlock(),
+    tryVectorsBlock(),
+    title('hw9-normalization', 1, S.normalization),
+    normalizationBlock(),
+    tryTrianglesBlock(),
+    title('hw9-holder', 1, S.holder),
+    holderBlock(),
+    tryYoungBlock(),
+    regions.security,
+    tryAttackBlock(),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 1.8 - 1.10 L'Esercizio 1.B: Cauchy-Schwarz, la normalizzazione di r, Hölder
+// ---------------------------------------------------------------------------
+
+/**
+ * Handles to drag on a plane (attachHandlesEditor of homework9.js) in the
+ * box of the kit: `kind` names the canvas (vectors, young, balls, attack),
+ * `setup` holds the handles, the scene, the rule and the step. Returns the
+ * stage that goes into the page and the editor.
+ */
+function handlesStage(kind, label, setup, { params, hidden, describe, tip = null, onChange }) {
+  const canvas = h('canvas', { class: `chart editor ${kind}`, tabindex: 0, role: 'application', 'aria-label': label });
+  let stageChart = null;
+  const editor = hw.attachHandlesEditor(canvas, { ...setup, params, palette: palette(), decimal: text.fmt.decimal, hidden, describe, tip, onChange, requestDraw: () => stageChart && stageChart.redraw() });
+  const { stage, chart } = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
+  stageChart = chart;
+  return { stage, editor };
+}
+
+/** The handles of a box at the places the reader left them: the same ids and parts, the positions of `at`. */
+const placed = (handles, at) => handles.map((x) => ({ ...x, x: at[x.id][0], y: at[x.id][1] }));
+
+const actions = (label, onclick) => h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn alt', text: label, onclick }));
+
+const cauchyAfter = () => (ineq ? paras(text.cauchy.after(ineq)) : pending(text.ui.computing));
+
+function cauchyBlock() {
+  const C = text.cauchy;
+  regions.cauchyAfter = h('div', null, cauchyAfter());
+  return [h('p', { text: C.intro }), theorem(C.theorem), h('p', { text: C.proofsIntro }), formulas(C.formulas), regions.cauchyAfter];
+}
+
+function tryVectorsBlock() {
+  const T = text.tryVectors;
+  const F = text.fmt;
+  const facts = () => hw.cauchySchwarz(state.vectors.x, state.vectors.y);
+  const items = view.legends.vectors(text);
+  const hidden = keep('vectors');
+  const f0 = facts();
+  const readout = caption(T.readout(f0, state.vectors.x, state.vectors.y));
+  const parabola = figure(T.parabolaTitle, hw.drawPlane, view.schwarzParabolaData(f0, F.decimal), { wide: true, tip: view.tips.schwarzParabola(f0, text.tips), items: view.legends.schwarzParabola(text), keep: keep('schwarz-parabola') });
+  const setup = { handles: placed(view.vectorsHandles(), state.vectors), scene: view.vectorsScene, constrain: view.vectorsConstrain, step: view.VECTORS_STEP };
+  const { stage, editor } = handlesStage('vectors', T.canvasLabel, setup, {
+    params: { names: T.names },
+    hidden: kit.partsOf(items, hidden),
+    describe: (id, st) => T.handle(id, st.at[id][0], st.at[id][1]),
+    onChange: (st) => {
+      state.vectors = { x: st.at.x, y: st.at.y };
+      const f = facts();
+      setCaption(readout, T.readout(f, state.vectors.x, state.vectors.y));
+      refreshFigure(parabola, T.parabolaTitle, view.schwarzParabolaData(f, F.decimal), view.tips.schwarzParabola(f, text.tips));
+    },
+  });
+  return tryBox(
+    'hw9-try-vectors',
+    text.sections.tryVectors,
+    paras(T.intro),
+    stage,
+    kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette()),
+    readout,
+    charts(parabola),
+    actions(T.reset, () => editor.setAt({ x: view.VECTORS_START.x, y: view.VECTORS_START.y })),
+  );
+}
+
+function anscombeTable() {
+  const N = text.normalization;
+  const F = text.fmt;
+  if (!ineq) return pending(text.ui.computing);
+  return table(
+    'compact num wide-table',
+    ['set', 'r', 'oneMinus', 'sum', 'denominator', 'ratio', 'exact'].map((c) => N.cols[c]),
+    ineq.anscombe.map((a) => ({ cells: [{ head: true, text: ['I', 'II', 'III', 'IV'][a.set] }, { text: F.num(a.r, 6) }, { text: F.num(a.oneMinus, 6) }, { text: F.sig(a.sum, 7) }, { text: F.sig(a.denominator, 7) }, { text: F.num(a.ratio, 6) }, { text: N.exact(a.cauchyBinet, a.centred) }] })),
+  );
+}
+
+function updateRLaw() {
+  const N = text.normalization;
+  const F = text.fmt;
+  const n = hw.R_SIZES[state.rSize];
+  const law = view.rLawFacts(n);
+  const chartData = view.rLawData(law, F.decimal);
+  fill(regions.rLaw, charts(figure(N.chartTitle(n, law.R), hw.drawHistogram, chartData, { wide: true, tip: view.tips.bar(chartData, text.tips), items: view.legends.rLaw(text, n), keep: keep('r-law'), note: N.chartNote(law.R) })), caption(N.readout(law)));
+}
+
+function normalizationBlock() {
+  const N = text.normalization;
+  regions.anscombe = h('div', null, anscombeTable());
+  regions.rLaw = h('div');
+  updateRLaw();
+  // P(|r| >= 1/2) for independent pairs: a half with 4 pairs, almost nothing with 30
+  const beyond = (size) => 2 * (1 - hw.rCdf(0.5, size));
+  return [
+    h('p', { text: N.intro }),
+    formulas(N.formulas),
+    h('p', { text: N.triangles }),
+    formulas(N.trianglesFormulas),
+    h('p', { text: N.anscombe }),
+    subtitle(N.tableTitle),
+    regions.anscombe,
+    note(N.tableNote),
+    h('p', { text: N.lawIntro }),
+    formulas(N.lawFormulas),
+    h('p', { text: N.lawWhy }),
+    choices(N.sizeLabel, hw.R_SIZES.map((v, i) => [i, String(v)]), state.rSize, (i) => {
+      state.rSize = i;
+      updateRLaw();
+      updateTests();
+    }),
+    regions.rLaw,
+    h('p', { text: N.after(beyond(4), beyond(30)) }),
+  ];
+}
+
+const trianglesStart = () => ({ xs: Float64Array.from(view.TRIANGLES_START.xs), ys: Float64Array.from(view.TRIANGLES_START.ys) });
+
+function tryTrianglesBlock() {
+  const T = text.tryTriangles;
+  const F = text.fmt;
+  if (!state.triangles) state.triangles = trianglesStart();
+  const summary = () => T.summary(view.trianglesFacts(state.triangles.xs, state.triangles.ys, state.trianglesMode));
+  const readout = caption(summary());
+  const canvas = h('canvas', { class: 'chart editor triangles', tabindex: 0, role: 'application', 'aria-label': T.canvasLabel });
+  let editorChart = null;
+  const editor = hw.attachPointsEditor(canvas, {
+    xs: state.triangles.xs,
+    ys: state.triangles.ys,
+    palette: palette(),
+    decimal: F.decimal,
+    labels: { point: T.point, xName: 'X', yName: 'Y' },
+    fits: ['line'],
+    decorate: view.trianglesDecoration(state.trianglesMode),
+    onChange: (pts) => {
+      state.triangles = { xs: pts.xs, ys: pts.ys };
+      setCaption(readout, summary());
+    },
+    requestDraw: () => editorChart && editorChart.redraw(),
+  });
+  const { stage, chart } = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
+  editorChart = chart;
+  const items = view.legends.triangles(text);
+  const hidden = keep('triangles');
+  editor.setHidden(kit.partsOf(items, hidden));
+  const reset = () => {
+    state.triangles = trianglesStart();
+    editor.setPoints(state.triangles.xs, state.triangles.ys);
+    setCaption(readout, summary());
+  };
+  return tryBox(
+    'hw9-try-triangles',
+    text.sections.tryTriangles,
+    paras(T.intro),
+    choices(T.modeLabel, view.TRIANGLE_MODES.map((m) => [m, T.modes[m]]), state.trianglesMode, (m) => {
+      state.trianglesMode = m;
+      editor.setDecorate(view.trianglesDecoration(m));
+      setCaption(readout, summary());
+    }),
+    stage,
+    kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette()),
+    readout,
+    actions(T.reset, reset),
+  );
+}
+
+// the table of the power means: a column hidden in the legend of the chart leaves the table too
+const MEANS_TABLE = 'hw9-means-table';
+
+function holderBlock() {
+  const H = text.holder;
+  const F = text.fmt;
+  const means = view.powerMeans();
+  const pText = (p) => (p === Infinity ? '∞' : F.short(p, 4));
+  const rows = hw.holderRows();
+  const ratioOf = (p0) => {
+    const curves = hw.holderCurves(p0);
+    return { data: view.holderData(curves, F.decimal), tip: view.tips.holder(curves, text.tips) };
+  };
+  const first = ratioOf(state.p0);
+  let ratio = null;
+  // the line of p0 snaps to the exponents of the partners
+  const partner = (id, theta) => {
+    const p0 = hw.PARTNER_PS.reduce((best, v) => (Math.abs(1 / v - theta) < Math.abs(1 / best - theta) ? v : best), hw.PARTNER_PS[0]);
+    if (p0 === state.p0) return;
+    state.p0 = p0;
+    const next = ratioOf(p0);
+    refreshFigure(ratio, H.ratioTitle(p0), next.data, next.tip);
+    ratio.kit.setHandles({ items: view.partnerHandles(p0, F), onChange: partner });
+  };
+  ratio = figure(H.ratioTitle(state.p0), hw.drawLineChart, first.data, { wide: true, tip: first.tip, items: view.legends.holder(text), keep: keep('holder'), link: view.links.holder, handles: { items: view.partnerHandles(state.p0, F), onChange: partner } });
+  return [
+    h('p', { text: H.intro }),
+    formulas(H.formulas),
+    h('p', { text: H.youngIntro }),
+    formulas(H.youngFormulas),
+    h('p', { text: H.proofIntro }),
+    formulas(H.proofFormulas),
+    h('p', { text: H.consequencesIntro }),
+    formulas(H.consequences),
+    h('p', { text: H.meansText(means) }),
+    charts(figure(H.meansTitle, hw.drawLineChart, view.powerMeanData(means, F.decimal), { wide: true, tip: view.tips.powerMeans(means, text.tips), items: view.legends.powerMeans(text), keep: keep('means'), table: MEANS_TABLE })),
+    subtitle(H.meansTableTitle),
+    table(
+      'compact num wide-table whole',
+      ['column', 'm1', 'm2', 'm4', 'm16', 'max', 'zeros'].map((c) => H.meansCols[c]),
+      means.map((c, i) => ({ part: `series:${i}`, cells: [{ head: true, text: H.column(c.name) }, ...c.table.map((v) => ({ text: F.sig(v, 4) })), { text: F.sig(c.max, 4) }, { text: F.pct(c.zeros) }] })),
+      MEANS_TABLE,
+    ),
+    h('p', { text: H.ratioText(rows, view.PARTNER_START) }),
+    charts(ratio),
+    subtitle(H.tableTitle),
+    table(
+      'compact num wide-table whole',
+      ['p', 'q', 'normX', 'normY', 'dot', 'ratio', 'sum', 'bound'].map((c) => H.cols[c]),
+      rows.map((r) => ({ class: r.p === 2 ? 'is-marked' : null, cells: [{ head: true, text: pText(r.p) }, { text: pText(r.q) }, { text: F.sig(r.normX, 6) }, { text: F.sig(r.normY, 6) }, { text: F.sig(Math.abs(r.dot), 6) }, { text: F.num(r.ratio, 4) }, { text: F.sig(r.sumNorm, 6) }, { text: F.sig(r.normXp + r.normYp, 6) }] })),
+      view.LINKED_TABLES.holder,
+    ),
+    note(H.tableNote),
+  ];
+}
+
+function tryYoungBlock() {
+  const T = text.tryYoung;
+  const p = () => hw.HOLDER_PS[state.youngP];
+  const ballsStart = view.ballsHandles(hw.HOLDER_PS[view.YOUNG_START.p]);
+  if (!state.balls) state.balls = Object.fromEntries(ballsStart.map((x) => [x.id, [x.x, x.y]]));
+  const youngText = () => T.youngReadout(hw.young(state.corner[0], state.corner[1], p()));
+  const ballsText = () => {
+    const { x, y } = state.balls;
+    const star = hw.dualVector(x, p());
+    const equal = Math.hypot(y[0] - star[0], y[1] - star[1]) < 1e-9;
+    return T.ballsReadout({ x, y, dot: x[0] * y[0] + x[1] * y[1], equal, star });
+  };
+  const youngCaption = caption(youngText());
+  const ballsCaption = caption(ballsText());
+  const youngItems = view.legends.young(text);
+  const ballsItems = view.legends.balls(text);
+  const youngHidden = keep('young');
+  const ballsHidden = keep('balls');
+  const young = handlesStage('young', T.youngLabel, { handles: placed(view.youngHandles(), { corner: state.corner }), scene: view.youngScene, constrain: view.youngConstrain, step: 0.05 }, {
+    params: { p: p() },
+    hidden: kit.partsOf(youngItems, youngHidden),
+    describe: (id, st) => T.corner(st.at.corner[0], st.at.corner[1]),
+    onChange: (st) => {
+      state.corner = st.at.corner;
+      setCaption(youngCaption, youngText());
+    },
+  });
+  const balls = handlesStage('balls', T.ballsLabel, { handles: placed(ballsStart, state.balls), scene: view.ballsScene, constrain: view.ballsConstrain, step: 0.05 }, {
+    params: { p: p() },
+    hidden: kit.partsOf(ballsItems, ballsHidden),
+    describe: (id, st) => T.point(id, st.at[id]),
+    onChange: (st) => {
+      state.balls = { x: st.at.x, y: st.at.y };
+      setCaption(ballsCaption, ballsText());
+    },
+  });
+  const exponent = slider('hw9-young-p', T.pLabel(p(), hw.conjugate(p())), hw.HOLDER_PS.length - 1, state.youngP, (i) => {
+    state.youngP = i;
+    exponent.label(T.pLabel(p(), hw.conjugate(p())));
+    young.editor.setParams({ p: p() });
+    balls.editor.setParams({ p: p() });
+    setCaption(youngCaption, youngText());
+    setCaption(ballsCaption, ballsText());
+  });
+  const pair = (stage, items, hidden, editor, label) => h('figure', { class: 'figure kit-figure' }, stage, kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette()), h('figcaption', { text: label }));
+  return tryBox(
+    'hw9-try-young',
+    text.sections.tryYoung,
+    paras(T.intro),
+    exponent.el,
+    charts(pair(young.stage, youngItems, youngHidden, young.editor, T.youngTitle), pair(balls.stage, ballsItems, ballsHidden, balls.editor, T.ballsTitle)),
+    youngCaption,
+    ballsCaption,
+  );
+}
+
+const securityText = () => (ineq ? paras(text.holder.security(ineq)) : pending(text.ui.computing));
+
+function tryAttackBlock() {
+  const T = text.tryAttack;
+  const F = text.fmt;
+  const plane = view.attackPlane();
+  const curves = view.evasionCurves();
+  const start = view.attackHandles();
+  if (!state.record) state.record = [start[0].x, start[0].y];
+  const p = () => hw.ATTACK_PS[state.attackP];
+  const eps = () => hw.ATTACK_EPS[state.attackEps];
+  const params = () => ({ p: p(), eps: eps(), names: T.names });
+  const score = (v) => plane.det.b + plane.det.w[0] * v[0] + plane.det.w[1] * v[1];
+  const readoutText = () => T.readout(view.attackFacts(state.record, p(), eps()), curves.pair[state.attackP].shares[state.attackEps]);
+  const readout = caption(readoutText());
+  const items = view.legends.attack(text);
+  const hidden = keep('attack');
+  const attack = handlesStage('attack', T.canvasLabel, { handles: placed(start, { record: state.record }), scene: view.attackScene, constrain: view.attackConstrain, step: 0.05, jump: true }, {
+    params: params(),
+    hidden: kit.partsOf(items, hidden),
+    describe: (id, st) => T.handle(st.at.record, score(st.at.record)),
+    tip: view.tips.attackPoint(text.tips),
+    onChange: (st) => {
+      state.record = st.at.record;
+      setCaption(readout, readoutText());
+    },
+  });
+  const normName = (v) => (v === Infinity ? T.norms.inf : v === 2 ? T.norms.two : T.norms.one);
+  const pText = (v) => (v === Infinity ? '∞' : F.plain(v));
+  const tableRegion = h('div');
+  const updateTable = () => fill(
+    tableRegion,
+    table(
+      'compact num wide-table whole',
+      ['p', 'q', 'normPair', 'medianPair', 'sharePair', 'normFull', 'medianFull', 'shareFull'].map((c) => (typeof T.cols[c] === 'function' ? T.cols[c](eps()) : T.cols[c])),
+      hw.ATTACK_PS.map((v, i) => {
+        const pair = curves.pair[i];
+        const full = curves.full[i];
+        return { class: i === state.attackP ? 'is-marked' : null, cells: [{ head: true, text: `ℓ^${pText(v)}` }, { text: pText(hw.conjugate(v)) }, { text: F.sig(pair.normW, 4) }, { text: F.num(pair.median, 3) }, { text: F.pct(pair.shares[state.attackEps]) }, { text: F.sig(full.normW, 4) }, { text: F.num(full.median, 3) }, { text: F.pct(full.shares[state.attackEps]) }] };
+      }),
+    ),
+  );
+  let evasionFigure = null;
+  let epsSlider = null;
+  const changed = () => {
+    attack.editor.setParams(params());
+    setCaption(readout, readoutText());
+    updateTable();
+  };
+  const setEps = (i) => {
+    state.attackEps = i;
+    epsSlider.label(T.epsLabel(eps()));
+    epsSlider.input.value = String(i);
+    evasionFigure.kit.setHandles({ items: view.epsHandles(eps(), F), onChange: onEps });
+    changed();
+  };
+  // the line of epsilon on the chart snaps to the sizes of the slider
+  function onEps(id, v) {
+    const i = hw.ATTACK_EPS.reduce((best, e, k) => (Math.abs(e - v) < Math.abs(hw.ATTACK_EPS[best] - v) ? k : best), 0);
+    if (i !== state.attackEps) setEps(i);
+  }
+  epsSlider = slider('hw9-attack-eps', T.epsLabel(eps()), hw.ATTACK_EPS.length - 1, state.attackEps, (i) => setEps(i));
+  evasionFigure = figure(T.chartTitle, hw.drawLineChart, view.evasionData(curves, F.decimal), { wide: true, tip: view.tips.evasion(curves, text.tips), items: view.legends.evasion(text), keep: keep('evasion'), handles: { items: view.epsHandles(eps(), F), onChange: onEps } });
+  updateTable();
+  return tryBox(
+    'hw9-try-attack',
+    text.sections.tryAttack,
+    paras(T.intro),
+    choices(T.pLabel, hw.ATTACK_PS.map((v, i) => [i, normName(v)]), state.attackP, (i) => {
+      state.attackP = i;
+      changed();
+    }),
+    epsSlider.el,
+    attack.stage,
+    kit.legend(items, (parts) => attack.editor.setHidden(parts), hidden, palette()),
+    readout,
+    charts(evasionFigure),
+    subtitle(T.tableTitle),
+    tableRegion,
+    note(T.tableNote),
+    actions(T.reset, () => attack.editor.setAt({ record: [start[0].x, start[0].y] })),
   );
 }
 
@@ -1458,6 +1850,7 @@ function testCells(r) {
   if (r.key === 'order') head = rows.order(r.k);
   else if (r.key === 'bonferroni') head = rows.bonferroni(r.tests);
   else if (r.key === 'chosenF') head = rows.chosenF(data.label);
+  else if (r.key === 'rLaw') head = rows.rLaw(r.n);
   else if (r.key.startsWith('lab:')) head = rows.lab(streamName(labRows.find((x) => x.key === r.lab)));
   else if (r.key.startsWith('F:')) head = rows.F(text.names.datasets[r.dataset]);
   else head = rows[r.key];
@@ -1483,6 +1876,7 @@ function updateTests() {
     thin: streams.thin,
     lab: labRows,
     lilliefors: lill,
+    rLaw: view.rLawFacts(hw.R_SIZES[state.rSize]),
     model: data.usable ? data.q : null,
     label: data.label,
     equality: equalityRows,
@@ -1544,6 +1938,8 @@ function updateConclusion() {
       pF: data.usable && q.identifiable && q.df > 0 ? q.pF : null,
       log10pF: q.log10pF,
       checks: checkRows.length,
+      rLaw: view.rLawFacts(4),
+      inequality: ineq,
     })),
   );
 }
@@ -1747,11 +2143,15 @@ function boot() {
   setTimeout(() => {
     try {
       equalityRows = view.equalityRows();
+      ineq = view.inequalityFacts();
       checkRows = hw.verifyAll();
     } catch (error) {
       checkRows = [{ group: 'data', name: text.ui.error(error instanceof Error ? error.message : String(error)), expected: '', actual: '', ok: false }];
     }
     updateEquality();
+    fill(regions.cauchyAfter, cauchyAfter());
+    fill(regions.anscombe, anscombeTable());
+    fill(regions.security, securityText());
     updateVerify();
     updateTests();
     updateConclusion();

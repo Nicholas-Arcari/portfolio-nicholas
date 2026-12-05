@@ -410,6 +410,19 @@ pre {
   min-width: 40em;
 }
 
+/* le tabelle della 1.B, con nomi di colonne come same_srv_rate e
+   intestazioni come "ε mediana (2 colonne)": parole e numeri vanno a capo
+   solo agli spazi, mai a meta', e le colonne si fanno larghe quanto chiede
+   il contenuto, non tutte uguali; sui telefoni la tabella scorre di lato */
+.table.compact.whole {
+  table-layout: auto;
+}
+
+.table.compact.whole th,
+.table.compact.whole td {
+  overflow-wrap: normal;
+}
+
 .table.discussion th[data-label] {
   font-weight: 600;
 }
