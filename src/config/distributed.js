@@ -204,4 +204,56 @@ export const DS_LECTURES = [
       it: 'Perché il consenso sincrono richiede f+1 round, e perché in un sistema asincrono non si può risolvere affatto se un processo può andare in crash (FLP). Poi Paxos, per i sistemi sincroni prima o poi: i tre ruoli, i numeri di round, le proprietà da P1 a P2c, le due fasi, lo pseudo-codice con la dimostrazione di safety, i dueling proposers e il leader che ripristina la termination.',
     },
   },
+  {
+    n: 16,
+    slug: 'lecture-16',
+    file: 'lecture-16',
+    title: {
+      en: 'Paxos: Pseudocode, Proof of Safety and Exercises',
+      it: 'Paxos: pseudo-codice, dimostrazione di safety ed esercizi',
+    },
+    description: {
+      en: 'Paxos a second time, starting from its pseudocode. The proposer, the acceptor and the learner read line by line: the filter on the promises, the multiset of the learner, why a timeout is needed and how an acceptor can vote for two values. The proof of safety by induction on the rounds, how round numbers are divided and what a collision breaks, the leader that restores termination, and exercises on old rounds and on round numbers made of pairs.',
+      it: 'Paxos una seconda volta, a partire dal suo pseudo-codice. Il proposer, l\'acceptor e il learner letti riga per riga: il filtro sulle promesse, il multiinsieme del learner, perché serve un timeout e come un acceptor può votare per due valori. La dimostrazione di safety per induzione sui round, come si dividono i numeri di round e che cosa rompe una collisione, il leader che ripristina la termination, ed esercizi sui round vecchi e sui numeri di round fatti di coppie.',
+    },
+  },
+  {
+    n: 17,
+    slug: 'lecture-17',
+    file: 'lecture-17',
+    title: {
+      en: 'Total Order Broadcast Built on Consensus',
+      it: 'Total order broadcast costruito sul consenso',
+    },
+    description: {
+      en: 'Why replicas need a total order, and the regular and uniform specifications of total order broadcast. The consensus-based algorithm: reliable broadcast to disseminate, one instance of consensus per round to order; its pseudocode, an execution and the proof. Why the broadcast is needed, which consensus makes the order uniform, the equivalence between total order broadcast and consensus with what FLP implies, and exercises on causal total order and on mutual exclusion.',
+      it: 'Perché le repliche hanno bisogno di un ordine totale, e le specifiche regolare e uniforme del total order broadcast. L\'algoritmo basato sul consenso: il reliable broadcast per diffondere, un\'istanza di consenso per round per ordinare; lo pseudo-codice, un\'esecuzione e la dimostrazione. Perché serve il broadcast, quale consenso rende uniforme l\'ordine, l\'equivalenza fra total order broadcast e consenso con ciò che ne segue da FLP, ed esercizi sull\'ordine totale causale e sulla mutua esclusione.',
+    },
+  },
+  {
+    n: 18,
+    slug: 'lecture-18',
+    file: 'lecture-18',
+    title: {
+      en: 'Software Replication and Primary-Backup',
+      it: 'Replicazione software e primary-backup',
+    },
+    description: {
+      en: 'Why objects are replicated: availability, independent failures and diversity. The replicated object, linearizability on lists and stacks, and the three sufficient conditions (atomicity, ordering, blocking operations). Primary-backup in a synchronous system: the normal case, the crash of a backup and the three scenarios of a primary crash, with unique requests, the election of the most updated backup and the alignment of the backups. Why an append-only list would solve consensus, and the strengths and weaknesses of primary-backup.',
+      it: 'Perché si replicano gli oggetti: disponibilità, guasti indipendenti e diversità. L\'oggetto replicato, la linearizzabilità su liste e pile, e le tre condizioni sufficienti (atomicity, ordering, blocking operations). Il primary-backup in un sistema sincrono: il caso normale, il crash di un backup e i tre scenari del crash del primary, con le richieste uniche, l\'elezione del backup più aggiornato e l\'allineamento dei backup. Perché una lista append-only risolverebbe il consenso, e i punti di forza e le debolezze del primary-backup.',
+    },
+  },
+  {
+    n: 19,
+    slug: 'lecture-19',
+    file: 'lecture-19',
+    title: {
+      en: 'Active Replication and Raft',
+      it: 'Replicazione attiva e Raft',
+    },
+    description: {
+      en: 'Active replication: deterministic replicas that receive every command through a total order broadcast, why the client can trust the first reply, and its weaknesses (non-deterministic operations, the cost of the broadcast with many clients, a set of clients that changes over time, reads that cannot be local). When replicated objects need consensus. Then Raft, for eventually synchronous systems: leader election with terms, votes and random timeouts, log replication and its consistency check, the voting rule and the commitment rule that keep it safe when the leader changes, the repair of the logs, old leaders and clients. The lecture closes with the Cloudflare incident of November 2020.',
+      it: 'La replicazione attiva: repliche deterministiche che ricevono ogni comando con un total order broadcast, perché il client può fidarsi della prima risposta, e le sue debolezze (operazioni non deterministiche, il costo del broadcast con molti client, un insieme di client che cambia nel tempo, letture che non possono essere locali). Quando gli oggetti replicati richiedono il consenso. Poi Raft, per i sistemi sincroni prima o poi: la leader election con term, voti e timeout casuali, la replicazione del log e il suo controllo di consistenza, la regola di voto e la regola di commit che lo rendono sicuro quando il leader cambia, la riparazione dei log, i vecchi leader e i client. La lezione si chiude con l\'incidente di Cloudflare del novembre 2020.',
+    },
+  },
 ];
