@@ -24,6 +24,11 @@
 .ds-doc .katex {
     font-size: 1.1em;
 }
+/* Una formula e la punteggiatura che la segue non vanno a capo fra loro
+   (NotesDoc.jsx) */
+.ds-nobr {
+    white-space: nowrap;
+}
 /* Una formula a se': centrata, e se e' piu' larga della colonna scorre dentro
    il suo riquadro invece di allargare la pagina */
 .ds-math-display {

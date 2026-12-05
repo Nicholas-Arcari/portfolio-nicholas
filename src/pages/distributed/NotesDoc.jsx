@@ -9,6 +9,16 @@ import Tex from './Tex';
 import { figure } from './figures';
 import '../../i18n/distributed';
 
+// KaTeX compone una formula con blocchi inline-block, e dopo un blocco cosi'
+// il browser puo' andare a capo anche davanti a una virgola, che resterebbe in
+// testa alla riga. Per questo la punteggiatura che segue una formula sta con
+// la formula in uno span che non va a capo (ds-nobr, in distributed.css).
+const PUNCTUATION = /^[,.;:!?)\]]+/;
+
+function glued(node) {
+  return node && node.t === 'text' ? node.v.match(PUNCTUATION) : null;
+}
+
 /** Il testo di un blocco: grassetto, corsivo, codice e formule. */
 export function Inline({ nodes }) {
   return nodes.map((node, i) => {
@@ -19,12 +29,17 @@ export function Inline({ nodes }) {
         return <em key={i}><Inline nodes={node.c} /></em>;
       case 'code':
         return <code key={i}>{node.v}</code>;
-      case 'math':
-        return <Tex key={i} tex={node.v} />;
+      case 'math': {
+        const punctuation = glued(nodes[i + 1]);
+        if (!punctuation) return <Tex key={i} tex={node.v} />;
+        return <span key={i} className="ds-nobr"><Tex tex={node.v} />{punctuation[0]}</span>;
+      }
       case 'dmath':
         return <Tex key={i} tex={node.v} display />;
-      default:
-        return node.v;
+      default: {
+        const punctuation = i > 0 && nodes[i - 1].t === 'math' ? glued(node) : null;
+        return punctuation ? node.v.slice(punctuation[0].length) : node.v;
+      }
     }
   });
 }
