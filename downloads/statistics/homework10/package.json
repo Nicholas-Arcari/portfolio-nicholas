@@ -1,0 +1,15 @@
+{
+  "name": "homework10-statistics",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Homework #10 - Statistics: geometric Brownian motion and the Ornstein-Uhlenbeck process, the Poisson law as the limit of the multinomial, Markov's and Chebyshev's inequalities.",
+  "author": "Nicholas Arcari",
+  "type": "commonjs",
+  "main": "homework10.js",
+  "scripts": {
+    "start": "node homework10.js"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}
