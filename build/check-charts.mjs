@@ -33,6 +33,7 @@ import { agent } from './charts/agent.mjs';
 import { firefoxVersion, launchChromium, launchFirefox } from './browsers.mjs';
 import { HOMEWORK } from './charts/homework.mjs';
 import { desktopChecks, touchChecks } from './charts/scenarios.mjs';
+import { UNPUBLISHED, folderOf } from './homework-standalone.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LIVE = 'https://nicholas-arcari.github.io/portfolio-nicholas/';
@@ -91,7 +92,7 @@ async function job(browser, hw, variant, mode, base) {
 /** Le prove di un browser, una dopo l'altra (Firefox: uno per il mouse e uno per le dita). */
 async function runBrowser(kind, plan, base, report) {
   const each = async (browser, mode) => {
-    for (const hw of plan.homework) for (const variant of plan.variants) report(browser.name, hw, variant, mode, await job(browser, hw, variant, mode, base));
+    for (const [hw, variant] of plan.jobs) report(browser.name, hw, variant, mode, await job(browser, hw, variant, mode, base));
   };
   if (kind === 'chromium') {
     const browser = await launchChromium({ ignore: IGNORE });
@@ -117,12 +118,14 @@ async function main() {
   const verbose = flag('verbose');
   if (!live && !existsSync(`${ROOT}dist/index.html`)) throw new Error('manca dist: prima la build (npm run check:charts la fa da se\')');
   const only = option('only') ? option('only').split(',') : null;
+  const homework = HOMEWORK.filter((hw) => !only || only.includes(hw.id));
+  if (!homework.length) throw new Error(`nessun homework con questi nomi: ${only.join(', ')} (ci sono ${HOMEWORK.map((hw) => hw.id).join(', ')})`);
+  // i programmi non ancora pubblicati li serve solo vite preview: sul sito pubblicato si salta il loro zip
+  const missing = live ? UNPUBLISHED.map(folderOf) : [];
   const plan = {
-    homework: HOMEWORK.filter((hw) => !only || only.includes(hw.id)),
-    variants: pick('site', 'zip'),
+    jobs: homework.flatMap((hw) => pick('site', 'zip').filter((variant) => variant === 'site' || !missing.includes(hw.zip)).map((variant) => [hw, variant])),
     modes: pick('mouse', 'touch'),
   };
-  if (!plan.homework.length) throw new Error(`nessun homework con questi nomi: ${only.join(', ')} (ci sono ${HOMEWORK.map((hw) => hw.id).join(', ')})`);
   let kinds = pick('chromium', 'firefox');
   if (kinds.includes('firefox') && !firefoxVersion()) {
     console.log('check-charts: Firefox non trovato, lo salto');
@@ -132,7 +135,7 @@ async function main() {
 
   const server = live ? null : await preview({ root: ROOT, logLevel: 'silent', preview: { port: 4318, strictPort: false } });
   const base = live ? LIVE : server.resolvedUrls.local[0];
-  console.log(`check-charts: ${plan.homework.map((hw) => hw.name).join(', ')} su ${base} (${kinds.join(' e ')})`);
+  console.log(`check-charts: ${homework.map((hw) => hw.name).join(', ')} su ${base} (${kinds.join(' e ')})`);
 
   let total = 0;
   const failures = [];

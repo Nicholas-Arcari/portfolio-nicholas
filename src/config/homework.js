@@ -144,6 +144,18 @@ export const STATISTICS_HOMEWORK = [
     due: '2026-12-10T21:00:00+01:00',
   },
   {
+    // in preparazione: la consegna non e' ancora arrivata. La pagina ha gia'
+    // lo scheletro (pages/statistics/hw10); la teoria e il programma
+    // scaricabile si accendono con il contenuto
+    slug: 'homework-10',
+    name: 'Homework #10',
+    type: 'homework',
+    theory: false,
+    description: { it: 'In preparazione.', en: 'In preparation.' },
+    completed: null,
+    due: '2026-12-17T21:00:00+01:00',
+  },
+  {
     // progetto di gruppo: The Anomaly Guard. Il codice sta nel suo repository;
     // la pagina ne mostra la demo pubblicata (Project1.jsx)
     slug: 'project-1',

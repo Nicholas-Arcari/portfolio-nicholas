@@ -33,13 +33,13 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
  * consegna dell'Exercise 1, la lista di parole di BIP-39 dell'Exercise 2, il
  * corpus dell'Homework #2, i record di NSL-KDD dell'Homework #6, gli SMS e
  * NSL-KDD dell'Homework #7, le colonne numeriche di NSL-KDD dell'Homework #8;
- * gli Homework #3, #4 e #5 non ne hanno). `ui`
+ * gli Homework #3, #4, #5 e #10 non ne hanno). `ui`
  * sono i moduli dell'interfaccia comuni a piu' homework, uniti ad app.js
  * prima di view.js: il kit dei grafici interattivi (chartkit), nell'ordine
  * in cui dipendono l'uno dall'altro.
  * `published: false` tiene un programma fuori dal sito pubblicato: la build
  * lo genera comunque (cosi' una conversione rotta la ferma subito) ma non
- * lo scrive in dist, e in sviluppo resta raggiungibile per provarlo: serve
+ * lo scrive in dist; per provarlo lo servono vite dev e vite preview. Serve
  * a preparare lo scheletro di un homework prima della consegna.
  */
 // il kit dei grafici interattivi, nell'ordine in cui i moduli dipendono l'uno dall'altro
@@ -156,9 +156,24 @@ export const HOMEWORKS = [
     contents: 'Data and computations: the connection arrivals of the laboratory of the thesis (Zeek conn.log of twenty benign hosts and of nmap -T4 and -T1),\n * 14 numerical columns of NSL-KDD (KDDTest+), Anscombe\'s quartet and Galton\'s heights; the Poisson process by exponential gaps, by a Poisson count\n * with uniform times and by a Bernoulli grid, its repetitions, superposition and thinning; Kolmogorov\'s exact law (Durbin\'s matrix), Lilliefors by\n * simulation, Ljung-Box, the index of dispersion and the chi-square fit; Cauchy-Schwarz, Lagrange and Cauchy-Binet in exact arithmetic, the law of r\n * under independence, Young, Hölder with its dual vectors, Minkowski and the power means, a linear detector and its worst l^p attacks; least squares polynomials by Householder QR on the centred x, orthogonal\n * polynomials, R^2 and r^2 with the partial correlation, the F test, exact rational checks with BigInt, condition numbers; xoshiro128** and\n * SplitMix64, charts with labels and toggling legends, the points to drag, and command line (node homework9.js [options]).',
     description: 'Homework #9 - Statistics: the Poisson process, simulated and tested, with the laws of its gaps and arrival times proved, on simulated and real arrivals; regression with a parabola, R^2 and when it equals r^2.',
   },
+  {
+    number: '10',
+    name: 'Homework #10',
+    source: 'hw10',
+    library: 'homework10.js',
+    global: 'Homework10',
+    inner: [],
+    ui: CHARTKIT,
+    contents: 'Skeleton, ready before the assignment: xoshiro128** and SplitMix64, Box-Muller, the normal and chi-square laws, the two tests of the generator,\n * the histogram with labels and toggling legends, the checks, and command line (node homework10.js [options]).',
+    description: 'Homework #10 - Statistics: in preparation, the assignment has not arrived yet.',
+    published: false,
+  },
 ];
 
-const folderOf = (hw) => `homework${hw.number}`;
+export const folderOf = (hw) => `homework${hw.number}`;
+
+/** The programs that are generated but not published yet. */
+export const UNPUBLISHED = HOMEWORKS.filter((hw) => hw.published === false);
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -374,6 +389,36 @@ export function zipFiles(hw, files, date = sourceDate(hw)) {
 
 // --- Plugin di Vite -------------------------------------------------------
 
+/** Serves `programs`, as folders and as zips, from a server of Vite: made again from the sources at every request. */
+function serve(server, programs) {
+  server.middlewares.use((req, res, next) => {
+    const prefix = `${server.config.base}${OUTPUT}/`;
+    const url = (req.url || '').split('?')[0];
+    if (!url.startsWith(prefix)) return next();
+    const rest = url.slice(prefix.length);
+    const hw = programs.find((h) => rest === `${folderOf(h)}.zip` || rest.startsWith(`${folderOf(h)}/`));
+    if (!hw) return next();
+    try {
+      const files = standaloneFiles(hw);
+      let name = null;
+      let body = null;
+      if (rest === `${folderOf(hw)}.zip`) {
+        name = rest;
+        body = zipFiles(hw, files);
+      } else {
+        name = rest.slice(folderOf(hw).length + 1) || 'index.html';
+        if (!Object.hasOwn(files, name)) return next();
+        body = files[name];
+      }
+      res.setHeader('Content-Type', CONTENT_TYPES[path.extname(name)] || 'application/octet-stream');
+      res.end(body);
+    } catch (error) {
+      next(error);
+    }
+    return undefined;
+  });
+}
+
 export default function homeworkStandalone() {
   return {
     name: 'homework-standalone',
@@ -391,34 +436,14 @@ export default function homeworkStandalone() {
       }
     },
 
-    // In sviluppo: gli stessi file, rigenerati a ogni richiesta dai sorgenti
+    // In sviluppo tutti i programmi; con vite preview solo quelli che in dist
+    // non ci sono perche' non ancora pubblicati, cosi' la prova dei grafici
+    // (build/check-charts.mjs) apre anche loro
     configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const prefix = `${server.config.base}${OUTPUT}/`;
-        const url = (req.url || '').split('?')[0];
-        if (!url.startsWith(prefix)) return next();
-        const rest = url.slice(prefix.length);
-        const hw = HOMEWORKS.find((h) => rest === `${folderOf(h)}.zip` || rest.startsWith(`${folderOf(h)}/`));
-        if (!hw) return next();
-        try {
-          const files = standaloneFiles(hw);
-          let name = null;
-          let body = null;
-          if (rest === `${folderOf(hw)}.zip`) {
-            name = rest;
-            body = zipFiles(hw, files);
-          } else {
-            name = rest.slice(folderOf(hw).length + 1) || 'index.html';
-            if (!Object.hasOwn(files, name)) return next();
-            body = files[name];
-          }
-          res.setHeader('Content-Type', CONTENT_TYPES[path.extname(name)] || 'application/octet-stream');
-          res.end(body);
-        } catch (error) {
-          next(error);
-        }
-        return undefined;
-      });
+      serve(server, HOMEWORKS);
+    },
+    configurePreviewServer(server) {
+      serve(server, UNPUBLISHED);
     },
   };
 }

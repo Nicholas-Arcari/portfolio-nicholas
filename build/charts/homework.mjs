@@ -199,4 +199,21 @@ export const HOMEWORK = [
       { kind: 'drag', title: 'la parabola da trascinare', section: 'hw9-try-parabola', site: 'canvas.hw7-editor', zip: 'canvas.editor', zoomAt: [0.5, 0.5], rows: POINT_ROWS },
     ],
   },
+  {
+    // lo scheletro prima della consegna: il campione del generatore
+    id: 'hw10',
+    name: 'HW10',
+    route: '/statistics/homework-10',
+    zip: 'homework10',
+    anchors: ['hw10-conclusion'],
+    charts: 1,
+    players: 1,
+    checks: 21,
+    steps: [
+      { type: 'slider', title: '1.1, la dimensione del campione', section: 'hw10-generator', chart: 0 },
+      { type: 'choice', title: '1.1, la legge normale', section: 'hw10-generator', button: '^(Normale standard|Standard normal)$' },
+      { type: 'box', title: '1.1, le classi', section: 'hw10-generator', chart: 0, tip: true },
+      { type: 'wheel', title: '1.1, lo zoom', section: 'hw10-generator', chart: 0, tip: true },
+    ],
+  },
 ];

@@ -41,6 +41,7 @@ const Homework6 = lazy(() => import('./pages/statistics/Homework6'));
 const Homework7 = lazy(() => import('./pages/statistics/Homework7'));
 const Homework8 = lazy(() => import('./pages/statistics/Homework8'));
 const Homework9 = lazy(() => import('./pages/statistics/Homework9'));
+const Homework10 = lazy(() => import('./pages/statistics/Homework10'));
 const Project1 = lazy(() => import('./pages/statistics/Project1'));
 const Thesis = lazy(() => import('./pages/statistics/Thesis'));
 const RetiList = lazy(() => import('./pages/reti/RetiList'));
@@ -59,6 +60,7 @@ const Theory6 = lazy(() => import('./pages/statistics/theory/Theory6'));
 const Theory7 = lazy(() => import('./pages/statistics/theory/Theory7'));
 const Theory8 = lazy(() => import('./pages/statistics/theory/Theory8'));
 const Theory9 = lazy(() => import('./pages/statistics/theory/Theory9'));
+const Theory10 = lazy(() => import('./pages/statistics/theory/Theory10'));
 
 function App() {
   return (
@@ -101,6 +103,7 @@ function App() {
                 <Route path="/statistics/homework-7" element={<Homework7 />} />
                 <Route path="/statistics/homework-8" element={<Homework8 />} />
                 <Route path="/statistics/homework-9" element={<Homework9 />} />
+                <Route path="/statistics/homework-10" element={<Homework10 />} />
                 <Route path="/statistics/project-1" element={<Project1 />} />
                 <Route path="/statistics/thesis" element={<Thesis />} />
                 <Route path="/reti-di-calcolatori" element={<RetiList />} />
@@ -119,6 +122,7 @@ function App() {
                 <Route path="/statistics/homework-7/theory" element={<Theory7 />} />
                 <Route path="/statistics/homework-8/theory" element={<Theory8 />} />
                 <Route path="/statistics/homework-9/theory" element={<Theory9 />} />
+                <Route path="/statistics/homework-10/theory" element={<Theory10 />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
             </Suspense>
