@@ -12,9 +12,12 @@
   --border: #e2e2e2;
   --accent: #d52349;
   --accent-soft: rgba(213, 35, 73, 0.08);
-  /* il fondo delle scritte bianche: lo stesso rosso nei due temi, perche' su
-     quello chiaro del tema scuro il bianco si leggerebbe poco (2,7:1 contro 5:1) */
+  /* i fondi delle scritte bianche: gli stessi colori nei due temi, perche' su
+     quelli chiari del tema scuro il bianco si leggerebbe poco (2,7:1 contro 5:1) */
   --accent-fill: #d52349;
+  --ok-fill: #2e7d6b;
+  --warn-fill: #a35f00;
+  --na-fill: #6f6f6f;
   --ok: #2e7d6b;
   --warn: #a35f00;
   --na: #6f6f6f;
@@ -528,7 +531,7 @@ canvas.has-tip {
   display: inline-block;
   padding: 0.1rem 0.55rem;
   border-radius: 3px;
-  background: var(--na);
+  background: var(--na-fill);
   color: #fff;
   font-size: 0.72rem;
   font-weight: 700;
@@ -537,11 +540,11 @@ canvas.has-tip {
 }
 
 .badge.is-valid {
-  background: var(--ok);
+  background: var(--ok-fill);
 }
 
 .badge.is-invalid {
-  background: var(--warn);
+  background: var(--warn-fill);
 }
 
 /* ===== La consegna originale ===== */
