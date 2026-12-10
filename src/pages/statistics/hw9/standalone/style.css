@@ -12,6 +12,9 @@
   --border: #e2e2e2;
   --accent: #d52349;
   --accent-soft: rgba(213, 35, 73, 0.08);
+  /* il fondo delle scritte bianche: lo stesso rosso nei due temi, perche' su
+     quello chiaro del tema scuro il bianco si leggerebbe poco (2,7:1 contro 5:1) */
+  --accent-fill: #d52349;
   --ok: #2e7d6b;
   --warn: #a35f00;
   --na: #6f6f6f;
@@ -148,7 +151,7 @@ h1:focus-visible {
 }
 
 .lang button[aria-pressed="true"] {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
 }
 
@@ -284,9 +287,9 @@ input[aria-invalid="true"] {
 
 .btn {
   padding: 0.5rem 1.1rem;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-fill);
   border-radius: 6px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   font: inherit;
   font-weight: 600;
@@ -294,6 +297,7 @@ input[aria-invalid="true"] {
 }
 
 .btn.alt {
+  border-color: var(--accent);
   background: transparent;
   color: var(--accent);
 }
@@ -826,8 +830,8 @@ pre {
 }
 
 .choices .btn[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
   color: #ffffff;
 }
 
@@ -1470,7 +1474,8 @@ canvas.editor:focus-visible {
 }
 
 .kit-player .btn[aria-pressed="true"] {
-  background: var(--accent);
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
   color: #ffffff;
 }
 
@@ -1488,7 +1493,7 @@ canvas.editor:focus-visible {
   margin: 0;
   padding: 0.25rem 0.8rem;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #ffffff;
   font-size: 0.75rem;
   transform: translateX(-50%);
