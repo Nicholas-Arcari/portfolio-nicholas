@@ -1,21 +1,22 @@
 // src/pages/statistics/hw10/standalone/app.js
 // L'interfaccia del programma scaricabile dell'Homework #10, in JavaScript
-// puro: niente React, niente dipendenze. Disegna le stesse sezioni della
-// pagina del sito con gli stessi testi (texts.js), la stessa logica di
-// presentazione (view.js) e gli stessi calcoli (homework10.js). La build
-// (build/homework-standalone.js) lo unisce al kit dei grafici, a view.js e a
+// puro: niente React, niente dipendenze. La build
+// (build/homework-standalone.js) la unisce al kit dei grafici, a view.js e a
 // texts.js in un unico app.js, uno script classico che si apre anche da
 // file:// con un doppio clic su index.html.
 //
-// E' lo scheletro pronto prima della consegna: il generatore messo alla
-// prova, con i comandi e il grafico interattivo, le verifiche e il riepilogo
-// dei test funzionano gia'. Le sezioni del compito si aggiungono in render(),
-// nell'ordine della pagina.
+// Come la pagina del sito (Homework10.jsx) e' un lettore: ogni sezione e'
+// descritta in view.js come una lista di blocchi, uguale per tutti e due, e
+// questo file sa soltanto come si mostra ogni tipo di blocco. Quando un
+// modello cambia (un cursore, una simulazione finita) i blocchi della sezione
+// si confrontano con quelli sullo schermo per chiave: chi c'e' gia' si
+// aggiorna dov'e', senza perdere il fuoco ne' lo zoom, chi non serve piu' se
+// ne va, chi e' nuovo prende il suo posto.
 //
 // Ogni testo entra nella pagina con textContent, mai come HTML.
 import * as hw from '../homework10.js';
 import * as view from '../view.js';
-import { HW10_TEXTS, originalAssignment } from '../texts.js';
+import { HW10_TEXTS } from '../texts.js';
 import * as kit from '../../chartkit/kitDom.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
@@ -51,19 +52,21 @@ function initialLanguage() {
 
 const state = { lang: initialLanguage() };
 let text = HW10_TEXTS[state.lang];
-const regions = {};
 
-// i modelli delle sezioni con i comandi: i loro parametri non dipendono dalla lingua, e restano quando la pagina si ridisegna
-const models = { sample: kit.createModel(view.MODELS.sample) };
-// quello che nella pagina di adesso segue un modello: si stacca prima di ridisegnarla
+// i modelli di tutte le sezioni: i parametri non dipendono dalla lingua, e restano quando la pagina si ridisegna
+const homework = view.createModels(kit.createModel);
+// quello che nella pagina di adesso segue i modelli: si stacca prima di ridisegnarla
 let following = [];
-const follow = (model, update) => following.push(model.subscribe(update));
 
-// le verifiche, calcolate una volta dopo il primo disegno
-let checkRows = null;
+// what the reader hid in the legends: it outlives the charts, which are made again when the language changes
+const kept = {};
+const keep = (name) => {
+  if (!kept[name]) kept[name] = new Set();
+  return kept[name];
+};
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici
+// DOM
 // ---------------------------------------------------------------------------
 
 /** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
@@ -73,7 +76,6 @@ function h(tag, attrs, ...children) {
     if (value === null || value === undefined || value === false) continue;
     if (key === 'class') el.className = value;
     else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
     else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
     else el.setAttribute(key, value === true ? '' : String(value));
   }
@@ -84,171 +86,269 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
-const paras = (list) => (Array.isArray(list) ? list : [list]).filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
 const subtitle = (label) => h('p', { class: 'table-title' }, h('strong', { text: label }));
-const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad' }, h('strong', { text: label }));
-const formulas = (content) => h('pre', { text: content });
-const note = (t) => h('p', { class: 'note', text: t });
-const pending = (t) => h('p', { class: 'note pending', role: 'status', text: t });
-const section = (...children) => h('section', { class: 'section' }, children);
-const charts = (...figures) => h('div', { class: 'charts' }, figures);
-const caption = (label) => h('div', { class: 'caption line', 'aria-live': 'polite' }, h('p', null, h('strong', { text: label })));
-/** A new text for a caption, in place: the live region stays the same and announces it. */
-const setCaption = (el, label) => {
-  el.querySelector('strong').textContent = label;
+
+/** Puts new children into a node, releasing the charts and the controls of the old ones. */
+function fill(node, ...children) {
+  kit.releaseFigures(node);
+  node.replaceChildren(...children.flat(Infinity).filter(Boolean));
+}
+
+/** A new text in a node, only when it differs: a live region announces what changes, not what stays. */
+const say = (node, label) => {
+  if (node.textContent !== label) node.textContent = label;
 };
 
-// what the reader hid in the legends: it outlives the charts, which are made again when the language changes
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
+// ---------------------------------------------------------------------------
+// I blocchi: make(block, page) costruisce { node, update(block)?, release()? }
+// ---------------------------------------------------------------------------
+
+/** A block that is drawn again from scratch when something in it changes; `content(block)` gives its children. */
+const redrawn = (node, content) => (block) => {
+  let now = null;
+  const update = (next) => {
+    const key = JSON.stringify(next);
+    if (key === now) return;
+    now = key;
+    fill(node, content(next));
+  };
+  update(block);
+  return { node, update };
 };
+const simple = (tag, attrs, content) => (block) => redrawn(h(tag, attrs), content)(block);
 
-/**
- * A chart (chartkit/kitDom.js): drawn by homework10.js, with its legend
- * (`items`), its label under the pointer (`tip`), the zoom and the player of
- * an `animation`. `keep` is the set of the hidden items that outlives it.
- */
-function figure(label, draw, data, { wide = false, tip = null, items = null, note: noteText = null, keep: hiddenItems = null, animation = null } = {}) {
-  return kit.createFigure({ label, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note: noteText, keep: hiddenItems, wide, animation });
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
-
-/** A table of text in a few columns: on phones each row becomes a card. Rows of cells, each { text | node, class?, head? } (head: a row header, th). */
-function discussion(className, headers, rows) {
-  return h(
-    'table',
-    { class: `table discussion ${className}` },
-    h('thead', null, h('tr', null, headers.map((x) => h('th', { scope: 'col', text: x })))),
-    h('tbody', null, rows.map((row) => h('tr', { class: row.class || null }, row.cells.map((cell, i) => h(cell.head ? 'th' : 'td', { scope: cell.head ? 'row' : null, 'data-label': headers[i], class: cell.class || null }, cell.node || cell.text))))),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 0. La consegna
-// ---------------------------------------------------------------------------
-
-function assignmentSection() {
-  const A = text.assignment;
-  const blocks = originalAssignment();
-  return section(
-    title('hw10-assignment', 0, text.sections.assignment),
-    paras(A.intro),
-    h(
-      'details',
-      { class: 'original', open: true },
-      h('summary', { text: A.originalTitle }),
-      blocks.length === 0
-        ? note(A.missing)
-        : [
-          note(A.originalNote),
-          h(
-            'blockquote',
-            { lang: 'en' },
-            blocks.map((block) => {
-              if (block.type === 'title') return h('p', null, h('strong', { text: block.text }));
-              if (block.type === 'list') return h('ul', null, block.items.map((item) => h('li', { text: item })));
-              if (block.type === 'link') return h('p', null, h('a', { href: block.href, target: '_blank', rel: 'noopener noreferrer', text: block.text }));
-              return h('p', { text: block.text });
-            }),
-          ),
-        ],
-    ),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 1.1 Il generatore alla prova
-// ---------------------------------------------------------------------------
-
-/** What 1.1 shows with the parameters of now: the sample, the data and the animation of its chart, its words. */
-function sampleChart() {
-  const sample = hw.drawSample(models.sample.get().params);
-  const data = view.sampleData(sample, text.fmt.decimal);
+/** A chart of the kit: the same figure follows the data, the label, the animation and the lines to drag of its block. */
+function makeFigure(block, page, { wide = true, table = null } = {}) {
+  const node = kit.createFigure({
+    label: block.title,
+    draw: block.draw,
+    data: block.data,
+    palette: palette(),
+    lib: hw,
+    schedule: view.scheduleFrameJob,
+    lang: state.lang,
+    tip: block.tip || null,
+    items: block.legend || null,
+    note: block.note || null,
+    link: block.link || null,
+    keep: keep(`${page.section}/${block.key}`),
+    table,
+    wide,
+    animation: block.animation || null,
+    handles: block.handles || null,
+    pending: !!block.pending,
+  });
   return {
-    sample,
-    data,
-    animation: view.sampleAnimation(sample, data),
-    tip: view.tips.sample(sample, text.tips),
-    label: text.generator.chartTitle(sample),
-    readout: text.generator.readout(sample, hw.LAWS[sample.law]),
+    node,
+    update(next) {
+      node.kit.setData(next.data);
+      if (next.animation) node.kit.setAnimation(next.animation);
+      if (next.handles) node.kit.setHandles(next.handles);
+      node.kit.setTip(next.tip || null);
+      node.kit.setLabel(next.title);
+      node.kit.setNote(next.note || '');
+      if (next.legend) node.kit.relabel(next.legend);
+      node.kit.setPending(!!next.pending);
+    },
   };
 }
 
-function generatorBlock() {
-  const G = text.generator;
-  const start = sampleChart();
-  const fig = figure(start.label, hw.drawHistogram, start.data, { wide: true, tip: start.tip, items: view.legends.sample(text.legends), note: G.note, keep: keep('sample'), animation: start.animation });
-  const readout = caption(start.readout);
-  updateTests(start.sample);
-  follow(models.sample, () => {
-    const now = sampleChart();
-    fig.kit.setData(now.data);
-    fig.kit.setAnimation(now.animation);
-    fig.kit.setTip(now.tip);
-    fig.kit.setLabel(now.label);
-    setCaption(readout, now.readout);
-    updateTests(now.sample);
+/** The charts of a block, one by one by their keys. */
+function makeCharts(block, page) {
+  const node = h('div', { class: 'charts' });
+  const list = keyed(node, (figure) => makeFigure(figure, page, { wide: block.list.length === 1 }));
+  list(block.list);
+  return { node, update: (next) => list(next.list) };
+}
+
+/** A table of numbers: its box stays, its rows are written again. The parts of a chart that a legend can hide are marked on rows and columns (data-part). */
+function makeTable(block) {
+  const heading = h('strong');
+  const table = h('table', { id: block.id || null, class: block.wide ? 'table compact wide-table' : 'table compact' });
+  const note = h('p', { class: 'note' });
+  const node = h('div', null, h('p', { class: 'table-title' }, heading), h('div', { class: 'scroll whole', tabindex: 0 }, table), note);
+  let now = null;
+  const update = (next) => {
+    const key = JSON.stringify([next.title, next.headers, next.rows, next.note]);
+    if (key === now) return false;
+    now = key;
+    say(heading, next.title);
+    say(note, next.note || '');
+    note.hidden = !next.note;
+    table.replaceChildren(
+      h('thead', null, h('tr', null, next.headers.map((c) => h('th', { scope: 'col', 'data-part': c.part, text: c.text })))),
+      h('tbody', null, next.rows.map((r) => h('tr', { class: r.current ? 'is-current' : null, 'data-part': r.part }, r.cells.map((c, i) => h(c.head ? 'th' : 'td', { scope: c.head ? 'row' : null, 'data-part': next.headers[i].part, text: c.text }))))),
+    );
+    return true;
+  };
+  update(block);
+  return { node, update };
+}
+
+/** A chart and the table its legend hides parts of. */
+function makeLinked(block, page) {
+  const figure = makeFigure(block.figure, page, { table: block.table.id });
+  const table = makeTable(block.table);
+  const node = h('div', null, h('div', { class: 'charts' }, figure.node), table.node);
+  return {
+    node,
+    update(next) {
+      figure.update(next.figure);
+      if (table.update(next.table)) kit.hideParts(table.node, kit.partsOf(next.figure.legend, keep(`${page.section}/${next.figure.key}`)));
+    },
+  };
+}
+
+/** The handles to drag (attachHandlesEditor), with the zoom that leaves mouse and finger to them, and their legend. */
+function makeEditor(block, page) {
+  let now = block;
+  let chart = null;
+  const hidden = keep(`${page.section}/${block.key}`);
+  const canvas = h('canvas', { class: `chart editor ${block.name}`, tabindex: 0, role: 'application', 'aria-label': block.label });
+  const editor = hw.attachHandlesEditor(canvas, {
+    ...block.setup,
+    handles: block.handles,
+    params: block.params,
+    palette: palette(),
+    decimal: text.fmt.decimal,
+    hidden: kit.partsOf(block.legend, hidden),
+    describe: (id, at) => now.describe(id, at),
+    tip: (hit, at) => (now.tip ? now.tip(hit, at) : null),
+    onChange: (at) => now.onChange(at),
+    requestDraw: () => chart && chart.redraw(),
   });
-  return [paras(G.intro), formulas(G.formulas), kit.modelControls(models.sample, view.controls.sample(text.controls), state.lang), charts(fig), readout, h('p', { text: G.after })];
+  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
+  chart = source.chart;
+  return {
+    node: h('div', null, source.stage, kit.legend(block.legend, (parts) => editor.setHidden(parts), hidden, palette())),
+    update(next) {
+      now = next;
+      view.followBlock(editor, next);
+    },
+    release: () => editor.destroy(),
+  };
+}
+
+/** Choices that are not the parameter of a model: their buttons stay the same, what they do follows the block. */
+function makeButtons(block) {
+  let now = block;
+  const buttons = block.list.map((b, i) => h('button', { type: 'button', class: 'btn alt', text: b.label, onclick: () => now.list[i].run() }));
+  const update = (next) => {
+    now = next;
+    next.list.forEach((b, i) => {
+      if (b.pressed !== undefined) buttons[i].setAttribute('aria-pressed', String(b.pressed));
+    });
+  };
+  update(block);
+  return { node: h('div', { class: 'choices', role: 'group', 'aria-label': block.label || null }, block.label && h('span', { class: 'choices-label', text: block.label }), buttons), update };
+}
+
+/** The box that opens on request stays open or closed while what it holds changes. */
+function makeDetails(block, page) {
+  const inside = h('div');
+  const list = keyed(inside, (b) => makeBlock(b, page));
+  list(block.blocks);
+  return { node: h('details', { class: block.kind === 'original' ? 'original' : 'details', open: !!block.open }, h('summary', { text: block.summary }), inside), update: (next) => list(next.blocks) };
+}
+
+const cellContent = (c) => {
+  if (c.code) return h('code', { text: c.text });
+  return c.label ? h('span', { 'aria-label': c.label, text: c.text }) : c.text;
+};
+const outcomeClass = (c) => (c.ok === undefined ? null : c.ok ? 'is-ok' : 'is-bad');
+const CARDS = { words: 'table discussion', checks: 'table discussion', tests: 'table discussion summary summary-tests' };
+
+const MAKERS = {
+  paras: simple('div', null, (b) => b.list.map((t) => h('p', { text: t }))),
+  bold: simple('p', null, (b) => h('strong', { text: b.text })),
+  formulas: simple('pre', { tabindex: 0 }, (b) => document.createTextNode(b.text)),
+  note: simple('p', { class: 'note' }, (b) => document.createTextNode(b.text)),
+  pending: simple('p', { class: 'note pending', role: 'status' }, (b) => document.createTextNode(b.text)),
+  subtitle: simple('div', null, (b) => subtitle(b.text)),
+  quote: simple('blockquote', { lang: 'en' }, (b) => h('ul', null, b.items.map((t) => h('li', { text: t })))),
+  sources: simple('ul', { class: 'note' }, (b) => b.items.map((s) => h('li', null, `${s.text} `, h('a', { href: s.href, target: '_blank', rel: 'noopener noreferrer', text: s.label })))),
+  timeline: simple('ol', { class: 'timeline' }, (b) => b.items.map((e) => h('li', { class: e.task ? 'is-task' : 'is-context' }, h('span', { class: 'year', text: e.year }), h('div', null, h('strong', { text: e.title }), h('p', { text: e.text }))))),
+  caption: (block) => {
+    const strong = h('strong', { text: block.text });
+    return { node: h('div', { class: 'caption line', 'aria-live': 'polite' }, h('p', null, strong)), update: (next) => say(strong, next.text) };
+  },
+  check: (block) => {
+    const strong = h('strong', { text: block.text });
+    const node = h('p', { class: block.ok ? 'check is-ok' : 'check is-bad' }, strong);
+    return {
+      node,
+      update(next) {
+        node.className = next.ok ? 'check is-ok' : 'check is-bad';
+        say(strong, next.text);
+      },
+    };
+  },
+  controls: (block) => ({ node: kit.modelControls(homework.models[block.model], block.list, state.lang) }),
+  buttons: makeButtons,
+  charts: makeCharts,
+  linked: makeLinked,
+  table: makeTable,
+  editor: makeEditor,
+  details: makeDetails,
+  // words: on phones each row becomes a card, with the name of the column before every cell
+  cards: (block) =>
+    simple('table', { class: CARDS[block.kind] }, (b) => [
+      h('thead', null, h('tr', null, b.headers.map((x) => h('th', { scope: 'col', text: x })))),
+      h('tbody', null, b.rows.map((r) => h('tr', { class: r.rejected ? 'is-rejected' : null }, r.cells.map((c, i) => h(c.head ? 'th' : 'td', { scope: c.head ? 'row' : null, 'data-label': b.headers[i], class: outcomeClass(c) }, cellContent(c)))))),
+    ])(block),
+};
+
+const makeBlock = (block, page) => MAKERS[block.type](block, page);
+
+/**
+ * The blocks inside a node, followed by their keys: the function it returns
+ * takes the new list, updates where they are the blocks already there, takes
+ * away those that are gone and puts the new ones in their places. The order
+ * of the blocks that stay never changes.
+ */
+function keyed(parent, make) {
+  const shown = new Map();
+  return (list) => {
+    const wanted = new Set(list.map((b) => b.key));
+    for (const [key, item] of [...shown]) {
+      if (wanted.has(key)) continue;
+      const holder = h('div', null, item.node);
+      kit.releaseFigures(holder);
+      if (item.release) item.release();
+      holder.remove();
+      shown.delete(key);
+    }
+    let before = null;
+    for (const block of list) {
+      let item = shown.get(block.key);
+      if (item) {
+        if (item.update) item.update(block);
+      } else {
+        item = make(block);
+        shown.set(block.key, item);
+        if (before) before.after(item.node);
+        else parent.prepend(item.node);
+      }
+      before = item.node;
+    }
+  };
 }
 
 // ---------------------------------------------------------------------------
-// 1.2 Le verifiche, 2. il riepilogo dei test
+// Le sezioni
 // ---------------------------------------------------------------------------
 
-function updateVerify() {
-  const V = text.checks;
-  if (!checkRows) {
-    fill(regions.checks, h('p', { text: V.intro }), pending(text.ui.computing));
-    return;
-  }
-  const ok = checkRows.filter((r) => r.ok).length;
-  fill(
-    regions.checks,
-    h('p', { text: V.intro }),
-    check(ok === checkRows.length, V.summary(ok, checkRows.length)),
-    h(
-      'details',
-      { class: 'details' },
-      h('summary', { text: V.details(checkRows.length) }),
-      hw.CHECK_GROUPS.map((group) => [
-        subtitle(V.groups[group]),
-        discussion(
-          '',
-          [V.cols.check, V.cols.expected, V.cols.actual, V.cols.result],
-          checkRows
-            .filter((r) => r.group === group)
-            .map((r) => ({
-              cells: [{ head: true, text: r.name }, { node: h('code', { text: r.expected }) }, { node: h('code', { text: r.actual }) }, { class: r.ok ? 'is-ok' : 'is-bad', node: h('span', { 'aria-label': r.ok ? V.ok : V.failed, text: r.ok ? '✓' : '✗' }) }],
-            })),
-        ),
-      ]),
-    ),
-  );
-}
-
-function updateTests(sample) {
-  const T = text.tests;
-  fill(
-    regions.tests,
-    h('p', { text: T.intro }),
-    discussion(
-      'summary summary-tests',
-      [T.cols.subject, T.cols.hypothesis, T.cols.statistic, T.cols.p, T.cols.verdict, T.cols.expected],
-      view.testRows(sample).map((r) => {
-        const c = view.testCells(r, text);
-        return { class: c.rejected ? 'is-rejected' : null, cells: [{ head: true, text: c.subject }, { text: c.hypothesis }, { text: c.statistic }, { text: c.p }, { text: c.verdict }, { text: c.expected }] };
-      }),
-    ),
-  );
+/** A section: its title and its blocks, which follow the models it uses. */
+function sectionNodes(section) {
+  const holder = h('div');
+  const list = keyed(holder, (block) => makeBlock(block, { section: section.key }));
+  const store = view.joinModels(homework.models, section.uses);
+  const draw = () => list(view.blocksOf(section, store.get(), { text, set: homework.set }));
+  draw();
+  following.push(store.subscribe(draw));
+  const nodes = [title(section.id, section.level, text.sections[section.key]), holder];
+  return view.isTry(section) ? h('div', { class: 'try' }, nodes) : nodes;
 }
 
 // ---------------------------------------------------------------------------
@@ -336,29 +436,14 @@ function renderChrome() {
 
 function render() {
   text = HW10_TEXTS[state.lang];
-  const S = text.sections;
   renderChrome();
   following.forEach((stop) => stop());
   following = [];
-  regions.checks = h('div');
-  regions.tests = h('div');
   fill(
     document.getElementById('app'),
-    assignmentSection(),
-    section(
-      title('hw10-task', 0, S.task),
-      paras(text.task.intro),
-      title('hw10-generator', 1, S.generator),
-      generatorBlock(),
-      title('hw10-checks', 1, S.checks),
-      regions.checks,
-    ),
-    section(title('hw10-tests', 0, S.tests), regions.tests),
-    section(title('hw10-history', 0, S.history), paras(text.history.intro)),
-    section(title('hw10-conclusion', 0, S.conclusion), paras(text.conclusion.paras)),
+    view.GROUPS.map((group) => h('section', { class: 'section' }, group.map(sectionNodes))),
     toTopButton(),
   );
-  updateVerify();
 }
 
 function boot() {
@@ -381,11 +466,8 @@ function boot() {
   // i colori dei grafici e delle legende seguono il tema del sistema
   darkQuery.addEventListener('change', render);
   render();
-  // le verifiche partono dopo il primo disegno della pagina
-  setTimeout(() => {
-    checkRows = hw.verifyAll();
-    updateVerify();
-  }, 50);
+  // le simulazioni partono dopo il primo disegno della pagina, una alla volta
+  setTimeout(homework.start, 50);
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

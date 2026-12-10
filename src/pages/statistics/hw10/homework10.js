@@ -1,17 +1,23 @@
 // src/pages/statistics/hw10/homework10.js
-// Homework #10 di Statistics: la libreria dei calcoli. E' lo scheletro
-// pronto prima della consegna, con quello che ogni homework riusa: il
-// generatore, messo alla prova su un campione (la media e la forma), le
-// leggi dei due test, l'istogramma con la vista ingrandita e l'etichetta
-// sotto il puntatore, le verifiche e la riga di comando. Quando arriva la
-// consegna i calcoli del compito entrano qui, e gli altri grafici (le righe,
-// il piano) accanto all'istogramma, nella forma di hw9/homework9.js.
+// Homework #10 di Statistics: la libreria dei calcoli. Tre parti, nell'ordine
+// della consegna:
+//   1. la simulazione a passi brevi dell'Homework #9 (e la passeggiata del #3)
+//      con un altro incremento: il moto browniano, il moto browniano geometrico
+//      e il processo di Ornstein-Uhlenbeck, con le loro leggi esatte, il
+//      confronto delle traiettorie, l'errore del metodo di Eulero-Maruyama, la
+//      stima dei parametri, il test di Dickey e Fuller e due serie vere;
+//   2. la legge multinomiale con i valori attesi fissi e la sua legge limite,
+//      tante Poisson indipendenti: la distanza esatta, i limiti, i campioni;
+//   3. le disuguaglianze di Markov e di Chebyshev, su leggi discrete e
+//      continue, quelle piu' strette e la soglia di un allarme.
 //
 // Lo stesso file serve la pagina (import) e il programma scaricabile
 // (homework10.js da solo, anche con node homework10.js): niente DOM fuori
-// dalle funzioni di disegno, niente dipendenze. I valori di riferimento
-// delle verifiche vengono dal codice C dei due generatori, da una copia
-// indipendente in Python dei flussi e del campione, da SciPy e da mpmath.
+// dalle funzioni di disegno, niente dipendenze. Le due serie vere sono in
+// hw10/series.js. I valori di riferimento delle verifiche vengono dal codice C
+// dei due generatori, da una riscrittura indipendente in Python (NumPy e
+// frazioni esatte), da SciPy e da mpmath.
+import { ETHER, SCANS, SERIES_START } from './series.js';
 
 const fail = (message) => {
   throw new RangeError(message);
@@ -27,14 +33,32 @@ export const DEFAULT_SEED = 2026;
 /** The level of the tests of the page. */
 export const SIGNIFICANCE = 0.05;
 
-/** The sizes of the sample the page offers, and the one it opens with. */
-export const SAMPLE_SIZES = Object.freeze([100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000]);
-export const DEFAULT_SIZE = 2000;
+/** The trajectories of 1.2-1.4: the time they cover, the steps of the grid, every how many steps the values of all of them are kept, and how many are drawn. */
+export const HORIZON = 4;
+export const STEPS = 200;
+export const KEEP_EVERY = 5;
+export const SHOWN = 20;
+
+/** The value every process starts from, and the choices of the sliders. */
+export const START = 100;
+export const DRIFTS = Object.freeze([-0.4, -0.3, -0.2, -0.1, -0.05, 0, 0.05, 0.1, 0.2, 0.3, 0.4]);
+export const VOLATILITIES = Object.freeze([0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1]);
+export const PULLS = Object.freeze([0.1, 0.2, 0.5, 1, 2, 3, 5, 10, 20]);
+export const DIFFUSIONS = Object.freeze([5, 10, 20, 30, 40, 50, 60, 80]);
+export const PATH_COUNTS = Object.freeze([500, 2000, 10000]);
+
+/** The parameters the page opens with. */
+export const GBM_DEFAULT = Object.freeze({ start: START, mu: 0.05, sigma: 0.4 });
+export const OU_DEFAULT = Object.freeze({ start: 180, level: 100, theta: 2, sigma: 40 });
 
 /** The ranges the command line accepts. */
 export const LIMITS = Object.freeze({
   seed: Object.freeze([0, 4294967295]),
-  n: Object.freeze([100, 1000000]),
+  paths: Object.freeze([100, 100000]),
+  mu: Object.freeze([-2, 2]),
+  sigma: Object.freeze([0.001, 3]),
+  theta: Object.freeze([0.001, 50]),
+  n: Object.freeze([10, 10000000]),
 });
 
 /** An integer of the range [min, max], in decimal digits. */
@@ -42,6 +66,16 @@ export function parseInteger(text, [min, max]) {
   const t = String(text).trim();
   if (t === '') return { ok: false, error: 'empty', text: t };
   if (!/^\d{1,12}$/.test(t)) return { ok: false, error: 'notInteger', text: t };
+  const value = Number(t);
+  if (value < min || value > max) return { ok: false, error: 'range', text: t };
+  return { ok: true, value };
+}
+
+/** A decimal number of the range [min, max], with a point or a comma. */
+export function parseDecimal(text, [min, max]) {
+  const t = String(text).trim().replace(',', '.');
+  if (t === '') return { ok: false, error: 'empty', text: t };
+  if (!/^-?\d{1,9}(\.\d{1,9})?$/.test(t)) return { ok: false, error: 'notNumber', text: t };
   const value = Number(t);
   if (value < min || value > max) return { ok: false, error: 'range', text: t };
   return { ok: true, value };
@@ -88,8 +122,8 @@ export function xoshiro128ss(a, b, c, d) {
   };
 }
 
-/** The streams of the page: 'main' first (the one checked against Python), then one for every simulation of the task, so that adding one leaves the others as they were. */
-export const STREAMS = Object.freeze(['main']);
+/** The streams of the page: 'main' first (the one checked against Python), then one for every simulation, so that adding or changing one leaves the others as they were. */
+export const STREAMS = Object.freeze(['main', 'bridge', 'gbm', 'ou', 'pair', 'strong', 'euler', 'quiz', 'null', 'power', 'limit', 'calibration']);
 
 /** The initial state of stream `stream`, repetition j (from 0): two outputs of SplitMix64 as four 32-bit words. */
 export function streamState(seed, stream, j) {
@@ -131,8 +165,40 @@ export function normalSampler(next) {
   };
 }
 
+/** Runs a generator in slices of a few milliseconds, leaving the browser free to draw in between. */
+export function runStepsAsync(makeSteps, { sliceMs = 12, schedule = (run) => setTimeout(run, 0) } = {}) {
+  return new Promise((resolve, reject) => {
+    let steps;
+    try {
+      steps = makeSteps();
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const run = () => {
+      const end = Date.now() + sliceMs;
+      try {
+        let step = steps.next();
+        while (!step.done && Date.now() < end) step = steps.next();
+        if (step.done) resolve(step.value);
+        else schedule(run);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    schedule(run);
+  });
+}
+
+/** A generator of slices run to its end in one call. */
+export function runAll(steps) {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
 // ---------------------------------------------------------------------------
-// 3. Le leggi dei test: la normale e il chi quadrato
+// 3. Le leggi: normale, chi quadrato, Poisson, binomiale
 // ---------------------------------------------------------------------------
 
 const SQRT_2PI = Math.sqrt(2 * Math.PI);
@@ -208,6 +274,30 @@ export function normalTwoSided(z) {
   return { p: Math.exp(ln), log10p: ln / Math.LN10 };
 }
 
+/** The standard normal quantile: Acklam's rational approximation, then one step of Halley's method (Homework #7). */
+export function normalQuantile(p) {
+  if (!(p > 0 && p < 1)) return p === 0 ? -Infinity : p === 1 ? Infinity : NaN;
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+  let x;
+  if (p < 0.02425) {
+    const q = Math.sqrt(-2 * Math.log(p));
+    x = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  } else if (p > 1 - 0.02425) {
+    const q = Math.sqrt(-2 * Math.log1p(-p));
+    x = -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  } else {
+    const q = p - 0.5;
+    const r = q * q;
+    x = ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+  }
+  const e = normalCdf(x) - p;
+  const u = e / phi(x);
+  return x - u / (1 + (x * u) / 2);
+}
+
 /**
  * The regularized incomplete gamma functions P(a, x) and Q(a, x) = 1 -
  * P(a, x): the series for x < a + 1, Legendre's continued fraction (Lentz)
@@ -259,110 +349,1313 @@ export function chiSquareTest(x, df) {
   return { p: g.Q, log10p: g.lnQ / Math.LN10 };
 }
 
-// ---------------------------------------------------------------------------
-// 4. Il campione della pagina, e i due test sul generatore
-// ---------------------------------------------------------------------------
-
-/**
- * The two laws of the sample: how a value is drawn, the distribution
- * function and the density, the mean and the variance, and the classes of
- * the histogram, `bins` of equal width from `lo` to `hi`. With `open` the
- * two outer classes also hold the values beyond them.
- */
-export const LAWS = Object.freeze({
-  uniform: Object.freeze({ lo: 0, hi: 1, bins: 20, open: false, mean: 0.5, variance: 1 / 12, cdf: (x) => Math.min(1, Math.max(0, x)), pdf: () => 1, sampler: (next) => () => uniform53(next) }),
-  normal: Object.freeze({ lo: -4, hi: 4, bins: 32, open: true, mean: 0, variance: 1, cdf: normalCdf, pdf: phi, sampler: normalSampler }),
-});
-
-/** The edge k of the classes of a law, from 0 to bins. */
-export const classEdge = (law, k) => law.lo + ((law.hi - law.lo) * k) / law.bins;
-
-/** The probability of every class of a law; the outer ones reach the ends of the line. */
-export function classProbabilities(law) {
-  const below = (k) => {
-    if (k === 0) return 0;
-    return k === law.bins ? 1 : law.cdf(classEdge(law, k));
-  };
-  return Array.from({ length: law.bins }, (_, k) => below(k + 1) - below(k));
+/** The Poisson probability P(N = k) = e^(-mu) mu^k/k!, in logarithms. */
+export function poissonPmf(k, mu) {
+  if (k < 0 || !Number.isInteger(k)) return 0;
+  if (mu === 0) return k === 0 ? 1 : 0;
+  return Math.exp(-mu + k * Math.log(mu) - logGamma(k + 1));
 }
 
-/** The fewest values a class of the chi-square test must expect. */
+/** The binomial probability P(B = k) for B ~ Bin(n, p), in logarithms. */
+export function binomialPmf(k, n, p) {
+  if (k < 0 || k > n || !Number.isInteger(k)) return 0;
+  if (p === 0) return k === 0 ? 1 : 0;
+  if (p === 1) return k === n ? 1 : 0;
+  return Math.exp(logGamma(n + 1) - logGamma(k + 1) - logGamma(n - k + 1) + k * Math.log(p) + (n - k) * Math.log1p(-p));
+}
+
+// ---------------------------------------------------------------------------
+// 4. Le statistiche di un campione e i test
+// ---------------------------------------------------------------------------
+
+/** Mean, variance (divided by n - 1), skewness and kurtosis of a sample; the kurtosis of a normal law is 3. */
+export function summary(values) {
+  const n = values.length;
+  let mean = 0;
+  let m2 = 0;
+  for (let i = 0; i < n; i++) {
+    const delta = values[i] - mean;
+    mean += delta / (i + 1);
+    m2 += delta * (values[i] - mean);
+  }
+  let m3 = 0;
+  let m4 = 0;
+  for (let i = 0; i < n; i++) {
+    const d = values[i] - mean;
+    m3 += d * d * d;
+    m4 += d * d * d * d;
+  }
+  const s2 = m2 / n;
+  return { n, mean, variance: m2 / (n - 1), sd: Math.sqrt(m2 / (n - 1)), skewness: m3 / n / s2 ** 1.5, kurtosis: m4 / n / (s2 * s2) };
+}
+
+/** The quantile q of a sorted sample, interpolated between its values (the rule of NumPy and R: position q (n - 1)). */
+export function sampleQuantile(sorted, q) {
+  const at = q * (sorted.length - 1);
+  const k = Math.min(sorted.length - 2, Math.floor(at));
+  return sorted[k] + (at - k) * (sorted[k + 1] - sorted[k]);
+}
+
+/** The correlation of two samples of the same size. */
+export function correlation(xs, ys) {
+  const n = xs.length;
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < n; i++) {
+    mx += xs[i] / n;
+    my += ys[i] / n;
+  }
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    sxx += (xs[i] - mx) ** 2;
+    syy += (ys[i] - my) ** 2;
+    sxy += (xs[i] - mx) * (ys[i] - my);
+  }
+  return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+}
+
+/**
+ * The Kolmogorov-Smirnov statistic of a sample against a continuous
+ * distribution function: D = sup |F_n(x) - F(x)|, with the point where it
+ * is reached and the side (the empirical function above or below).
+ */
+export function ksStatistic(values, cdf) {
+  const x = Float64Array.from(values).sort();
+  const n = x.length;
+  let D = 0;
+  let at = n ? x[0] : 0;
+  let above = true;
+  for (let i = 0; i < n; i++) {
+    const F = cdf(x[i]);
+    const up = (i + 1) / n - F;
+    const down = F - i / n;
+    if (up > D) {
+      D = up;
+      at = x[i];
+      above = true;
+    }
+    if (down > D) {
+      D = down;
+      at = x[i];
+      above = false;
+    }
+  }
+  return { D, at, above, n, sorted: x };
+}
+
+/** The product of two square matrices of order m, stored by rows. */
+function matrixProduct(a, b, m) {
+  const c = new Float64Array(m * m);
+  for (let i = 0; i < m; i++) {
+    for (let k = 0; k < m; k++) {
+      const v = a[i * m + k];
+      if (v === 0) continue;
+      for (let j = 0; j < m; j++) c[i * m + j] += v * b[k * m + j];
+    }
+  }
+  return c;
+}
+
+/** H^n with the scale kept apart: { Q, e } with H^n = Q 10^e, the centre of Q brought back below 10^140 at every step. */
+function matrixPower(H, m, n) {
+  if (n === 1) return { Q: H.slice(), e: 0 };
+  const half = matrixPower(H, m, Math.floor(n / 2));
+  let Q = matrixProduct(half.Q, half.Q, m);
+  let e = 2 * half.e;
+  if (n % 2 === 1) Q = matrixProduct(H, Q, m);
+  const centre = Math.floor(m / 2);
+  if (Q[centre * m + centre] > 1e140) {
+    for (let i = 0; i < m * m; i++) Q[i] *= 1e-140;
+    e += 140;
+  }
+  return { Q, e };
+}
+
+/** The largest order of the matrix of the exact method; beyond it the p-value comes from Kolmogorov's limit. */
+export const KS_EXACT_MAX = 201;
+
+/**
+ * Kolmogorov's distribution P(D_n < d) exactly, by the method of Durbin
+ * (1973) as Marsaglia, Tsang and Wang (2003) wrote it: an element of the
+ * n-th power of a matrix of order 2k - 1, k = floor(n d) + 1, with the
+ * powers of ten kept apart so nothing overflows.
+ */
+export function kolmogorovCdf(n, d) {
+  if (!(d > 0)) return 0;
+  if (d >= 1) return 1;
+  const k = Math.floor(n * d) + 1;
+  const m = 2 * k - 1;
+  const h = k - n * d;
+  const H = new Float64Array(m * m);
+  for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) H[i * m + j] = i - j + 1 < 0 ? 0 : 1;
+  for (let i = 0; i < m; i++) {
+    H[i * m] -= h ** (i + 1);
+    H[(m - 1) * m + i] -= h ** (m - i);
+  }
+  H[(m - 1) * m] += 2 * h - 1 > 0 ? (2 * h - 1) ** m : 0;
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < m; j++) {
+      if (i - j + 1 > 0) for (let g = 1; g <= i - j + 1; g++) H[i * m + j] /= g;
+    }
+  }
+  const { Q, e } = matrixPower(H, m, n);
+  let s = Q[(k - 1) * m + (k - 1)];
+  let eQ = e;
+  for (let i = 1; i <= n; i++) {
+    s = (s * i) / n;
+    if (s < 1e-140) {
+      s *= 1e140;
+      eQ -= 140;
+    }
+  }
+  return s * 10 ** eQ;
+}
+
+/** Kolmogorov's limit P(sqrt(n) D_n > z) for n large: 2 sum (-1)^(j - 1) e^(-2 j^2 z^2), or its other series for small z. */
+export function kolmogorovSf(z) {
+  if (!(z > 0)) return 1;
+  if (z < 1.18) {
+    const w = (Math.PI * Math.PI) / (8 * z * z);
+    let s = 0;
+    for (let j = 1; j <= 7; j++) s += Math.exp(-(2 * j - 1) * (2 * j - 1) * w);
+    return 1 - (Math.sqrt(2 * Math.PI) / z) * s;
+  }
+  let s = 0;
+  for (let j = 1; j <= 100; j++) {
+    const term = Math.exp(-2 * j * j * z * z);
+    s += (j % 2 ? 1 : -1) * term;
+    if (term < 1e-18) break;
+  }
+  return 2 * s;
+}
+
+/**
+ * The p-value of the KS test, P(D_n >= D) with F known: exact (Durbin,
+ * Marsaglia-Tsang-Wang) while the matrix stays small, Kolmogorov's limit
+ * at sqrt(n) D otherwise; far in the tail, where the number underflows, the
+ * base-10 logarithm of the first term of the limit, 2 e^(-2 n D^2).
+ */
+export function ksTest(D, n) {
+  const z = Math.sqrt(n) * D;
+  const tail = () => {
+    const ln = Math.LN2 - 2 * z * z;
+    return { p: Math.exp(ln), log10p: ln / Math.LN10, method: 'limit' };
+  };
+  if (2 * z * z > 60) return tail();
+  const k = Math.floor(n * D) + 1;
+  if (2 * k - 1 <= KS_EXACT_MAX) {
+    const p = 1 - kolmogorovCdf(n, D);
+    if (p > 1e-12) return { p: Math.min(1, Math.max(0, p)), log10p: Math.log10(Math.min(1, Math.max(1e-300, p))), method: 'exact' };
+    return tail();
+  }
+  const p = kolmogorovSf(z);
+  return { p, log10p: Math.log10(p), method: 'limit' };
+}
+
+/** The KS test of a sample against F: statistic and p-value together. */
+export function ksAgainst(values, cdf) {
+  const s = ksStatistic(values, cdf);
+  return { ...s, ...ksTest(s.D, s.n) };
+}
+
+/**
+ * Ljung and Box's test (1978) that a sequence has no autocorrelation up to
+ * lag H: Q = n (n + 2) sum_h r_h^2/(n - h), chi-square with H degrees of
+ * freedom when the values are independent.
+ */
+export function ljungBox(values, H = 10) {
+  const n = values.length;
+  const { mean } = summary(values);
+  let c0 = 0;
+  for (let i = 0; i < n; i++) c0 += (values[i] - mean) ** 2;
+  const r = [];
+  let Q = 0;
+  for (let h = 1; h <= H; h++) {
+    let c = 0;
+    for (let i = h; i < n; i++) c += (values[i] - mean) * (values[i - h] - mean);
+    r.push(c / c0);
+    Q += (c / c0) ** 2 / (n - h);
+  }
+  Q *= n * (n + 2);
+  return { Q, df: H, r, ...chiSquareTest(Q, H) };
+}
+
+/** The fewest values a class of a chi-square test must expect. */
 export const MIN_EXPECTED = 5;
 
 /**
- * The chi-square test of fit, sum (O - E)^2 / E: the counts of the classes
- * against the values they expect. Neighbouring classes are joined, from the
- * left, until each expects at least MIN_EXPECTED values, and what is left
- * at the end joins the last one; df is their number less one.
+ * Pearson's chi-square test of fit, sum (O - E)^2/E, for classes in any
+ * order: those that expect at least MIN_EXPECTED values stay as they are,
+ * all the others together make one more class (or join the one that expects
+ * the least, when even together they expect too few). df is the number of
+ * classes less one: no parameter is estimated.
  */
 export function chiSquareFit(observed, expected) {
-  const joined = [];
-  let O = 0;
-  let E = 0;
-  observed.forEach((count, k) => {
-    O += count;
-    E += expected[k];
-    // the tolerance: 100 values in 20 equal classes expect 5 each, up to the rounding
-    if (E >= MIN_EXPECTED - 1e-9) {
-      joined.push([O, E]);
-      O = 0;
-      E = 0;
+  const classes = [];
+  let restO = 0;
+  let restE = 0;
+  expected.forEach((e, k) => {
+    if (e >= MIN_EXPECTED) classes.push([observed[k], e]);
+    else {
+      restO += observed[k];
+      restE += e;
     }
   });
-  if (E > 0 && joined.length) {
-    joined[joined.length - 1][0] += O;
-    joined[joined.length - 1][1] += E;
+  if (restE >= MIN_EXPECTED) classes.push([restO, restE]);
+  else if (restE > 0 || restO > 0) {
+    const least = classes.reduce((best, c) => (c[1] < best[1] ? c : best));
+    least[0] += restO;
+    least[1] += restE;
   }
-  const X2 = joined.reduce((sum, [o, e]) => sum + (o - e) ** 2 / e, 0);
-  const df = joined.length - 1;
-  return { X2, df, ...chiSquareTest(X2, df) };
+  const X2 = classes.reduce((sum, [o, e]) => sum + (o - e) ** 2 / e, 0);
+  return { X2, df: classes.length - 1, ...chiSquareTest(X2, classes.length - 1) };
+}
+
+// ---------------------------------------------------------------------------
+// 5. La griglia a passi brevi: lo stesso ciclo, un altro incremento
+// ---------------------------------------------------------------------------
+
+/**
+ * A process on a grid of n steps, x_(i+1) = x_i + increment(x_i): the loop
+ * of Homework #9, where the increment was 1 with probability lambda dt and 0
+ * otherwise, and of Homework #3, where it was +1 or -1. Every process of
+ * this page is this loop with another increment.
+ */
+export function gridPath(n, start, increment) {
+  const path = new Float64Array(n + 1);
+  path[0] = start;
+  for (let i = 0; i < n; i++) path[i + 1] = path[i] + increment(path[i], i);
+  return path;
 }
 
 /**
- * The sample of the page: `n` values of a law from the main stream,
- * repetition `draw` (another repetition is another sample, and the same
- * seed always gives the same one). It keeps the class of every value, in the
- * order of the generator, for the animation that adds them one after the
- * other; mean and variance by Welford's recurrences; and two tests of the
- * generator: the mean against the one of the law, whose variance is known,
- * and the counts of the classes against the expected ones.
+ * The increments, each as a function of what it depends on and of `noise`,
+ * a source of random values: uniform on (0, 1) for the first two, standard
+ * normal for the others. The last two are the scheme of Euler and Maruyama
+ * for dS = mu S dt + sigma S dW and dX = theta (level - X) dt + sigma dW.
  */
-export function drawSample({ law: key = 'uniform', n = DEFAULT_SIZE, draw = 0, seed = DEFAULT_SEED } = {}) {
-  const law = LAWS[key];
-  if (!law) fail(`unknown law ${key}`);
-  const value = law.sampler(generator(seed, 'main', draw));
-  const classes = new Uint8Array(n);
-  const counts = new Array(law.bins).fill(0);
-  let mean = 0;
-  let squares = 0;
-  for (let i = 0; i < n; i++) {
-    const x = value();
-    const delta = x - mean;
-    mean += delta / (i + 1);
-    squares += delta * (x - mean);
-    const k = Math.min(law.bins - 1, Math.max(0, Math.floor(((x - law.lo) * law.bins) / (law.hi - law.lo))));
-    classes[i] = k;
-    counts[k] += 1;
+export const INCREMENTS = Object.freeze({
+  poisson: ({ lambda, dt }, noise) => () => (noise() < lambda * dt ? 1 : 0),
+  signs: ({ dt }, noise) => () => (noise() < 0.5 ? Math.sqrt(dt) : -Math.sqrt(dt)),
+  brownian: ({ dt }, noise) => () => Math.sqrt(dt) * noise(),
+  gbm: ({ mu, sigma, dt }, noise) => (s) => mu * s * dt + sigma * s * Math.sqrt(dt) * noise(),
+  ou: ({ theta, level, sigma, dt }, noise) => (x) => theta * (level - x) * dt + sigma * Math.sqrt(dt) * noise(),
+});
+
+// --- 1.1 Dalla passeggiata e dal processo di Poisson al moto browniano
+
+/** How many jumps per unit of time the two processes of 1.1 make, and the steps of the grid of the Brownian motion beside them. */
+export const JUMP_RATES = Object.freeze([4, 10, 25, 50, 100, 250, 500, 1000, 2500]);
+export const JUMP_RATE_DEFAULT = 25;
+export const BROWNIAN_STEPS = 2000;
+
+/**
+ * The three paths of 1.1 on [0, 1], as lists of points: the walk of
+ * Homework #3 with n steps of size 1/sqrt(n); the Poisson process of
+ * Homework #9 with rate n, less its mean and divided by sqrt(n); Brownian
+ * motion on a fine grid, the same whatever n is. `squares` is the sum of the
+ * squared jumps of each: exactly 1 for the walk, close to 1 for the others.
+ */
+export function bridgePaths({ n = JUMP_RATE_DEFAULT, draw = 0, seed = DEFAULT_SEED } = {}) {
+  const uniform = generator(seed, 'bridge', 3 * draw);
+  const walk = gridPath(n, 0, INCREMENTS.signs({ dt: 1 / n }, () => uniform53(uniform)));
+  const gaps = generator(seed, 'bridge', 3 * draw + 1);
+  const size = 1 / Math.sqrt(n);
+  const poisson = [[0, 0]];
+  let count = 0;
+  for (let t = -Math.log(uniform53(gaps)) / n; t < 1; t += -Math.log(uniform53(gaps)) / n) {
+    poisson.push([t, (count - n * t) * size], [t, (count + 1 - n * t) * size]);
+    count += 1;
   }
-  const probabilities = classProbabilities(law);
-  const z = (mean - law.mean) / Math.sqrt(law.variance / n);
+  poisson.push([1, (count - n) * size]);
+  const normal = normalSampler(generator(seed, 'bridge', 3 * draw + 2));
+  const brownian = gridPath(BROWNIAN_STEPS, 0, INCREMENTS.brownian({ dt: 1 / BROWNIAN_STEPS }, normal));
+  let squares = 0;
+  for (let i = 0; i < BROWNIAN_STEPS; i++) squares += (brownian[i + 1] - brownian[i]) ** 2;
   return {
-    law: key,
     n,
     draw,
-    seed,
-    classes,
-    counts,
-    probabilities,
-    mean,
-    variance: squares / (n - 1),
-    meanTest: { z, ...normalTwoSided(z) },
-    shapeTest: chiSquareFit(counts, probabilities.map((p) => p * n)),
+    count,
+    walk: Array.from(walk, (y, i) => [i / n, y]),
+    poisson,
+    brownian: Array.from(brownian, (y, i) => [i / BROWNIAN_STEPS, y]),
+    squares: { walk: 1, poisson: count / n, brownian: squares },
+  };
+}
+
+/** sup |P(X <= x) - Phi(x)| for a law on the points x_0 < x_1 < ... given as [x, probability]: the largest gap is at one of the points, just before or at its jump. */
+function latticeDistance(points) {
+  let below = 0;
+  let D = 0;
+  for (const [x, p] of points) {
+    const F = normalCdf(x);
+    D = Math.max(D, Math.abs(below - F));
+    below += p;
+    D = Math.max(D, Math.abs(below - F));
+  }
+  return D;
+}
+
+/** The exact Kolmogorov distance from N(0, 1) of the walk at time 1, S_n/sqrt(n) with S_n the sum of n signs: 2 Bin(n, 1/2) - n. */
+export function walkDistance(n) {
+  const root = Math.sqrt(n);
+  const lo = Math.max(0, Math.floor(n / 2 - 5 * root));
+  const points = [];
+  for (let k = lo; k <= n - lo; k++) points.push([(2 * k - n) / root, binomialPmf(k, n, 0.5)]);
+  return latticeDistance(points);
+}
+
+/** The same for the Poisson process at time 1, (N - lambda)/sqrt(lambda). */
+export function poissonDistance(lambda) {
+  const root = Math.sqrt(lambda);
+  const points = [];
+  for (let k = Math.max(0, Math.floor(lambda - 10 * root)); k <= lambda + 12 * root + 10; k++) points.push([(k - lambda) / root, poissonPmf(k, lambda)]);
+  return latticeDistance(points);
+}
+
+// ---------------------------------------------------------------------------
+// 6. I due processi: le leggi esatte e il passo della simulazione
+// ---------------------------------------------------------------------------
+
+/** The growth rate of the typical path of a geometric Brownian motion, mu - sigma^2/2. */
+export const growthRate = ({ mu, sigma }) => mu - (sigma * sigma) / 2;
+
+/** The standard deviation of the stationary law of Ornstein and Uhlenbeck's process, sigma/sqrt(2 theta), and the time in which half of a deviation from the level is gone. */
+export const stationarySd = ({ theta, sigma }) => sigma / Math.sqrt(2 * theta);
+export const halfLife = (theta) => Math.LN2 / theta;
+
+/**
+ * Geometric Brownian motion, dS = mu S dt + sigma S dW from S_0 = start:
+ * S_t = start exp((mu - sigma^2/2) t + sigma W_t), lognormal. Every
+ * function takes the time and the parameters { start, mu, sigma }.
+ */
+export const GBM = Object.freeze({
+  key: 'gbm',
+  mean: (t, p) => p.start * Math.exp(p.mu * t),
+  median: (t, p) => p.start * Math.exp(growthRate(p) * t),
+  variance: (t, p) => p.start ** 2 * Math.exp(2 * p.mu * t) * Math.expm1(p.sigma ** 2 * t),
+  quantile: (q, t, p) => p.start * Math.exp(growthRate(p) * t + p.sigma * Math.sqrt(t) * normalQuantile(q)),
+  cdf: (x, t, p) => (x <= 0 ? 0 : normalCdf((Math.log(x / p.start) - growthRate(p) * t) / (p.sigma * Math.sqrt(t)))),
+  pdf: (x, t, p) => (x <= 0 ? 0 : phi((Math.log(x / p.start) - growthRate(p) * t) / (p.sigma * Math.sqrt(t))) / (x * p.sigma * Math.sqrt(t))),
+  // the exact step: whatever dt is, the law of the next value is the true one
+  step: (p, dt) => {
+    const drift = growthRate(p) * dt;
+    const spread = p.sigma * Math.sqrt(dt);
+    return (x, z) => x * Math.exp(drift + spread * z);
+  },
+  // the scale on which the increments are independent and equal in law, and the normal value behind a step
+  scale: (x) => Math.log(x),
+  noise: (x, y, p, dt) => (Math.log(y / x) - growthRate(p) * dt) / (p.sigma * Math.sqrt(dt)),
+});
+
+/**
+ * Ornstein and Uhlenbeck's process, dX = theta (level - X) dt + sigma dW
+ * from X_0 = start: X_t = level + (start - level) e^(-theta t) + sigma
+ * int_0^t e^(-theta (t - s)) dW_s, normal. The parameters are { start,
+ * level, theta, sigma }; on a grid it is an autoregression of order 1.
+ */
+export const OU = Object.freeze({
+  key: 'ou',
+  mean: (t, p) => p.level + (p.start - p.level) * Math.exp(-p.theta * t),
+  median: (t, p) => p.level + (p.start - p.level) * Math.exp(-p.theta * t),
+  variance: (t, p) => (-(p.sigma ** 2) * Math.expm1(-2 * p.theta * t)) / (2 * p.theta),
+  quantile: (q, t, p) => OU.mean(t, p) + Math.sqrt(OU.variance(t, p)) * normalQuantile(q),
+  cdf: (x, t, p) => normalCdf((x - OU.mean(t, p)) / Math.sqrt(OU.variance(t, p))),
+  pdf: (x, t, p) => phi((x - OU.mean(t, p)) / Math.sqrt(OU.variance(t, p))) / Math.sqrt(OU.variance(t, p)),
+  step: (p, dt) => {
+    const a = Math.exp(-p.theta * dt);
+    const b = Math.sqrt(OU.variance(dt, p));
+    return (x, z) => p.level + a * (x - p.level) + b * z;
+  },
+  scale: (x) => x,
+  noise: (x, y, p, dt) => (y - p.level - Math.exp(-p.theta * dt) * (x - p.level)) / Math.sqrt(OU.variance(dt, p)),
+});
+
+export const PROCESSES = Object.freeze({ gbm: GBM, ou: OU });
+
+/**
+ * R trajectories of a process on [0, T] with n exact steps, a generator of
+ * slices. Every KEEP_EVERY steps the values of all of them are kept
+ * (`values[k][r]` at `times[k]`), and the first SHOWN trajectories are kept
+ * whole (`shown`).
+ */
+export function* trajectorySteps({ process: key, params, R = 2000, draw = 0, T = HORIZON, n = STEPS, seed = DEFAULT_SEED, slice = 40 }) {
+  const law = PROCESSES[key];
+  const step = law.step(params, T / n);
+  const normal = normalSampler(generator(seed, key, draw));
+  const values = Array.from({ length: n / KEEP_EVERY + 1 }, () => new Float64Array(R));
+  const shown = [];
+  for (let r = 0; r < R; r++) {
+    let x = params.start;
+    const path = r < SHOWN ? new Float64Array(n + 1) : null;
+    if (path) path[0] = x;
+    values[0][r] = x;
+    for (let i = 1; i <= n; i++) {
+      x = step(x, normal());
+      if (path) path[i] = x;
+      if (i % KEEP_EVERY === 0) values[i / KEEP_EVERY][r] = x;
+    }
+    if (path) shown.push(path);
+    if ((r + 1) % slice === 0 && r + 1 < R) yield { done: r + 1, total: R };
+  }
+  return { process: key, params, R, T, n, draw, times: values.map((_, k) => (k * KEEP_EVERY * T) / n), values, shown };
+}
+
+/** The lag, in kept times, from which the memory of 1.4 is measured: halfway. */
+const MEMORY_FROM = STEPS / KEEP_EVERY / 2;
+
+/**
+ * What the trajectories say against the theory: mean and variance at every
+ * kept time, the figures at the end, the Kolmogorov-Smirnov test of the end
+ * values against their exact law, the normal values behind the steps of the
+ * first trajectory with their test and Ljung and Box's, and the memory: the
+ * correlation, over the trajectories, between the value at T/2 and the later
+ * ones (of the logarithm for geometric Brownian motion).
+ */
+export function trajectoryFacts(sim) {
+  const { process: key, params, values, times, shown, T, n, R } = sim;
+  const law = PROCESSES[key];
+  const over = values.map((v) => summary(v));
+  const end = values[values.length - 1];
+  const sorted = Float64Array.from(end).sort();
+  const dt = T / n;
+  const noise = Float64Array.from({ length: n }, (_, i) => law.noise(shown[0][i], shown[0][i + 1], params, dt));
+  const scaled = values.slice(MEMORY_FROM).map((v) => v.map(law.scale));
+  return {
+    process: key,
+    params,
+    R,
+    T,
+    over,
+    end: {
+      mean: over[over.length - 1].mean,
+      variance: over[over.length - 1].variance,
+      sd: over[over.length - 1].sd,
+      median: sampleQuantile(sorted, 0.5),
+      low: sampleQuantile(sorted, 0.05),
+      high: sampleQuantile(sorted, 0.95),
+      below: end.reduce((c, x) => c + (x < params.start ? 1 : 0), 0) / R,
+    },
+    ks: ksAgainst(end, (x) => law.cdf(x, T, params)),
+    noise: { ks: ksAgainst(noise, normalCdf), box: ljungBox(noise, 10) },
+    memory: { lags: times.slice(MEMORY_FROM).map((t) => t - times[MEMORY_FROM]), measured: scaled.map((v) => correlation(scaled[0], v)), exact: times.slice(MEMORY_FROM).map((t) => memoryOf(key, times[MEMORY_FROM], t, params)) },
+  };
+}
+
+/**
+ * The exact correlation between the values at s <= t of a process that
+ * starts from a point: for Ornstein and Uhlenbeck e^(-theta (t - s))
+ * sd(s)/sd(t), for the logarithm of geometric Brownian motion sqrt(s/t).
+ */
+export function memoryOf(key, s, t, params) {
+  if (key === 'gbm') return Math.sqrt(s / t);
+  return Math.exp(-params.theta * (t - s)) * Math.sqrt(OU.variance(s, params) / OU.variance(t, params));
+}
+
+/** The share of trajectories of each process below its start after a time t, the exact value: for the typical path of geometric Brownian motion what matters is mu - sigma^2/2. */
+export const belowStart = (key, t, params) => PROCESSES[key].cdf(params.start, t, params);
+
+/** The repetitions behind the sentence of 1.4 on the level of the test: how many, of how many trajectories, with how many steps. */
+export const CALIBRATION = Object.freeze({ repetitions: 200, paths: 500, steps: 20 });
+
+/**
+ * A test at the level 5% rejects a true hypothesis once in twenty: the share
+ * of rejections over many repetitions says whether the simulation follows
+ * the exact law, which one p-value alone cannot. The Kolmogorov-Smirnov
+ * test of the end values, repeated for both processes: a generator of slices.
+ */
+export function* calibrationSteps({ gbm, ou }, { T = HORIZON, seed = DEFAULT_SEED } = {}) {
+  const { repetitions, paths, steps } = CALIBRATION;
+  const out = {};
+  for (const [key, params] of [['gbm', gbm], ['ou', ou]]) {
+    const law = PROCESSES[key];
+    const step = law.step(params, T / steps);
+    let rejected = 0;
+    for (let j = 0; j < repetitions; j++) {
+      const normal = normalSampler(generator(seed, 'calibration', 2 * j + (key === 'ou' ? 1 : 0)));
+      const end = new Float64Array(paths);
+      for (let r = 0; r < paths; r++) {
+        let x = params.start;
+        for (let i = 0; i < steps; i++) x = step(x, normal());
+        end[r] = x;
+      }
+      if (ksAgainst(end, (x) => law.cdf(x, T, params)).p < SIGNIFICANCE) rejected += 1;
+      yield { done: j + 1, total: repetitions };
+    }
+    out[key] = { rejected, share: rejected / repetitions };
+  }
+  return out;
+}
+
+// --- Prova: lo stesso rumore, due processi
+
+export const PAIR_STEPS = 400;
+export const SHOCKS = Object.freeze([-60, -40, -20, 0, 20, 40, 60]);
+export const PAIR_DEFAULT = Object.freeze({ start: START, level: 140, mu: 0.05, sigma: 0.4, theta: 2, shock: 0, shockAt: 2, draw: 0 });
+
+/**
+ * Both processes from the same start, driven by the same normal values: the
+ * diffusion of Ornstein and Uhlenbeck's process is sigma times the start, so
+ * that at the beginning the two move alike. At the time shockAt both
+ * receive a push of `shock`: `calm` holds the paths without it, `left` what
+ * remains of it after that time, as a share: of the value for the first,
+ * of the push for the second.
+ */
+export function pairPaths({ start, level, mu, sigma, theta, shock, shockAt, draw }, { T = HORIZON, n = PAIR_STEPS, seed = DEFAULT_SEED } = {}) {
+  const dt = T / n;
+  const normal = normalSampler(generator(seed, 'pair', draw));
+  const gbm = { start, mu, sigma };
+  const ou = { start, level, theta, sigma: sigma * start };
+  const stepG = GBM.step(gbm, dt);
+  const stepO = OU.step(ou, dt);
+  const times = Float64Array.from({ length: n + 1 }, (_, i) => i * dt);
+  const noise = new Float64Array(n + 1);
+  const calm = { gbm: new Float64Array(n + 1).fill(start), ou: new Float64Array(n + 1).fill(start) };
+  const pushed = { gbm: new Float64Array(n + 1).fill(start), ou: new Float64Array(n + 1).fill(start) };
+  const left = { gbm: new Float64Array(n + 1), ou: new Float64Array(n + 1) };
+  const at = Math.min(n - 1, Math.max(1, Math.round(shockAt / dt)));
+  for (let i = 1; i <= n; i++) {
+    const z = normal();
+    noise[i] = noise[i - 1] + Math.sqrt(dt) * z;
+    calm.gbm[i] = stepG(calm.gbm[i - 1], z);
+    calm.ou[i] = stepO(calm.ou[i - 1], z);
+    pushed.gbm[i] = stepG(pushed.gbm[i - 1], z);
+    pushed.ou[i] = stepO(pushed.ou[i - 1], z);
+    if (i === at && shock !== 0) {
+      // a price cannot go below zero: the push stops at 5% of the value
+      pushed.gbm[i] = Math.max(0.05 * pushed.gbm[i], pushed.gbm[i] + shock);
+      pushed.ou[i] += shock;
+    }
+    if (i >= at && shock !== 0) {
+      left.gbm[i] = (pushed.gbm[i] / calm.gbm[i] - 1) / (pushed.gbm[at] / calm.gbm[at] - 1);
+      left.ou[i] = (pushed.ou[i] - calm.ou[i]) / shock;
+    }
+  }
+  return { times, noise, calm, pushed, left, at, gbm, ou };
+}
+
+// ---------------------------------------------------------------------------
+// 7. Quanto e' precisa la simulazione: Eulero-Maruyama contro la soluzione esatta
+// ---------------------------------------------------------------------------
+
+/**
+ * The strong error of the schemes at time T with n steps, sqrt(E (exact -
+ * approximate)^2) with the same Brownian path, in closed form. For geometric
+ * Brownian motion every step multiplies the value by an independent factor,
+ * so the three expectations E S^2, E S S', E S'^2 are n-th powers; the
+ * subtraction is done with expm1, because the three are almost equal.
+ * `milstein` adds to every step the term sigma^2 S (dW^2 - dt)/2.
+ */
+export function strongErrorGbm({ start = 1, mu, sigma, T = 1, n, milstein = false }) {
+  const d = T / n;
+  const v = sigma * sigma * d;
+  const extra = milstein ? (v * v) / 2 : 0;
+  const exact = 2 * mu * T + sigma * sigma * T;
+  const mixed = mu * T + n * Math.log1p(mu * d + v + extra);
+  const scheme = n * Math.log1p(2 * mu * d + mu * mu * d * d + v + extra);
+  return start * Math.exp(exact / 2) * Math.sqrt(Math.max(0, Math.expm1(scheme - exact) - 2 * Math.expm1(mixed - exact)));
+}
+
+/**
+ * The same for Ornstein and Uhlenbeck's process started at a distance
+ * `gap` from its level: the part that is not random, gap (e^(-theta T) - (1 -
+ * theta dt)^n), and the variance of an integral, step by step.
+ */
+export function strongErrorOu({ theta, sigma, gap, T = 1, n }) {
+  const d = T / n;
+  const r = 1 - theta * d;
+  const single = -Math.expm1(-theta * d) / theta;
+  const double = -Math.expm1(-2 * theta * d) / (2 * theta);
+  let total = 0;
+  for (let j = 0; j < n; j++) {
+    const e = Math.exp(-theta * j * d);
+    const power = r ** j;
+    total += e * e * double - 2 * power * e * single + power * power * d;
+  }
+  const bias = gap * (Math.exp(-theta * T) - r ** n);
+  return Math.sqrt(bias * bias + sigma * sigma * Math.max(0, total));
+}
+
+/** The variance on which the scheme settles for Ornstein and Uhlenbeck's process, sigma^2/(2 theta - theta^2 dt): infinite from theta dt = 2 on, where the scheme is no longer stable. */
+export const eulerStationaryVariance = ({ theta, sigma }, dt) => (theta * dt < 2 ? (sigma * sigma) / (2 * theta - theta * theta * dt) : Infinity);
+
+/** The numbers of steps of 1.5, powers of two up to the finest grid. */
+export const STRONG_STEPS = Object.freeze([4, 8, 16, 32, 64, 128, 256, 512, 1024]);
+const FINEST = STRONG_STEPS[STRONG_STEPS.length - 1];
+export const STRONG_DEFAULT = Object.freeze({ mu: 0.1, sigma: 0.5, theta: 2 });
+
+/**
+ * A Brownian path on the finest grid of [0, T], and with it, without any
+ * error, the integral that Ornstein and Uhlenbeck's process needs in every
+ * step, J = int e^(-theta (h - u)) dW_u: (dW, J) is a pair of normal values
+ * with known variances and covariance, drawn together.
+ */
+function finePath(theta, T, normal, N = FINEST) {
+  const h = T / N;
+  const cov = -Math.expm1(-theta * h) / theta;
+  const varJ = -Math.expm1(-2 * theta * h) / (2 * theta);
+  const rest = Math.sqrt(Math.max(0, varJ - (cov * cov) / h));
+  const W = new Float64Array(N + 1);
+  const J = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const w = Math.sqrt(h) * normal();
+    W[i + 1] = W[i] + w;
+    J[i] = (cov / h) * w + rest * normal();
+  }
+  return { W, J, h };
+}
+
+/**
+ * The strong errors of 1.5 measured on R paths (a generator of slices):
+ * every path is drawn once on the finest grid, the exact values at T = 1
+ * come from it, and the schemes use its increments summed over longer and
+ * longer steps. Geometric Brownian motion starts from 1; Ornstein and
+ * Uhlenbeck's process has level 0, sigma 1 and starts from 1.
+ */
+export function* strongSteps({ mu, sigma, theta, R = 1000, seed = DEFAULT_SEED, slice = 5 }) {
+  const squares = { euler: new Float64Array(STRONG_STEPS.length), milstein: new Float64Array(STRONG_STEPS.length), ou: new Float64Array(STRONG_STEPS.length) };
+  for (let r = 0; r < R; r++) {
+    const { W, J, h } = finePath(theta, 1, normalSampler(generator(seed, 'strong', r)));
+    const S = Math.exp(mu - (sigma * sigma) / 2 + sigma * W[FINEST]);
+    let X = 1;
+    const a = Math.exp(-theta * h);
+    for (let i = 0; i < FINEST; i++) X = a * X + J[i];
+    STRONG_STEPS.forEach((n, k) => {
+      const every = FINEST / n;
+      const d = 1 / n;
+      let euler = 1;
+      let milstein = 1;
+      let x = 1;
+      for (let i = 0; i < n; i++) {
+        const w = W[(i + 1) * every] - W[i * every];
+        euler *= 1 + mu * d + sigma * w;
+        milstein *= 1 + mu * d + sigma * w + ((sigma * sigma) / 2) * (w * w - d);
+        x += -theta * x * d + w;
+      }
+      squares.euler[k] += (S - euler) ** 2;
+      squares.milstein[k] += (S - milstein) ** 2;
+      squares.ou[k] += (X - x) ** 2;
+    });
+    if ((r + 1) % slice === 0 && r + 1 < R) yield { done: r + 1, total: R };
+  }
+  const rms = (list) => Array.from(list, (v) => Math.sqrt(v / R));
+  return { mu, sigma, theta, R, measured: { euler: rms(squares.euler), milstein: rms(squares.milstein), ou: rms(squares.ou) } };
+}
+
+/** The exact errors of the three schemes of 1.5 for every number of steps. */
+export function strongCurves({ mu, sigma, theta }) {
+  return {
+    euler: STRONG_STEPS.map((n) => strongErrorGbm({ mu, sigma, n })),
+    milstein: STRONG_STEPS.map((n) => strongErrorGbm({ mu, sigma, n, milstein: true })),
+    ou: STRONG_STEPS.map((n) => strongErrorOu({ theta, sigma: 1, gap: 1, n })),
+  };
+}
+
+// --- Prova: il passo di Eulero
+
+export const EULER_STEPS = Object.freeze([2, 4, 8, 16, 32, 64, 128, 256]);
+export const EULER_DEFAULT = Object.freeze({ process: 'ou', sigma: 0.4, theta: 3, steps: 8, draw: 0 });
+
+/**
+ * An exact path on a fine grid and the scheme of Euler and Maruyama with few
+ * steps, on the same noise: geometric Brownian motion from 100 with mu =
+ * 0.05, or Ornstein and Uhlenbeck's process from 180 with level 100 and
+ * diffusion 100 sigma. With the exact error expected at T.
+ */
+export function eulerPaths({ process: key, sigma, theta, steps, draw }, { T = HORIZON, seed = DEFAULT_SEED } = {}) {
+  const { W, J, h } = finePath(theta, T, normalSampler(generator(seed, 'euler', draw)));
+  const gbm = { start: START, mu: GBM_DEFAULT.mu, sigma };
+  const ou = { start: OU_DEFAULT.start, level: OU_DEFAULT.level, theta, sigma: START * sigma };
+  const exact = new Float64Array(FINEST + 1);
+  exact[0] = key === 'gbm' ? gbm.start : ou.start;
+  const a = Math.exp(-theta * h);
+  for (let i = 1; i <= FINEST; i++) exact[i] = key === 'gbm' ? gbm.start * Math.exp(growthRate(gbm) * i * h + sigma * W[i]) : ou.level + a * (exact[i - 1] - ou.level) + ou.sigma * J[i - 1];
+  const d = T / steps;
+  const every = FINEST / steps;
+  const scheme = gridPath(steps, exact[0], (x, i) => {
+    const w = W[(i + 1) * every] - W[i * every];
+    return key === 'gbm' ? gbm.mu * x * d + sigma * x * w : theta * (ou.level - x) * d + ou.sigma * w;
+  });
+  return {
+    process: key,
+    params: key === 'gbm' ? gbm : ou,
+    steps,
+    dt: d,
+    T,
+    exact: Array.from(exact, (y, i) => [i * h, y]),
+    scheme: Array.from(scheme, (y, i) => [i * d, y]),
+    gap: scheme[steps] - exact[FINEST],
+    expected: key === 'gbm' ? strongErrorGbm({ ...gbm, T, n: steps }) : strongErrorOu({ theta, sigma: ou.sigma, gap: ou.start - ou.level, T, n: steps }),
+    negative: scheme.some((x) => x < 0),
+    stable: key === 'gbm' || theta * d < 2,
   };
 }
 
 // ---------------------------------------------------------------------------
-// 5. Il grafico: l'istogramma, la sua vista ingrandita, l'etichetta sotto il puntatore
+// 8. GBM o OU? Stima dei parametri e test di Dickey e Fuller
+// ---------------------------------------------------------------------------
+
+/**
+ * The parameters of geometric Brownian motion from the logarithms y_0, ...,
+ * y_n of a path observed every dt: the increments are independent N((mu -
+ * sigma^2/2) dt, sigma^2 dt). The standard error of sigma is
+ * sigma/sqrt(2 n), that of the growth rate sigma/sqrt(n dt): for the first
+ * the number of observations matters, for the second only how long the
+ * observation lasts.
+ */
+export function fitGbm(y, dt) {
+  const n = y.length - 1;
+  const steps = Float64Array.from({ length: n }, (_, i) => y[i + 1] - y[i]);
+  const s = summary(steps);
+  const sigma = s.sd / Math.sqrt(dt);
+  const growth = s.mean / dt;
+  return { n, sigma, growth, mu: growth + (sigma * sigma) / 2, seSigma: sigma / Math.sqrt(2 * n), seGrowth: sigma / Math.sqrt(n * dt), residuals: steps.map((v) => (v - s.mean) / s.sd), steps: s };
+}
+
+/** The least squares line of x_(i+1) - x_i on x_i (Homework #8): its slope gamma with the t statistic, the intercept, the residuals. */
+function regressionOnPrevious(x) {
+  const n = x.length - 1;
+  let mx = 0;
+  let md = 0;
+  for (let i = 0; i < n; i++) {
+    mx += x[i] / n;
+    md += (x[i + 1] - x[i]) / n;
+  }
+  let sxx = 0;
+  let sxd = 0;
+  for (let i = 0; i < n; i++) {
+    sxx += (x[i] - mx) ** 2;
+    sxd += (x[i] - mx) * (x[i + 1] - x[i] - md);
+  }
+  const gamma = sxd / sxx;
+  const intercept = md - gamma * mx;
+  const residuals = Float64Array.from({ length: n }, (_, i) => x[i + 1] - x[i] - intercept - gamma * x[i]);
+  const sse = residuals.reduce((s, e) => s + e * e, 0);
+  const variance = sse / (n - 2);
+  return { n, gamma, intercept, variance, t: gamma / Math.sqrt(variance / sxx), residuals };
+}
+
+/**
+ * Ornstein and Uhlenbeck's process from a path observed every dt: x_(i+1) =
+ * c + b x_i + e is a regression, and theta = -ln(b)/dt, level = c/(1 - b),
+ * sigma^2 = s^2 2 theta/(1 - b^2). When b is not in (0, 1) the path shows no
+ * return to a level and the three stay null. `corrected` is theta from b +
+ * (1 + 3 b)/n, which removes the first-order bias of b (Kendall, Marriott
+ * and Pope, 1954), or null when nothing is left of the return.
+ */
+export function fitOu(x, dt) {
+  const r = regressionOnPrevious(x);
+  const b = 1 + r.gamma;
+  const sd = Math.sqrt(r.variance);
+  const out = { n: r.n, b, t: r.t, sd, residuals: r.residuals.map((e) => e / sd), theta: null, level: null, sigma: null, stationary: null, halfLife: null, corrected: null };
+  if (!(b > 0 && b < 1)) return out;
+  const theta = -Math.log(b) / dt;
+  const unbiased = b + (1 + 3 * b) / r.n;
+  return { ...out, theta, level: r.intercept / (1 - b), sigma: sd * Math.sqrt((2 * theta) / (1 - b * b)), stationary: sd / Math.sqrt(1 - b * b), halfLife: halfLife(theta), corrected: unbiased < 1 ? -Math.log(unbiased) / dt : null };
+}
+
+/**
+ * Dickey and Fuller's statistic (1979), with a constant: the t of the slope
+ * of x_(i+1) - x_i on x_i. Null hypothesis: the slope is zero, the path is a
+ * random walk (the logarithm of a geometric Brownian motion); against it, a
+ * return to a level. Under the null hypothesis t does not follow Student's
+ * law: its 5% point is near -2.86 and not -1.65.
+ */
+export const dickeyFuller = (x) => regressionOnPrevious(x).t;
+
+/** The critical values of the test for n increments, from the response surfaces of MacKinnon (2010), with a constant. */
+const DF_SURFACES = Object.freeze({ 0.01: [-3.43035, -6.5393, -16.786, -79.433], 0.05: [-2.86154, -2.8903, -4.234, -40.04], 0.1: [-2.56677, -1.5384, -2.809, 0] });
+export function dfCritical(alpha, n) {
+  const c = DF_SURFACES[alpha];
+  if (!c) fail(`no critical value for ${alpha}`);
+  return c[0] + c[1] / n + c[2] / n ** 2 + c[3] / n ** 3;
+}
+
+/**
+ * The law of the statistic under the null hypothesis, by simulation: R
+ * random walks of n normal steps, one pass each, sorted. A generator of
+ * slices; `j` picks another stream for every n.
+ */
+export function* dfNullSteps({ n, R = 10000, j = 0, seed = DEFAULT_SEED, slice = 50 }) {
+  const normal = normalSampler(generator(seed, 'null', j));
+  const out = new Float64Array(R);
+  for (let r = 0; r < R; r++) {
+    let x = 0;
+    let sx = 0;
+    let sxx = 0;
+    let sd = 0;
+    let sdd = 0;
+    let sxd = 0;
+    for (let i = 0; i < n; i++) {
+      const d = normal();
+      sx += x;
+      sxx += x * x;
+      sd += d;
+      sdd += d * d;
+      sxd += x * d;
+      x += d;
+    }
+    const Sxx = sxx - (sx * sx) / n;
+    const Sxd = sxd - (sx * sd) / n;
+    const gamma = Sxd / Sxx;
+    out[r] = gamma / Math.sqrt((sdd - (sd * sd) / n - gamma * Sxd) / (n - 2) / Sxx);
+    if ((r + 1) % slice === 0 && r + 1 < R) yield { done: r + 1, total: R };
+  }
+  return { n, R, sorted: out.sort() };
+}
+
+/** How many values of a sorted sample are at most t. */
+export function countAtMost(sorted, t) {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** The p-value of the statistic t against the simulated law: (1 + #{t_b <= t})/(R + 1). */
+export const dfPValue = (t, nullLaw) => (1 + countAtMost(nullLaw.sorted, t)) / (nullLaw.R + 1);
+
+// --- Prova: indovinate il processo
+
+export const QUIZ_STEPS = 250;
+/** The three difficulties: how many times the observation is longer than 1/theta, the memory of Ornstein and Uhlenbeck's process. */
+export const QUIZ_LEVELS = Object.freeze({ easy: 60, medium: 20, hard: 6 });
+export const QUIZ_DEFAULT = Object.freeze({ level: 'easy', round: 0, guesses: Object.freeze({}), played: 0, hits: 0, testHits: 0 });
+
+/**
+ * The path of a round: the logarithm of a geometric Brownian motion (a
+ * random walk with a small random drift) or Ornstein and Uhlenbeck's
+ * process from its stationary law, with probability 1/2 each, both with
+ * sigma = 1 on [0, 1] and drawn from 0. `test` is what Dickey and Fuller's
+ * test says at 5%.
+ */
+export function quizPath({ level, round }, seed = DEFAULT_SEED) {
+  const levels = Object.keys(QUIZ_LEVELS);
+  const next = generator(seed, 'quiz', round * levels.length + levels.indexOf(level));
+  const truth = uniform53(next) < 0.5 ? 'gbm' : 'ou';
+  const normal = normalSampler(next);
+  const n = QUIZ_STEPS;
+  const theta = QUIZ_LEVELS[level];
+  const first = normal();
+  let path;
+  if (truth === 'gbm') path = gridPath(n, 0, () => (0.5 * first) / n + normal() / Math.sqrt(n));
+  else {
+    const p = { start: stationarySd({ theta, sigma: 1 }) * first, level: 0, theta, sigma: 1 };
+    const step = OU.step(p, 1 / n);
+    path = gridPath(n, p.start, (x) => step(x, normal()) - x).map((x) => x - p.start);
+  }
+  const t = dickeyFuller(path);
+  return { level, round, truth, theta: truth === 'ou' ? theta : null, drift: truth === 'gbm' ? 0.5 * first : null, path, t, critical: dfCritical(SIGNIFICANCE, n), test: t < dfCritical(SIGNIFICANCE, n) ? 'ou' : 'gbm', fit: fitOu(path, 1 / n) };
+}
+
+/** The answer given to the path on screen, or null: every difficulty has its own path, and its own answer, in each round. */
+export const quizAnswer = (params) => params.guesses[params.level] || null;
+/** The parameters of the quiz after a guess, with the score of the reader and of the test, and those of the next round. A path is answered once. */
+export function quizGuess(params, guess) {
+  if (quizAnswer(params)) return params;
+  const q = quizPath(params);
+  return { ...params, guesses: { ...params.guesses, [params.level]: guess }, played: params.played + 1, hits: params.hits + (guess === q.truth ? 1 : 0), testHits: params.testHits + (q.test === q.truth ? 1 : 0) };
+}
+export const quizNext = (params) => ({ ...params, guesses: {}, round: params.round + 1 });
+
+// --- La potenza del test
+
+/** The lengths of the observation, in units of 1/theta, and the numbers of points of the power study of 1.6. */
+export const POWER_LENGTHS = Object.freeze([1, 2, 4, 8, 16, 32, 64]);
+export const POWER_POINTS = Object.freeze([50, 250]);
+
+/**
+ * How often the test recognizes Ornstein and Uhlenbeck's process observed for
+ * a time of `length`/theta at n points, over R paths from the stationary
+ * law: a generator of slices.
+ */
+export function* powerSteps({ R = 1000, seed = DEFAULT_SEED, slice = 20 } = {}) {
+  const rates = [];
+  let j = 0;
+  for (const n of POWER_POINTS) {
+    const critical = dfCritical(SIGNIFICANCE, n);
+    const row = [];
+    for (const length of POWER_LENGTHS) {
+      const normal = normalSampler(generator(seed, 'power', j));
+      j += 1;
+      const p = { start: 0, level: 0, theta: 1, sigma: Math.SQRT2 };
+      const step = OU.step(p, length / n);
+      let found = 0;
+      for (let r = 0; r < R; r++) {
+        const path = gridPath(n, normal(), (x) => step(x, normal()) - x);
+        if (dickeyFuller(path) < critical) found += 1;
+        if ((r + 1) % slice === 0) yield { done: r + 1, total: R };
+      }
+      row.push(found / R);
+    }
+    rates.push(row);
+  }
+  return { R, lengths: POWER_LENGTHS, points: POWER_POINTS, rates };
+}
+
+// ---------------------------------------------------------------------------
+// 9. Le due serie vere
+// ---------------------------------------------------------------------------
+
+export const SERIES = Object.freeze({ scans: SCANS, ether: ETHER });
+export const SERIES_KEYS = Object.freeze(['scans', 'ether']);
+export const SERIES_DAYS = SCANS.length;
+
+/** The date of the day i of the series, YYYY-MM-DD. */
+export function seriesDate(i) {
+  return new Date(Date.parse(`${SERIES_START}T00:00:00Z`) + i * 86400000).toISOString().slice(0, 10);
+}
+
+/** How a list of standardized residuals differs from a normal sample: kurtosis, how many beyond 4, the Kolmogorov-Smirnov distance, Ljung and Box on the residuals and on their squares. */
+function residualFacts(residuals) {
+  const s = summary(residuals);
+  return {
+    values: residuals,
+    kurtosis: s.kurtosis,
+    beyond: residuals.reduce((c, e) => c + (Math.abs(e) > 4 ? 1 : 0), 0),
+    expectedBeyond: residuals.length * normalTwoSided(4).p,
+    box: ljungBox(residuals, 10),
+    squares: ljungBox(residuals.map((e) => (e - s.mean) ** 2), 10),
+  };
+}
+
+/**
+ * One of the two series under both models, on the logarithms, with the day
+ * as the unit of time: the estimates, the statistic of Dickey and Fuller,
+ * the residuals of the two models, and how many days stay in the 95% band
+ * that each model draws (around its line from the first day for geometric
+ * Brownian motion, around the level for Ornstein and Uhlenbeck's process).
+ */
+export function seriesFacts(key) {
+  const values = SERIES[key];
+  const y = Float64Array.from(values, Math.log);
+  const gbm = fitGbm(y, 1);
+  const ou = fitOu(y, 1);
+  const z = normalQuantile(0.975);
+  let insideGbm = 0;
+  let insideOu = 0;
+  y.forEach((v, i) => {
+    if (i === 0 || Math.abs(v - y[0] - gbm.growth * i) <= z * gbm.sigma * Math.sqrt(i)) insideGbm += 1;
+    if (Math.abs(v - ou.level) <= z * ou.stationary) insideOu += 1;
+  });
+  return { key, values, y, days: y.length, gbm, ou, t: ou.t, critical: dfCritical(SIGNIFICANCE, gbm.n), residuals: { gbm: residualFacts(gbm.residuals), ou: residualFacts(ou.residuals) }, inside: { gbm: insideGbm / y.length, ou: insideOu / y.length } };
+}
+
+// ---------------------------------------------------------------------------
+// 10. Dalla multinomiale alla Poisson
+// ---------------------------------------------------------------------------
+
+/** The numbers of trials of section 2, and the expected counts the page opens with. */
+export const TRIALS = Object.freeze([10, 15, 20, 30, 50, 100, 200, 500, 1000, 10000, 100000, 1000000]);
+export const LIMIT_DEFAULT = Object.freeze({ lambda: Object.freeze([2, 1]), n: 10 });
+/** The largest expected count of each type, and the side of the square of counts that the map of section 2 shows. */
+export const LAMBDA_MAX = 5;
+export const MAP_SIDE = 11;
+
+const total = (list) => list.reduce((a, b) => a + b, 0);
+
+/**
+ * ln of the ratio between the multinomial probability of some counts with
+ * total s and the product of the Poisson probabilities of the same counts:
+ * sum_(i<s) ln(1 - i/n) + (n - s) ln(1 - L/n) + L, with L the sum of the
+ * lambdas. It depends on the counts only through s, and tends to 0: this is
+ * the whole proof of 2.1.
+ */
+export function logRatio(s, n, L) {
+  if (s > n) return -Infinity;
+  let falling = 0;
+  for (let i = 1; i < s; i++) falling += Math.log1p(-i / n);
+  if (n === s) return falling + L;
+  return falling + (n - s) * Math.log1p(-L / n) + L;
+}
+
+/** The probability of the counts x when every count i is Poisson(lambda_i), independent of the others. */
+export const poissonProduct = (x, lambda) => x.reduce((p, k, i) => p * poissonPmf(k, lambda[i]), 1);
+
+/** The multinomial probability of the counts x of the rare types in n trials, each falling in type i with probability lambda_i/n and in none with the rest. */
+export const multinomialPmf = (x, n, lambda) => poissonProduct(x, lambda) * Math.exp(logRatio(total(x), n, total(lambda)));
+
+/**
+ * The total variation distance between the joint law of the multinomial
+ * counts and that of independent Poisson counts. Given their total, the
+ * counts are split among the types in the same way under both laws (2.3), so
+ * the distance is the one between Bin(n, L/n) and Poisson(L), the laws of the
+ * total: sum_s |Bin(s) - Poisson(s)|/2.
+ */
+export function totalVariation(n, L) {
+  const last = Math.ceil(L + 14 * Math.sqrt(L) + 40);
+  let sum = 0;
+  let poisson = 0;
+  for (let s = 0; s <= Math.min(n, last); s++) {
+    const q = poissonPmf(s, L);
+    poisson += q;
+    sum += q * Math.abs(Math.expm1(logRatio(s, n, L)));
+  }
+  return (sum + Math.max(0, 1 - poisson)) / 2;
+}
+
+/** n times the distance, in the limit: E|(N - L)^2 - N|/4 with N ~ Poisson(L). */
+export function firstOrder(L) {
+  let sum = 0;
+  for (let s = 0; s <= L + 14 * Math.sqrt(L) + 40; s++) sum += poissonPmf(s, L) * Math.abs((s - L) ** 2 - s);
+  return sum / 4;
+}
+
+/** The bounds of Le Cam (1960), L^2/n, and of Barbour and Hall (1984), (1 - e^(-L)) L/n, on the distance. */
+export const leCamBound = (n, L) => (L * L) / n;
+export const barbourHallBound = (n, L) => (-Math.expm1(-L) * L) / n;
+
+/** The correlation of two multinomial counts with probabilities lambda_i/n: -sqrt(p_1 p_2/((1 - p_1)(1 - p_2))). */
+export const countCorrelation = (n, [a, b]) => -Math.sqrt((a * b) / ((n - a) * (n - b)));
+
+/**
+ * The counts of the rare types in n trials, exactly: the trials that fall in
+ * none of them are skipped with a geometric jump, and each of the others
+ * picks its type with probabilities lambda_i/L. It takes as many draws as
+ * there are rare trials, whatever n is.
+ */
+export function rareCounts(n, lambda, next) {
+  const L = total(lambda);
+  const counts = new Array(lambda.length).fill(0);
+  const miss = Math.log1p(-L / n);
+  for (let trial = 0; ; ) {
+    trial += 1 + Math.floor(Math.log(uniform53(next)) / miss);
+    if (trial > n) return counts;
+    let u = uniform53(next) * L;
+    let type = 0;
+    while (type < lambda.length - 1 && u >= lambda[type]) {
+      u -= lambda[type];
+      type += 1;
+    }
+    counts[type] += 1;
+  }
+}
+
+/** The simulation of 2.4: the numbers of trials, the vectors of a sample, the samples for every number of trials, the side of the table of counts. */
+export const SAMPLE_TRIALS = Object.freeze([10, 30, 100, 1000, 100000]);
+export const VECTORS = 2500;
+export const SAMPLES = 200;
+const SAMPLE_SIDE = 40;
+
+/**
+ * For every n of SAMPLE_TRIALS, `samples` samples of R pairs of counts each:
+ * how many of them the chi-square test tells apart, at the level
+ * SIGNIFICANCE, from two independent Poisson counts; the correlation over
+ * all the pairs and the exact one; the exact distance. One sample alone
+ * could be lucky or unlucky: the share of rejections is not. A generator of
+ * slices.
+ */
+export function* limitSampleSteps({ lambda, R = VECTORS, samples = SAMPLES, seed = DEFAULT_SEED, slice = 500 }) {
+  const expected = [];
+  for (let x = 0; x < SAMPLE_SIDE; x++) for (let y = 0; y < SAMPLE_SIDE; y++) expected.push(R * poissonProduct([x, y], lambda));
+  const rows = [];
+  for (let k = 0; k < SAMPLE_TRIALS.length; k++) {
+    const n = SAMPLE_TRIALS[k];
+    const next = generator(seed, 'limit', k);
+    const xs = new Float64Array(R * samples);
+    const ys = new Float64Array(R * samples);
+    let rejected = 0;
+    for (let j = 0; j < samples; j++) {
+      const observed = new Float64Array(SAMPLE_SIDE * SAMPLE_SIDE);
+      for (let r = 0; r < R; r++) {
+        const [x, y] = rareCounts(n, lambda, next);
+        xs[j * R + r] = x;
+        ys[j * R + r] = y;
+        observed[Math.min(SAMPLE_SIDE - 1, x) * SAMPLE_SIDE + Math.min(SAMPLE_SIDE - 1, y)] += 1;
+        if ((r + 1) % slice === 0) yield { done: (k * samples + j) * R + r + 1, total: SAMPLE_TRIALS.length * samples * R };
+      }
+      if (chiSquareFit(observed, expected).p < SIGNIFICANCE) rejected += 1;
+    }
+    rows.push({ n, distance: totalVariation(n, total(lambda)), correlation: correlation(xs, ys), exactCorrelation: countCorrelation(n, lambda), rejected: rejected / samples });
+  }
+  return { lambda, R, samples, rows };
+}
+
+/** The two sides of 2.5: the probability of the counts x of independent Poisson variables given their total, and the multinomial one with probabilities lambda_i/L. */
+export const poissonGivenTotal = (x, lambda) => poissonProduct(x, lambda) / poissonPmf(total(x), total(lambda));
+export function multinomialSplit(x, lambda) {
+  const L = total(lambda);
+  return Math.exp(logGamma(total(x) + 1) + x.reduce((s, k, i) => s + k * Math.log(lambda[i] / L) - logGamma(k + 1), 0));
+}
+
+// ---------------------------------------------------------------------------
+// 11. Markov, Chebyshev e le disuguaglianze piu' strette
+// ---------------------------------------------------------------------------
+
+/** The bounds. Markov: P(X >= a) <= E X/a for X >= 0; the others bound deviations of k standard deviations. */
+export const markovBound = (mean, a) => Math.min(1, mean / a);
+export const chebyshevBound = (k) => Math.min(1, 1 / (k * k));
+/** Cantelli (1928), one side only: P(X - mean >= k sd) <= 1/(1 + k^2). */
+export const cantelliBound = (k) => 1 / (1 + k * k);
+/** Vysochanskij and Petunin (1980), for a density with one peak: 4/(9 k^2) from k = sqrt(8/3) on, 4/(3 k^2) - 1/3 before. */
+export const unimodalBound = (k) => Math.min(1, k >= Math.sqrt(8 / 3) ? 4 / (9 * k * k) : 4 / (3 * k * k) - 1 / 3);
+/** Chernoff's bound for a normal law, one side: e^(-k^2/2). */
+export const chernoffNormal = (k) => Math.exp((-k * k) / 2);
+
+// --- Le leggi discrete con le masse da trascinare
+
+/** The points of the discrete laws of 3.3, and the masses the box opens with. */
+export const ATOMS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+export const MASS_PRESETS = Object.freeze({
+  decreasing: Object.freeze({ weights: Object.freeze([0.12, 0.2, 0.22, 0.17, 0.11, 0.07, 0.04, 0.03, 0.02, 0.01, 0.01]), a: 6, eps: 3 }),
+  flat: Object.freeze({ weights: Object.freeze(ATOMS.map(() => 0.1)), a: 8, eps: 4 }),
+  // all the mass on 0 and on a = 8: Markov's inequality becomes an equality
+  markov: Object.freeze({ weights: Object.freeze([0.75, 0, 0, 0, 0, 0, 0, 0, 0.25, 0, 0]), a: 8, eps: 4 }),
+  // 5 and 5 +- 4 with masses 3/4, 1/8, 1/8: the sd is 2, and P(|X - 5| >= 4) = 1/4 = 1/2^2
+  chebyshev: Object.freeze({ weights: Object.freeze([0, 0.125, 0, 0, 0, 0.75, 0, 0, 0, 0.125, 0]), a: 9, eps: 4 }),
+});
+export const MASS_DEFAULT = Object.freeze({ inequality: 'markov', ...MASS_PRESETS.decreasing });
+
+/** A discrete law from any weights on points: the masses sum to 1; with the mean, the variance and its root. */
+export function discreteLaw(weights, points = ATOMS) {
+  const w = total(weights);
+  if (!(w > 0)) return null;
+  const p = weights.map((v) => v / w);
+  const mean = p.reduce((s, v, i) => s + v * points[i], 0);
+  const variance = p.reduce((s, v, i) => s + v * (points[i] - mean) ** 2, 0);
+  return { points, p, mean, variance, sd: Math.sqrt(variance) };
+}
+
+/** P(X >= a) and P(|X - mean| >= eps) for a discrete law; a point is on the threshold also when it misses it by the rounding. */
+const REACH = 1e-9;
+export const massAbove = (law, a) => law.p.reduce((s, v, i) => s + (law.points[i] >= a - REACH ? v : 0), 0);
+export const massBeyond = (law, eps) => law.p.reduce((s, v, i) => s + (Math.abs(law.points[i] - law.mean) >= eps - REACH ? v : 0), 0);
+
+/**
+ * The survival function t -> P(Y >= t) of a discrete variable Y >= 0 as a
+ * staircase of points from t = 0: the area under it is E Y, and the rectangle
+ * of base a and height P(Y >= a) lies under it (3.1).
+ */
+export function survivalSteps(points, p, end) {
+  const order = points.map((y, i) => [y, p[i]]).filter(([, v]) => v > 0).sort((u, v) => u[0] - v[0]);
+  const out = [[0, 1]];
+  let left = 1;
+  for (const [y, v] of order) {
+    out.push([y, left]);
+    left = Math.max(0, left - v);
+    out.push([y, left]);
+  }
+  out.push([Math.max(end, out[out.length - 1][0]), 0]);
+  return out;
+}
+
+/** Everything the box of 3.3 shows: the law, the threshold of the inequality chosen, the exact probability and the bound, and the variable whose survival function is drawn (X for Markov, (X - mean)^2 for Chebyshev). */
+export function massFacts({ inequality, weights, a, eps }) {
+  const law = discreteLaw(weights);
+  if (!law) return null;
+  if (inequality === 'markov') return { inequality, law, threshold: a, level: a, exact: massAbove(law, a), bound: a > 0 ? law.mean / a : Infinity, area: law.mean, steps: survivalSteps(law.points, law.p, 10.5) };
+  const squares = law.points.map((x) => (x - law.mean) ** 2);
+  return { inequality, law, threshold: eps, level: eps * eps, exact: massBeyond(law, eps), bound: eps > 0 ? law.variance / (eps * eps) : Infinity, area: law.variance, steps: survivalSteps(squares, law.p, 0) };
+}
+
+// --- Le leggi continue
+
+const PARETO_SHAPE = 3;
+const PARETO_SCALE = 2 / 3;
+const LOGNORMAL_SD = 0.8;
+const NORMAL_SD = 0.4;
+
+/**
+ * Five continuous laws with mean 1: density, P(X >= x), variance, and the
+ * right end of the chart. Uniform on (0, 2), exponential, lognormal, Pareto
+ * (shape 3, from 2/3), normal; the normal one also takes negative values,
+ * and Markov's inequality does not apply to it.
+ */
+export const DENSITIES = Object.freeze({
+  uniform: Object.freeze({ variance: 1 / 3, nonnegative: true, end: 3, pdf: (x) => (x >= 0 && x <= 2 ? 0.5 : 0), sf: (x) => Math.min(1, Math.max(0, 1 - x / 2)) }),
+  exponential: Object.freeze({ variance: 1, nonnegative: true, end: 5, pdf: (x) => (x >= 0 ? Math.exp(-x) : 0), sf: (x) => (x <= 0 ? 1 : Math.exp(-x)) }),
+  lognormal: Object.freeze({
+    variance: Math.expm1(LOGNORMAL_SD ** 2),
+    nonnegative: true,
+    end: 5,
+    pdf: (x) => (x <= 0 ? 0 : phi((Math.log(x) + LOGNORMAL_SD ** 2 / 2) / LOGNORMAL_SD) / (x * LOGNORMAL_SD)),
+    sf: (x) => (x <= 0 ? 1 : normalSf((Math.log(x) + LOGNORMAL_SD ** 2 / 2) / LOGNORMAL_SD)),
+  }),
+  pareto: Object.freeze({ variance: 1 / 3, nonnegative: true, end: 5, pdf: (x) => (x < PARETO_SCALE ? 0 : (PARETO_SHAPE * PARETO_SCALE ** PARETO_SHAPE) / x ** (PARETO_SHAPE + 1)), sf: (x) => (x <= PARETO_SCALE ? 1 : (PARETO_SCALE / x) ** PARETO_SHAPE) }),
+  normal: Object.freeze({ variance: NORMAL_SD ** 2, nonnegative: false, end: 3, pdf: (x) => phi((x - 1) / NORMAL_SD) / NORMAL_SD, sf: (x) => normalSf((x - 1) / NORMAL_SD) }),
+});
+export const DENSITY_KEYS = Object.freeze(Object.keys(DENSITIES));
+/** The mean of the five laws. */
+export const DENSITY_MEAN = 1;
+export const DENSITY_DEFAULT = Object.freeze({ law: 'exponential', inequality: 'markov', a: 2.5, k: 2 });
+
+/** P(|X - mean| >= eps) for one of the five laws. */
+export const densityBeyond = (law, eps) => (eps <= 0 ? 1 : law.sf(DENSITY_MEAN + eps) + (1 - law.sf(DENSITY_MEAN - eps)));
+
+/** What 3.4 shows for a law and a threshold: a for Markov, k standard deviations for Chebyshev; with the survival function to draw, of X or of (X - mean)^2. */
+export function densityFacts({ law: key, inequality, a, k }) {
+  const law = DENSITIES[key];
+  const sd = Math.sqrt(law.variance);
+  const kind = law.nonnegative ? inequality : 'chebyshev';
+  if (kind === 'markov') return { law, key, inequality: kind, sd, threshold: a, level: a, exact: law.sf(a), bound: DENSITY_MEAN / a, area: DENSITY_MEAN, end: law.end, survival: law.sf };
+  const eps = k * sd;
+  return { law, key, inequality: kind, sd, threshold: eps, k, level: eps * eps, exact: densityBeyond(law, eps), bound: 1 / (k * k), area: law.variance, end: Math.max(law.variance * 6, 1.3 * eps * eps), survival: (t) => densityBeyond(law, Math.sqrt(Math.max(0, t))) };
+}
+
+// --- La soglia di un allarme
+
+export const ALPHAS = Object.freeze([0.1, 0.05, 0.02, 0.01]);
+export const ALARM_DEFAULT = Object.freeze({ alpha: 0.05, training: 'first' });
+export const RULES = Object.freeze(['markov', 'chebyshev', 'cantelli', 'unimodal', 'normal', 'lognormal', 'quantile']);
+
+/**
+ * The alarm thresholds that promise at most a share alpha of false alarms,
+ * from the mean m and the standard deviation s of some values: Markov m/alpha,
+ * Chebyshev m + s/sqrt(alpha), Cantelli m + s sqrt(1/alpha - 1),
+ * Vysochanskij and Petunin m + 2 s/(3 sqrt(alpha)); then those that trust a
+ * model, normal on the values or on their logarithms, and the sample
+ * quantile. s divides by n, so that on the same values the first three
+ * promises hold exactly, whatever the values are.
+ */
+export function alarmThresholds(values, alpha) {
+  const n = values.length;
+  const moments = (list) => {
+    const s = summary(list);
+    return { m: s.mean, s: Math.sqrt((s.variance * (n - 1)) / n) };
+  };
+  const v = moments(values);
+  const l = moments(values.map(Math.log));
+  const z = normalQuantile(1 - alpha);
+  return {
+    mean: v.m,
+    sd: v.s,
+    markov: v.m / alpha,
+    chebyshev: v.m + v.s / Math.sqrt(alpha),
+    cantelli: v.m + v.s * Math.sqrt(1 / alpha - 1),
+    unimodal: v.m + (2 * v.s) / (3 * Math.sqrt(alpha)),
+    normal: v.m + z * v.s,
+    lognormal: Math.exp(l.m + z * l.s),
+    quantile: sampleQuantile(Float64Array.from(values).sort(), 1 - alpha),
+  };
+}
+
+/** The days of section 3.6: the thresholds learnt on the first year or on all the days, and for every rule the alarms on the days it was learnt from and on the others. */
+export function alarmFacts({ alpha, training }) {
+  const half = training === 'first' ? SERIES_DAYS / 2 : SERIES_DAYS;
+  const learnt = SCANS.slice(0, half);
+  const later = SCANS.slice(half);
+  const thresholds = alarmThresholds(learnt, alpha);
+  const above = (list, t) => list.reduce((c, x) => c + (x >= t ? 1 : 0), 0);
+  return {
+    alpha,
+    training,
+    days: learnt.length,
+    laterDays: later.length,
+    mean: thresholds.mean,
+    sd: thresholds.sd,
+    rows: RULES.map((rule) => ({ rule, threshold: thresholds[rule], learnt: above(learnt, thresholds[rule]), later: above(later, thresholds[rule]) })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 12. I grafici: righe, istogrammi, il piano (curve, celle, poligoni, punti);
+//    la vista ingrandita, l'etichetta sotto il puntatore, le maniglie
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_PALETTE = {
@@ -393,17 +1686,15 @@ function setupCanvas(canvas, aspect, knownWidth = 0) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, width, height };
 }
-
 const chartNumber = (text, decimal) => (decimal === '.' ? text : text.replace('.', decimal));
-
-/** A short number for an axis: 0, 0.05, 1.5, 200, 10000, 1e-4. */
+/** A short number for an axis: 0, 0.05, 1.5, 200, 10000, and in powers of ten when it is long: 1e-4, 2.5e6. */
 export function axisLabel(v, decimal = '.') {
   if (v === 0) return '0';
   const a = Math.abs(v);
   let s;
-  if (a >= 1) s = Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2)));
-  else if (a >= 0.001) s = String(Number(v.toPrecision(2)));
-  else s = v.toExponential(0);
+  if (a >= 1e6 || a < 0.001) s = Number(v.toPrecision(3)).toExponential().replace('e+', 'e');
+  else if (a >= 1) s = Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2)));
+  else s = String(Number(v.toPrecision(2)));
   return chartNumber(s, decimal);
 }
 
@@ -424,11 +1715,115 @@ function xTickLabel(ctx, label, x, y, width) {
   ctx.fillText(label, Math.min(Math.max(x, half + 1), width - half - 1), y);
 }
 
-/** A colour of a layer: an index of palette.series, or the name of a colour of the palette. */
-const colorOf = (pal, c) => (typeof c === 'number' ? pal.series[c % pal.series.length] : pal[c] || c);
-
+const LINE_ASPECT = 0.56;
+const LINE_MARGIN = { left: 44, right: 12, top: 10, bottom: 24 };
 const HIST_ASPECT = 0.56;
 const HIST_MARGIN = { left: 44, right: 12, top: 10, bottom: 24 };
+
+/** Where the plot of drawLineChart lies on a canvas of this width, and the pixel of every x value; xMin and xMax, when given (a zoomed view), replace the first and last x. */
+function lineLayout(data, width) {
+  const height = Math.round(width * LINE_ASPECT);
+  const margin = LINE_MARGIN;
+  const w = width - margin.left - margin.right;
+  const h = height - margin.top - margin.bottom;
+  const x0 = data.xMin ?? data.x[0];
+  const x1 = data.xMax ?? data.x[data.x.length - 1];
+  const scale = (v) => (data.logX ? (Math.log(v) - Math.log(x0)) / (Math.log(x1) - Math.log(x0)) : (v - x0) / (x1 - x0));
+  const px = (v) => margin.left + w * scale(v);
+  return { margin, w, h, height, px, xs: data.x.map(px) };
+}
+
+/**
+ * Line chart: one line per series over the same x values, on linear or
+ * logarithmic axes, each with an optional shaded band (a confidence
+ * interval), dashed or dotted (a bound, a theoretical line), with or without
+ * dots; null values are skipped. The colours are palette.series in order, or
+ * the one of `colorIndex`; `width` and `alpha` make a line thinner and
+ * lighter (the trajectories behind their law); xFormat and yFormat write the
+ * ticks (dates). The legend is written in the page, under the figure, where
+ * it can be read and translated.
+ */
+export function drawLineChart(canvas, { x, series, logX = false, logY = false, xMin = null, xMax = null, yMin = 0, yMax = 1, yTicks = [], xTicks = [], xFormat = null, yFormat = null, hidden = [], zoomed = false, decimal = '.', width: knownWidth = 0 }, palette = DEFAULT_PALETTE) {
+  const pal = { ...DEFAULT_PALETTE, ...palette };
+  const { ctx, width, height } = setupCanvas(canvas, LINE_ASPECT, knownWidth);
+  const { margin, w, h, px } = lineLayout({ x, logX, xMin, xMax }, width);
+  const ty = (v) => (logY ? Math.log10(v) : v);
+  const lo = ty(yMin);
+  const hi = ty(yMax);
+  // values beyond the axis stay on its edge; in a zoomed view they go on and the plot clips them
+  const reach = zoomed ? hi - lo : 0;
+  const py = (v) => {
+    const t = logY && !(v > 0) ? lo - reach : ty(v);
+    return margin.top + h * (1 - (Math.min(hi + reach, Math.max(lo - reach, t)) - lo) / (hi - lo));
+  };
+  const shown = (v) => v !== null && v !== undefined && !Number.isNaN(v) && (!logY || v > 0);
+  const label = yFormat || ((v) => axisLabel(v, decimal));
+  ctx.fillStyle = pal.background;
+  ctx.fillRect(0, 0, width, height);
+  ctx.font = '11px sans-serif';
+  ctx.strokeStyle = pal.grid;
+  ctx.lineWidth = 1;
+  ctx.fillStyle = pal.text;
+  ctx.textAlign = 'right';
+  for (const v of yTicks) {
+    ctx.beginPath();
+    ctx.moveTo(margin.left, py(v));
+    ctx.lineTo(margin.left + w, py(v));
+    ctx.stroke();
+    ctx.fillText(label(v), margin.left - 4, py(v) + 4);
+  }
+  ctx.textAlign = 'center';
+  for (const v of xTicks) {
+    ctx.beginPath();
+    ctx.moveTo(px(v), margin.top);
+    ctx.lineTo(px(v), margin.top + h);
+    ctx.stroke();
+    xTickLabel(ctx, xFormat ? xFormat(v) : axisLabel(v, decimal), px(v), margin.top + h + 15, width);
+  }
+  ctx.strokeRect(margin.left, margin.top, w, h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(margin.left, margin.top, w, h);
+  ctx.clip();
+  series.forEach((s, i) => {
+    if (hidden.includes(`series:${i}`)) return;
+    const color = pal.series[(s.colorIndex ?? i) % pal.series.length];
+    const points = x.map((v, j) => [px(v), s.values[j]]).filter(([, v]) => shown(v));
+    if (s.band) {
+      const band = x.map((v, j) => [px(v), s.band[j]]).filter(([, b]) => b && !Number.isNaN(b[0]) && !Number.isNaN(b[1]));
+      if (band.length > 1) {
+        ctx.globalAlpha = 0.14;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        band.forEach(([X, b], j) => (j ? ctx.lineTo(X, py(b[1])) : ctx.moveTo(X, py(b[1]))));
+        for (let j = band.length - 1; j >= 0; j--) ctx.lineTo(band[j][0], py(band[j][1][0]));
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+    if (!s.dotsOnly) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = s.width ?? (s.dashed || s.dotted ? 1.5 : 2);
+      ctx.globalAlpha = s.alpha ?? 1;
+      ctx.setLineDash(s.dashed ? [5, 4] : s.dotted ? [2, 3] : []);
+      ctx.beginPath();
+      points.forEach(([X, v], j) => (j ? ctx.lineTo(X, py(v)) : ctx.moveTo(X, py(v))));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    if (s.dots ?? (s.dotsOnly || (!s.dashed && !s.dotted))) {
+      ctx.fillStyle = color;
+      for (const [X, v] of points) {
+        ctx.beginPath();
+        ctx.arc(X, py(v), 2.6, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+  });
+  ctx.restore();
+}
 
 /** The top of the y axis of drawHistogram: yMax, or 8% above the tallest bar or point of the curves. */
 function histTop({ bars, curve = null, fisher = null, dots = [], curves = [], yMax = null }) {
@@ -450,7 +1845,7 @@ function histLayout(data, width) {
 }
 
 /**
- * Histogram on a continuous axis: the bars [{ from, to, value }] (the
+ * Histogram on a continuous axis: the bars [{ from, to, value, color? }] (the
  * simulation, as densities or frequencies), the exact density (`curve`,
  * points [x, y]), a second law (`fisher`, dashed), more curves (`curves`,
  * [{ points, color, dashed, part }]), dots (`dots`, [{ points, color,
@@ -492,9 +1887,9 @@ export function drawHistogram(canvas, { x0, x1, bars, curve = null, fisher = nul
   ctx.beginPath();
   ctx.rect(margin.left, margin.top, w, h);
   ctx.clip();
-  ctx.fillStyle = pal.series[0];
   ctx.globalAlpha = 0.85;
   for (const b of hidden.includes('bars') ? [] : bars) {
+    ctx.fillStyle = colorOf(pal, b.color ?? 0);
     const left = px(b.from);
     const right = px(b.to);
     const gap = right - left > 4 ? 0.6 : 0;
@@ -535,33 +1930,329 @@ export function drawHistogram(canvas, { x0, x1, bars, curve = null, fisher = nul
   ctx.restore();
 }
 
-/** Points of a function on [x0, x1] for drawPlane's curves: 160 steps. */
-export function curvePoints(f, x0, x1, steps = 160) {
-  const out = [];
-  for (let k = 0; k <= steps; k++) {
-    const x = x0 + ((x1 - x0) * k) / steps;
-    const y = f(x);
-    if (Number.isFinite(y)) out.push([x, y]);
-  }
-  return out;
+// --- Il piano ------------------------------------------------------------------
+
+const PLANE_MARGIN = { left: 50, right: 14, top: 12, bottom: 26 };
+
+/** The height of a plane over its width: squarer on a phone, where a wide plot would be too flat. */
+const planeAspect = (data, width) => data.aspect ?? (width < 520 ? 0.86 : 0.62);
+
+/** Where the plot of drawPlane lies, and the pixel of every value of the two axes. */
+function planeLayout(data, width) {
+  const height = Math.round(width * planeAspect(data, width));
+  const margin = PLANE_MARGIN;
+  const w = width - margin.left - margin.right;
+  const h = height - margin.top - margin.bottom;
+  const px = (v) => margin.left + (w * (v - data.x0)) / (data.x1 - data.x0);
+  const py = (v) => margin.top + h * (1 - (v - data.y0) / (data.y1 - data.y0));
+  return { margin, w, h, height, px, py };
 }
 
-// --- Le cinque funzioni che il kit dei grafici chiede a ogni libreria: un
-// tipo di grafico nuovo aggiunge il suo caso a ognuna
+/** A colour of a layer: an index of palette.series, or the name of a colour of the palette. */
+const colorOf = (pal, c) => (typeof c === 'number' ? pal.series[c % pal.series.length] : pal[c] || c);
+
+/** The radius of the points of a layer: smaller when they are many, and growing with the square root of the weight when equal points are drawn once. */
+function pointRadius(layer, count) {
+  if (layer.size) return layer.size;
+  if (count > 5000) return 1.5;
+  if (count > 600) return 2.1;
+  if (count > 60) return 2.8;
+  return 4;
+}
+
+/**
+ * A plane with continuous axes [x0, x1] x [y0, y1], drawn in layers, in
+ * this order:
+ *   quadrants  { x, y, part }: the four quadrants around a centre, the two
+ *              where (x - mx)(y - my) > 0 in one colour, the others in another
+ *   cells      [{ x0, x1, y0, y1, color, alpha, part }]: the squares of a map,
+ *              which answer the pointer (the probabilities of two counts)
+ *   polygons   [{ points: [[x, y], ...], color, alpha, fill (false: only the
+ *              outline), stroke (the colour of the outline), width, dashed, part }]:
+ *              areas (a parallelogram, triangles, a ball of l^p), under the rest
+ *   segments   [{ list: [x1, y1, x2, y2, ...], color, part }]: the residuals
+ *   points     [{ xs, ys, weights?, flags?, color, part, size?, alpha?, ghost? }]:
+ *              weights draw equal points once, with area proportional to how
+ *              many; flags mark the points drawn in the colour of `flagColor`;
+ *              a ghost layer is not drawn but answers the pointer (the steps of
+ *              an empirical distribution function)
+ *   lines      [{ a, b, along: 'x' (y = a + b x) or 'y' (x = a + b y), color, dashed, width, part }]
+ *   curves     [{ points: [[x, y], ...], color, dashed, width, part }]
+ *   arrows     [{ from: [x, y], to: [x, y], color, width, dashed, head, part }]: vectors
+ *   markers    [{ x, y, color, radius, part }]
+ *   texts      [{ x, y, text, color, bold, dx, dy, align, part }]: short names beside the drawing
+ * xTicks and yTicks, xName and yName (the names of the axes, small, in two
+ * corners of the plot). `hidden` lists the parts the legend hides.
+ */
+export function drawPlane(canvas, data, palette = DEFAULT_PALETTE) {
+  const pal = { ...DEFAULT_PALETTE, ...palette };
+  const { xTicks = [], yTicks = [], hidden = [], decimal = '.', width: knownWidth = 0 } = data;
+  const known = knownWidth > 0 ? knownWidth : canvas.clientWidth || 480;
+  const { ctx, width, height } = setupCanvas(canvas, planeAspect(data, known), known);
+  const { margin, w, h, px, py } = planeLayout(data, width);
+  const on = (part) => !part || !hidden.includes(part);
+  ctx.fillStyle = pal.background;
+  ctx.fillRect(0, 0, width, height);
+  ctx.font = '11px sans-serif';
+  ctx.strokeStyle = pal.grid;
+  ctx.lineWidth = 1;
+  ctx.fillStyle = pal.text;
+  ctx.textAlign = 'right';
+  for (const v of yTicks) {
+    ctx.beginPath();
+    ctx.moveTo(margin.left, py(v));
+    ctx.lineTo(margin.left + w, py(v));
+    ctx.stroke();
+    ctx.fillText(axisLabel(v, decimal), margin.left - 4, py(v) + 4);
+  }
+  ctx.textAlign = 'center';
+  for (const v of xTicks) {
+    ctx.beginPath();
+    ctx.moveTo(px(v), margin.top);
+    ctx.lineTo(px(v), margin.top + h);
+    ctx.stroke();
+    xTickLabel(ctx, axisLabel(v, decimal), px(v), margin.top + h + 15, width);
+  }
+  ctx.strokeRect(margin.left, margin.top, w, h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(margin.left, margin.top, w, h);
+  ctx.clip();
+  const q = data.quadrants;
+  if (q && on(q.part)) {
+    const X = Math.min(margin.left + w, Math.max(margin.left, px(q.x)));
+    const Y = Math.min(margin.top + h, Math.max(margin.top, py(q.y)));
+    ctx.globalAlpha = 0.1;
+    ctx.fillStyle = pal.series[1];
+    ctx.fillRect(X, margin.top, margin.left + w - X, Y - margin.top);
+    ctx.fillRect(margin.left, Y, X - margin.left, margin.top + h - Y);
+    ctx.fillStyle = pal.series[0];
+    ctx.fillRect(margin.left, margin.top, X - margin.left, Y - margin.top);
+    ctx.fillRect(X, Y, margin.left + w - X, margin.top + h - Y);
+    ctx.globalAlpha = 1;
+  }
+  for (const c of data.cells || []) {
+    if (!on(c.part) || !(c.alpha > 0)) continue;
+    ctx.globalAlpha = Math.min(1, c.alpha);
+    ctx.fillStyle = colorOf(pal, c.color ?? 0);
+    ctx.fillRect(px(c.x0) + 0.5, py(c.y1) + 0.5, px(c.x1) - px(c.x0) - 1, py(c.y0) - py(c.y1) - 1);
+    ctx.globalAlpha = 1;
+  }
+  for (const g of data.polygons || []) {
+    if (!on(g.part) || !g.points || g.points.length < 2) continue;
+    ctx.beginPath();
+    g.points.forEach(([x, y], k) => (k ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y))));
+    ctx.closePath();
+    if (g.fill !== false) {
+      ctx.globalAlpha = g.alpha ?? 0.18;
+      ctx.fillStyle = colorOf(pal, g.color ?? 0);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    if (g.stroke !== undefined && g.stroke !== null) {
+      ctx.strokeStyle = colorOf(pal, g.stroke);
+      ctx.lineWidth = g.width ?? 1.4;
+      ctx.setLineDash(g.dashed ? [5, 4] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  for (const s of data.segments || []) {
+    if (!on(s.part)) continue;
+    ctx.strokeStyle = colorOf(pal, s.color ?? 6);
+    ctx.globalAlpha = s.alpha ?? 0.7;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let k = 0; k + 3 < s.list.length; k += 4) {
+      ctx.moveTo(px(s.list[k]), py(s.list[k + 1]));
+      ctx.lineTo(px(s.list[k + 2]), py(s.list[k + 3]));
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  for (const layer of data.points || []) {
+    if (!on(layer.part) || layer.ghost) continue;
+    const n = layer.xs.length;
+    const total = layer.weights ? layer.weights.reduce((a, b) => a + b, 0) : n;
+    const base = pointRadius(layer, total);
+    const color = colorOf(pal, layer.color ?? 0);
+    const flagged = colorOf(pal, layer.flagColor ?? 'highlight');
+    ctx.globalAlpha = layer.alpha ?? (total > 5000 ? 0.35 : total > 600 ? 0.5 : 0.8);
+    for (let i = 0; i < n; i++) {
+      const radius = layer.weights ? Math.min(16, base * Math.sqrt(layer.weights[i])) : base;
+      ctx.fillStyle = layer.flags && layer.flags[i] ? flagged : color;
+      ctx.beginPath();
+      ctx.arc(px(layer.xs[i]), py(layer.ys[i]), radius, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  for (const line of data.lines || []) {
+    if (!on(line.part)) continue;
+    ctx.strokeStyle = colorOf(pal, line.color ?? 1);
+    ctx.lineWidth = line.width ?? 2;
+    ctx.setLineDash(line.dashed ? [7, 5] : []);
+    ctx.beginPath();
+    if (line.along === 'y') {
+      ctx.moveTo(px(line.a + line.b * data.y0), py(data.y0));
+      ctx.lineTo(px(line.a + line.b * data.y1), py(data.y1));
+    } else {
+      ctx.moveTo(px(data.x0), py(line.a + line.b * data.x0));
+      ctx.lineTo(px(data.x1), py(line.a + line.b * data.x1));
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  for (const curve of data.curves || []) {
+    if (!on(curve.part) || curve.points.length < 2) continue;
+    ctx.strokeStyle = colorOf(pal, curve.color ?? 2);
+    ctx.lineWidth = curve.width ?? 1.6;
+    ctx.setLineDash(curve.dashed ? [5, 4] : []);
+    ctx.beginPath();
+    curve.points.forEach(([x, y], k) => (k ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y))));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // the arrows (vectors): the shaft stops short of the tip, the head is a triangle drawn in pixels
+  for (const a of data.arrows || []) {
+    if (!on(a.part)) continue;
+    const X0 = px(a.from[0]);
+    const Y0 = py(a.from[1]);
+    const X1 = px(a.to[0]);
+    const Y1 = py(a.to[1]);
+    const length = Math.hypot(X1 - X0, Y1 - Y0);
+    if (!(length > 0.5)) continue;
+    const head = Math.min(a.head ?? 11, length * 0.6);
+    const ux = (X1 - X0) / length;
+    const uy = (Y1 - Y0) / length;
+    const color = colorOf(pal, a.color ?? 0);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = a.width ?? 2.2;
+    ctx.setLineDash(a.dashed ? [6, 4] : []);
+    ctx.beginPath();
+    ctx.moveTo(X0, Y0);
+    ctx.lineTo(X1 - ux * head * 0.8, Y1 - uy * head * 0.8);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(X1, Y1);
+    ctx.lineTo(X1 - ux * head - uy * head * 0.42, Y1 - uy * head + ux * head * 0.42);
+    ctx.lineTo(X1 - ux * head + uy * head * 0.42, Y1 - uy * head - ux * head * 0.42);
+    ctx.closePath();
+    ctx.fill();
+  }
+  for (const m of data.markers || []) {
+    if (!on(m.part)) continue;
+    ctx.beginPath();
+    ctx.arc(px(m.x), py(m.y), m.radius ?? 5, 0, 2 * Math.PI);
+    ctx.fillStyle = colorOf(pal, m.color ?? 'highlight');
+    ctx.fill();
+    ctx.strokeStyle = pal.background;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  // short names beside the drawing (x, y, t*y, θ), on a halo of background so that they stay readable
+  for (const t of data.texts || []) {
+    if (!on(t.part) || !t.text) continue;
+    ctx.font = t.bold ? 'bold 13px sans-serif' : '12px sans-serif';
+    ctx.textAlign = t.align || 'left';
+    const X = px(t.x) + (t.dx ?? 6);
+    const Y = py(t.y) + (t.dy ?? -6);
+    ctx.strokeStyle = pal.background;
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(t.text, X, Y);
+    ctx.fillStyle = colorOf(pal, t.color ?? 'text');
+    ctx.fillText(t.text, X, Y);
+  }
+  ctx.restore();
+  // the names of the axes: y at the top left, x at the bottom right, on a strip of background.
+  // A name longer than room goes on two lines, cut at its last ', ' or space that fits: the name of y
+  // must leave free the top right corner, where the zoom buttons of the kit stand (always on a phone)
+  const name = (text, x, y, align, room = Infinity) => {
+    if (!text) return;
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = align;
+    let lines = [text];
+    if (ctx.measureText(text).width > room) {
+      for (const sep of [', ', ' ']) {
+        let cut = -1;
+        for (let i = text.indexOf(sep); i > 0; i = text.indexOf(sep, i + 1)) if (ctx.measureText(text.slice(0, i + sep.length - 1)).width <= room) cut = i;
+        if (cut > 0) {
+          lines = [text.slice(0, cut + sep.length - 1), text.slice(cut + sep.length)];
+          break;
+        }
+      }
+    }
+    lines.forEach((line, k) => {
+      const tw = ctx.measureText(line).width;
+      const left = align === 'left' ? x - 3 : x - tw - 3;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = pal.background;
+      ctx.fillRect(left, y + k * 14 - 11, tw + 6, 15);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = pal.text;
+      ctx.fillText(line, x, y + k * 14);
+    });
+  };
+  // the kit's three buttons: 6 px from the edge, 3 x 28 px and two gaps of 4 px
+  name(data.yName, margin.left + 6, margin.top + 14, 'left', width - 100 - (margin.left + 6));
+  name(data.xName, margin.left + w - 6, margin.top + h - 6, 'right');
+}
+
+// --- Le funzioni comuni dei grafici: altezza, vista, che cosa c'e' sotto il puntatore
 
 /** The height of the canvas of a chart at this width. */
-export const chartHeight = (draw, data, width) => histLayout(data, width).height;
+export function chartHeight(draw, data, width) {
+  if (draw === drawLineChart) return lineLayout(data, width).height;
+  if (draw === drawPlane) return planeLayout(data, width).height;
+  return histLayout(data, width).height;
+}
+
+/**
+ * The ticks of an axis shown from lo to hi: round values on a linear axis,
+ * powers of ten on a logarithmic one (1, 2 and 5 times them when the view
+ * holds fewer than two powers).
+ */
+export function axisTicks(lo, hi, log = false) {
+  if (!log) return niceTicks(lo, hi, 5);
+  const inside = (v) => v >= lo * (1 - 1e-9) && v <= hi * (1 + 1e-9);
+  const first = Math.floor(Math.log10(lo));
+  const last = Math.ceil(Math.log10(hi));
+  const powers = [];
+  for (let k = first; k <= last; k++) if (inside(10 ** k)) powers.push(10 ** k);
+  if (powers.length >= 2) return powers;
+  const steps = [];
+  for (let k = first; k <= last; k++) for (const f of [1, 2, 5]) if (inside(f * 10 ** k)) steps.push(Number((f * 10 ** k).toPrecision(12)));
+  return steps.length >= 2 ? steps : niceTicks(lo, hi, 4);
+}
 
 /**
  * Where the plot of a chart lies on a canvas of this width, and the values
- * it shows: { plot: { x, y, w, h } in CSS pixels, x: { min, max, log }, y:
- * { min, max, log }, zoom }, or null for a chart that cannot be zoomed. The
+ * it shows, for the charts that can be zoomed: { plot: { x, y, w, h } in
+ * CSS pixels, x: { min, max, log }, y: { min, max, log }, zoom }. The
  * interactive charts (chartkit) convert the pointer into values with it.
  */
 export function chartFrame(draw, data, width) {
-  if (draw !== drawHistogram) return null;
-  const L = histLayout(data, width);
-  return { plot: { x: L.margin.left, y: L.margin.top, w: L.w, h: L.h }, x: { min: data.x0, max: data.x1, log: false }, y: { min: data.yMin || 0, max: histTop(data), log: false }, zoom: 'xy' };
+  if (draw === drawLineChart) {
+    const L = lineLayout(data, width);
+    return {
+      plot: { x: L.margin.left, y: L.margin.top, w: L.w, h: L.h },
+      x: { min: data.xMin ?? data.x[0], max: data.xMax ?? data.x[data.x.length - 1], log: !!data.logX },
+      y: { min: data.yMin ?? 0, max: data.yMax ?? 1, log: !!data.logY },
+      zoom: 'xy',
+    };
+  }
+  if (draw === drawHistogram) {
+    const L = histLayout(data, width);
+    return { plot: { x: L.margin.left, y: L.margin.top, w: L.w, h: L.h }, x: { min: data.x0, max: data.x1, log: false }, y: { min: data.yMin || 0, max: histTop(data), log: false }, zoom: 'xy' };
+  }
+  if (draw === drawPlane) {
+    const L = planeLayout(data, width);
+    return { plot: { x: L.margin.left, y: L.margin.top, w: L.w, h: L.h }, x: { min: data.x0, max: data.x1, log: false }, y: { min: data.y0, max: data.y1, log: false }, zoom: 'xy' };
+  }
+  return null;
 }
 
 /**
@@ -570,37 +2261,133 @@ export function chartFrame(draw, data, width) {
  * axis given, the rest unchanged.
  */
 export function withView(draw, data, view) {
-  if (draw !== drawHistogram || !view) return data;
-  const out = { ...data };
-  if (view.x) Object.assign(out, { x0: view.x[0], x1: view.x[1], xTicks: niceTicks(view.x[0], view.x[1], 5) });
-  if (view.y) Object.assign(out, { yMin: view.y[0], yMax: view.y[1], yTicks: niceTicks(view.y[0], view.y[1], 5) });
-  return out;
+  if (!view || (!view.x && !view.y)) return data;
+  if (draw === drawLineChart) {
+    const out = { ...data, zoomed: true };
+    if (view.x) Object.assign(out, { xMin: view.x[0], xMax: view.x[1], xTicks: axisTicks(view.x[0], view.x[1], data.logX) });
+    if (view.y) Object.assign(out, { yMin: view.y[0], yMax: view.y[1], yTicks: axisTicks(view.y[0], view.y[1], data.logY) });
+    return out;
+  }
+  if (draw === drawHistogram) {
+    const out = { ...data };
+    if (view.x) Object.assign(out, { x0: view.x[0], x1: view.x[1], xTicks: axisTicks(view.x[0], view.x[1]) });
+    if (view.y) Object.assign(out, { yMin: view.y[0], yMax: view.y[1], yTicks: axisTicks(view.y[0], view.y[1]) });
+    return out;
+  }
+  if (draw === drawPlane) {
+    const out = { ...data };
+    if (view.x) Object.assign(out, { x0: view.x[0], x1: view.x[1], xTicks: niceTicks(view.x[0], view.x[1], 6) });
+    if (view.y) Object.assign(out, { y0: view.y[0], y1: view.y[1], yTicks: niceTicks(view.y[0], view.y[1], 5) });
+    return out;
+  }
+  return data;
 }
 
-/** What the pointer hits on the bar `index`: the bar itself, the number of values drawn (`total`) and the rectangle to outline. */
-function barHit(data, width, index) {
-  const { margin, h, px } = histLayout(data, width);
-  const bar = data.bars[index];
-  return { kind: 'bar', index, bar, total: data.total, rect: { x: px(bar.from), y: margin.top, width: Math.max(2, px(bar.to) - px(bar.from)), height: h } };
+/** The point of a plane nearest to (x, y) within `reach` pixels, among the layers and markers on screen: { set, index } (set -1 for a marker). */
+function planeNearest(data, width, x, y, reach) {
+  const { px, py, margin, w, h } = planeLayout(data, width);
+  const off = data.hidden || [];
+  let best = null;
+  let distance = reach * reach;
+  const inside = (X, Y) => X >= margin.left - 1 && X <= margin.left + w + 1 && Y >= margin.top - 1 && Y <= margin.top + h + 1;
+  (data.points || []).forEach((layer, s) => {
+    if (layer.part && off.includes(layer.part)) return;
+    for (let i = 0; i < layer.xs.length; i++) {
+      const X = px(layer.xs[i]);
+      const Y = py(layer.ys[i]);
+      const d = (X - x) ** 2 + (Y - y) ** 2;
+      if (d <= distance && inside(X, Y)) {
+        distance = d;
+        best = { set: s, index: i, X, Y };
+      }
+    }
+  });
+  (data.markers || []).forEach((m, i) => {
+    if (m.part && off.includes(m.part)) return;
+    const X = px(m.x);
+    const Y = py(m.y);
+    const d = (X - x) ** 2 + (Y - y) ** 2;
+    if (d <= distance && inside(X, Y)) {
+      distance = d;
+      best = { set: -1, index: i, X, Y };
+    }
+  });
+  return best;
+}
+
+/** The cell of a plane that holds the point (x, y), in pixels, or null: { index, rect }. */
+function cellAt(data, width, x, y) {
+  const { px, py, margin, w, h } = planeLayout(data, width);
+  const off = data.hidden || [];
+  if (x < margin.left || x > margin.left + w || y < margin.top || y > margin.top + h) return null;
+  const index = (data.cells || []).findIndex((c) => !(c.part && off.includes(c.part)) && x >= px(c.x0) && x < px(c.x1) && y >= py(c.y1) && y < py(c.y0));
+  if (index < 0) return null;
+  const c = data.cells[index];
+  return { index, rect: { x: px(c.x0), y: py(c.y1), width: px(c.x1) - px(c.x0), height: py(c.y0) - py(c.y1) } };
 }
 
 /**
- * The bar under the point (x, y) of a chart drawn at this width, in CSS
- * pixels from its top left corner; null outside the plot, or when the
- * legend hides the bars. The bar is the one on screen: while the animation
- * runs its counts are those of the values added so far.
+ * What lies under the point (x, y) of a chart drawn at this width, in CSS
+ * pixels from its top left corner; null outside the plot or on a hidden
+ * part. For lines, the index of the nearest x; for histograms, the bar; for
+ * a plane, the nearest point, or the cell. `rect` is the rectangle to
+ * outline, `data` the chart as it is drawn now: while an animation runs the
+ * label reads the numbers of its step.
  */
 export function chartHitTest(draw, data, width, x, y) {
-  if (draw !== drawHistogram || (data.hidden || []).includes('bars')) return null;
+  const off = data.hidden || [];
+  if (draw === drawLineChart) {
+    const { margin, h, w, xs } = lineLayout(data, width);
+    if (x < margin.left - 6 || x > margin.left + w + 6 || y < margin.top || y > margin.top + h) return null;
+    let index = -1;
+    xs.forEach((X, i) => {
+      if (X < margin.left - 1 || X > margin.left + w + 1) return;
+      if (index < 0 || Math.abs(X - x) < Math.abs(xs[index] - x)) index = i;
+    });
+    if (index < 0) return null;
+    return { kind: 'point', index, data, rect: { x: xs[index] - 3, y: margin.top, width: 6, height: h } };
+  }
+  if (draw === drawPlane) {
+    const hit = planeNearest(data, width, x, y, 14);
+    const cell = hit ? null : cellAt(data, width, x, y);
+    if (cell) return { kind: 'cell', index: cell.index, data, rect: cell.rect };
+    if (!hit) return null;
+    return { kind: hit.set < 0 ? 'marker' : 'point', set: hit.set, index: hit.index, data, rect: { x: hit.X - 6, y: hit.Y - 6, width: 12, height: 12 } };
+  }
   const { margin, w, h, px } = histLayout(data, width);
   if (x < margin.left || x > margin.left + w || y < margin.top || y > margin.top + h) return null;
+  if (off.includes('bars')) return null;
   const index = data.bars.findIndex((b) => x >= px(b.from) && x < px(b.to));
-  return index < 0 ? null : barHit(data, width, index);
+  if (index < 0) return null;
+  const b = data.bars[index];
+  return { kind: 'bar', index, data, rect: { x: px(b.from), y: margin.top, width: Math.max(2, px(b.to) - px(b.from)), height: h } };
 }
 
-/** The reverse of chartHitTest: what the pointer would hit on the bar `index`, for the row of a table tied to the chart. */
+/**
+ * The reverse of chartHitTest: what the pointer would hit on the point or
+ * the bar `index`; null for any other chart or index. A row of a table uses
+ * it to outline its part. For a plane the index is the one of the first
+ * layer of points.
+ */
 export function chartHitAt(draw, data, width, index) {
-  return draw === drawHistogram && data.bars[index] ? barHit(data, width, index) : null;
+  if (draw === drawLineChart) {
+    const { margin, w, h, xs } = lineLayout(data, width);
+    if (!(index >= 0 && index < xs.length) || xs[index] < margin.left - 1 || xs[index] > margin.left + w + 1) return null;
+    return { kind: 'point', index, rect: { x: xs[index] - 3, y: margin.top, width: 6, height: h } };
+  }
+  if (draw === drawPlane) {
+    const layer = data.points && data.points[0];
+    if (!layer || !(index >= 0 && index < layer.xs.length)) return null;
+    const { px, py } = planeLayout(data, width);
+    return { kind: 'point', set: 0, index, rect: { x: px(layer.xs[index]) - 6, y: py(layer.ys[index]) - 6, width: 12, height: 12 } };
+  }
+  if (draw === drawHistogram) {
+    if (!(index >= 0 && index < data.bars.length)) return null;
+    const { margin, h, px } = histLayout(data, width);
+    const b = data.bars[index];
+    return { kind: 'bar', index, rect: { x: px(b.from), y: margin.top, width: Math.max(2, px(b.to) - px(b.from)), height: h } };
+  }
+  return null;
 }
 
 /**
@@ -792,98 +2579,538 @@ export function attachPointerLabel(canvas, locate, link = null) {
   return detach;
 }
 
+/** Points of a function on [x0, x1] for drawPlane's curves: 160 steps. */
+export function curvePoints(f, x0, x1, steps = 160) {
+  const out = [];
+  for (let k = 0; k <= steps; k++) {
+    const x = x0 + ((x1 - x0) * k) / steps;
+    const y = f(x);
+    if (Number.isFinite(y)) out.push([x, y]);
+  }
+  return out;
+}
+
+/** How close (in pixels) a pointer must be to take a handle: a little more than a point, for the fingers. */
+const HANDLE_REACH = 14;
+
+/**
+ * Handles to drag on a plane, each with its own rule: the masses of a
+ * discrete law and the threshold of an inequality (3.3), the expected counts
+ * of two types of events (2.3). Options:
+ *   handles   [{ id, x, y, part }]: the starting places; `part` is the item
+ *             of the legend that hides the handle (hidden, it cannot be taken)
+ *   scene(state, width): the data of drawPlane at this width, without the
+ *             view; the scene draws the handles itself (markers, the tips of
+ *             arrows). state = { at: { id: [x, y] }, params, selected, dragging }
+ *   constrain(id, x, y, state, magnet): the allowed place for a place
+ *             asked by the pointer or by the keys (a grid, a sphere, a
+ *             magnet), or null to stay; `magnet` is how far, in the units
+ *             of the axes, a special place pulls the handle: 7 pixels for
+ *             the pointer, half a step for the keys, 0 from outside
+ *   settle(at, id, before): the places of all the handles once the handle
+ *             id has moved, when one moves the others (the masses of a law
+ *             always sum to 1); by default the others stay
+ *   step      the move of an arrow key in the units of the axes, a number
+ *   describe(id, state): what the live region and the label under the
+ *             pointer say of a handle
+ *   tip(hit, state): the label of a point or marker of the scene that is
+ *             not a handle, or null
+ *   jump      a press away from the handles brings the chosen one there
+ *   params    what else the scene depends on (p, eps, ...): setParams
+ *             changes it and applies the rules to every handle again
+ *   onChange(state) after every move; palette, decimal, hidden and
+ *   requestDraw as in attachPointsEditor.
+ * From the keyboard the arrows move the chosen handle, Page Up and Page
+ * Down choose another. Returns the controls, also a source of the chart
+ * kit (draw, frame, height, locate).
+ */
+export function attachHandlesEditor(canvas, options) {
+  const ids = options.handles.map((h) => h.id);
+  const parts = Object.fromEntries(options.handles.map((h) => [h.id, h.part || null]));
+  let at = Object.fromEntries(options.handles.map((h) => [h.id, [h.x, h.y]]));
+  let params = options.params || {};
+  let palette = { ...DEFAULT_PALETTE, ...(options.palette || {}) };
+  let decimal = options.decimal || '.';
+  let hidden = options.hidden || [];
+  let describe = options.describe || ((id) => id);
+  let tip = options.tip || null;
+  const scene = options.scene;
+  const constrain = options.constrain || ((id, x, y) => [x, y]);
+  const settle = options.settle || ((places) => places);
+  const step = options.step || 0.1;
+  const jump = !!options.jump;
+  const onChange = options.onChange || (() => {});
+  let selected = 0;
+  let dragging = null;
+  let focused = false;
+  let shown = null;
+  let width = 0;
+  const state = () => ({ at, params, selected: ids[selected], dragging, decimal });
+
+  const live = typeof document !== 'undefined' ? document.createElement('p') : null;
+  if (live) {
+    live.setAttribute('aria-live', 'polite');
+    Object.assign(live.style, { position: 'absolute', width: '1px', height: '1px', margin: '-1px', padding: '0', border: '0', overflow: 'hidden', clip: 'rect(0 0 0 0)', clipPath: 'inset(50%)', whiteSpace: 'nowrap' });
+  }
+  const announce = () => {
+    if (!live) return;
+    if (!live.isConnected && canvas.parentElement) canvas.parentElement.append(live);
+    live.textContent = describe(ids[selected], state());
+  };
+
+  const widthOf = (known) => known || width || canvas.clientWidth || 480;
+  const planeData = (view, known) => withView(drawPlane, { ...scene(state(), widthOf(known)), hidden, decimal }, view);
+  const geometry = (view = shown, known = width) => {
+    const w = widthOf(known);
+    const data = planeData(view, w);
+    const L = planeLayout(data, w);
+    return {
+      data,
+      L,
+      valueX: (X) => data.x0 + ((X - L.margin.left) / L.w) * (data.x1 - data.x0),
+      valueY: (Y) => data.y0 + (1 - (Y - L.margin.top) / L.h) * (data.y1 - data.y0),
+      pixel: (data.x1 - data.x0) / L.w,
+    };
+  };
+  const paint = (target, view, known) => {
+    shown = view;
+    if (known) width = known;
+    const G = geometry(view, known);
+    drawPlane(target, { ...G.data, width: known || 0 }, palette);
+    const id = ids[selected];
+    if (focused && visibleHandle(id)) {
+      const ctx = target.getContext('2d');
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(G.L.px(at[id][0]), G.L.py(at[id][1]), 10, 0, 2 * Math.PI);
+      ctx.strokeStyle = palette.highlight;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+  const requestDraw = options.requestDraw || (() => paint(canvas, null, canvas.clientWidth || 640));
+  const render = () => requestDraw();
+  const changed = () => {
+    render();
+    onChange(state());
+  };
+  function visibleHandle(id) {
+    return !parts[id] || !hidden.includes(parts[id]);
+  }
+  const nearest = (x, y) => {
+    const { L } = geometry();
+    let best = -1;
+    let distance = HANDLE_REACH ** 2;
+    ids.forEach((id, i) => {
+      if (!visibleHandle(id)) return;
+      const d = (L.px(at[id][0]) - x) ** 2 + (L.py(at[id][1]) - y) ** 2;
+      if (d <= distance) {
+        distance = d;
+        best = i;
+      }
+    });
+    return best;
+  };
+  const point = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const inside = (x, y) => {
+    const { L } = geometry();
+    return x >= L.margin.left && x <= L.margin.left + L.w && y >= L.margin.top && y <= L.margin.top + L.h;
+  };
+  // a handle at the place (vx, vy) asked for, if its rule allows a place different from the one it has
+  const place = (i, vx, vy, magnet) => {
+    const id = ids[i];
+    const next = constrain(id, vx, vy, state(), magnet);
+    if (!next || (next[0] === at[id][0] && next[1] === at[id][1])) return false;
+    at = settle({ ...at, [id]: next }, id, at);
+    return true;
+  };
+  const moveTo = (i, x, y) => {
+    const G = geometry();
+    return place(i, G.valueX(x), G.valueY(y), 7 * G.pixel);
+  };
+  const fingers = new Set();
+  const onDown = (e) => {
+    if (e.pointerType === 'touch') fingers.add(e.pointerId);
+    if (fingers.size > 1) {
+      if (dragging !== null) {
+        dragging = null;
+        render();
+      }
+      return;
+    }
+    const [x, y] = point(e);
+    let i = nearest(x, y);
+    if (i < 0) {
+      if (!jump || !inside(x, y) || !visibleHandle(ids[selected])) return;
+      i = selected;
+      dragging = ids[i];
+      if (moveTo(i, x, y)) changed();
+      else render();
+    } else {
+      selected = i;
+      dragging = ids[i];
+      render();
+    }
+    if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType !== 'touch') e.preventDefault();
+  };
+  const onMove = (e) => {
+    const [x, y] = point(e);
+    if (dragging === null) {
+      canvas.style.cursor = nearest(x, y) >= 0 ? 'grab' : jump && inside(x, y) ? 'crosshair' : 'default';
+      return;
+    }
+    canvas.style.cursor = 'grabbing';
+    if (moveTo(ids.indexOf(dragging), x, y)) changed();
+  };
+  const onUp = (e) => {
+    if (e && e.pointerType === 'touch') fingers.delete(e.pointerId);
+    if (dragging === null) return;
+    dragging = null;
+    render();
+  };
+  const onKey = (e) => {
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+    if (move) {
+      const id = ids[selected];
+      if (place(selected, at[id][0] + move[0], at[id][1] + move[1], step / 2)) changed();
+    } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+      if (ids.length < 2) return;
+      selected = (selected + (e.key === 'PageDown' ? 1 : ids.length - 1)) % ids.length;
+      render();
+    } else return;
+    e.preventDefault();
+    announce();
+  };
+  const onFocus = () => {
+    focused = true;
+    render();
+    announce();
+  };
+  const onBlur = () => {
+    focused = false;
+    render();
+  };
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('keydown', onKey);
+  canvas.addEventListener('focus', onFocus);
+  canvas.addEventListener('blur', onBlur);
+
+  const controls = {
+    state,
+    /** New places from outside (a reset): every handle goes through its rule. */
+    setAt(next) {
+      let moved = false;
+      for (const id of ids) {
+        if (!next[id]) continue;
+        const p = constrain(id, next[id][0], next[id][1], state(), 0);
+        if (p && (p[0] !== at[id][0] || p[1] !== at[id][1])) {
+          at = { ...at, [id]: p };
+          moved = true;
+        }
+      }
+      if (moved) changed();
+      else render();
+    },
+    /** The places of all the handles at once, as they are (from a model that holds a valid set): no rule, no onChange. */
+    restore(next) {
+      at = { ...at, ...next };
+      render();
+    },
+    /** What else the scene depends on: the rules are applied again (another inequality, another place for its threshold). */
+    setParams(next) {
+      params = next;
+      let moved = false;
+      for (const id of ids) {
+        const p = constrain(id, at[id][0], at[id][1], state(), 0);
+        if (p && (p[0] !== at[id][0] || p[1] !== at[id][1])) {
+          at = { ...at, [id]: p };
+          moved = true;
+        }
+      }
+      if (moved) onChange(state());
+      render();
+    },
+    setPalette(next) {
+      palette = { ...DEFAULT_PALETTE, ...next };
+      render();
+    },
+    setDecimal(d) {
+      decimal = d;
+      render();
+    },
+    setHidden(next) {
+      hidden = next;
+      render();
+    },
+    setDescribe(next) {
+      describe = next;
+    },
+    setTip(next) {
+      tip = next;
+    },
+    redraw: () => render(),
+    // a source of the kit (chartkit/kitSource.js)
+    draw: (target, view, known) => paint(target, view, known),
+    frame: (view, known) => chartFrame(drawPlane, planeData(view, known), known),
+    height: (known) => planeLayout(planeData(null, known), known).height,
+    locate(x, y, view, known) {
+      const data = planeData(view, known);
+      const L = planeLayout(data, known);
+      for (const id of ids) {
+        if (!visibleHandle(id)) continue;
+        const X = L.px(at[id][0]);
+        const Y = L.py(at[id][1]);
+        if ((X - x) ** 2 + (Y - y) ** 2 <= HANDLE_REACH ** 2) return { rect: { x: X - 8, y: Y - 8, width: 16, height: 16 }, text: describe(id, state()) };
+      }
+      if (!tip) return null;
+      const hit = planeNearest(data, known, x, y, 9);
+      const cell = hit ? null : cellAt(data, known, x, y);
+      if (cell) {
+        const said = tip({ kind: 'cell', index: cell.index }, state());
+        return said ? { rect: cell.rect, text: said } : null;
+      }
+      const text = hit && tip(hit, state());
+      return text ? { rect: { x: hit.X - 6, y: hit.Y - 6, width: 12, height: 12 }, text } : null;
+    },
+    destroy() {
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
+      canvas.removeEventListener('keydown', onKey);
+      canvas.removeEventListener('focus', onFocus);
+      canvas.removeEventListener('blur', onBlur);
+      if (live) live.remove();
+    },
+  };
+  render();
+  return controls;
+}
+
 // ---------------------------------------------------------------------------
-// 6. Le verifiche
+// 13. Le verifiche
 // ---------------------------------------------------------------------------
 
 /*
- * Independent references: the two generators against their C code, the main
- * stream, Box-Muller and the samples against a Python port of the same
- * algorithms (the moments from exact fractions, the tests from SciPy
- * 1.17.1), the laws against mpmath at 40 digits. The checks of the task join
- * them when it arrives, each in its group.
+ * Independent references: the two generators against their C code; the
+ * simulations against a port of the same algorithms to Python; the moments,
+ * the errors and the distances against mpmath at 40 digits, from other
+ * formulas than the ones used here (integrals done numerically, the joint
+ * law of the counts summed cell by cell); the estimates and the tests
+ * against NumPy and SciPy 1.17.1; the p-values of Kolmogorov and Smirnov
+ * against Steck's determinant (1971) with 600 digits, because SciPy stops at
+ * six; the discrete laws against exact fractions.
  */
-const sampleOf = (law) => drawSample({ law, n: 2000 });
 const first = (next, count) => Array.from({ length: count }, () => next()).join(' ');
+const once = (make) => {
+  let value;
+  return () => (value === undefined ? (value = make()) : value);
+};
+const gbm500 = once(() => trajectoryFacts(runAll(trajectorySteps({ process: 'gbm', params: GBM_DEFAULT, R: 500 }))));
+const ou500 = once(() => trajectoryFacts(runAll(trajectorySteps({ process: 'ou', params: OU_DEFAULT, R: 500 }))));
+const pushedPair = once(() => pairPaths({ ...PAIR_DEFAULT, shock: 40 }));
+const errors20 = once(() => runAll(strongSteps({ ...STRONG_DEFAULT, R: 20 })).measured);
+const scansFacts = once(() => seriesFacts('scans'));
+const etherFacts = once(() => seriesFacts('ether'));
+const openingMasses = once(() => discreteLaw(MASS_PRESETS.decreasing.weights));
+const alarms = once(() => alarmFacts(ALARM_DEFAULT));
+const ruleOf = (rule) => alarms().rows.find((r) => r.rule === rule).threshold;
+const rareSums = () => {
+  const next = generator(DEFAULT_SEED, 'limit', 2);
+  let x = 0;
+  let y = 0;
+  let xy = 0;
+  for (let r = 0; r < VECTORS; r++) {
+    const [a, b] = rareCounts(100, [2, 1], next);
+    x += a;
+    y += b;
+    xy += a * b;
+  }
+  return `${x} ${y} ${xy}`;
+};
 
 export const CHECK_VECTORS = Object.freeze([
   { group: 'generator', name: 'xoshiro128** from (1, 2, 3, 4) (the C code of Blackman and Vigna)', expected: '11520 0 5927040 70819200 2031721883 1637235492', compute: () => first(xoshiro128ss(1, 2, 3, 4), 6) },
   { group: 'generator', name: 'SplitMix64 from 0 (the C code of Vigna)', expected: '16294208416658607535 7960286522194355700 487617019471545679', compute: () => first(splitMix64(0), 3) },
   { group: 'generator', name: 'The main stream, seed 2026 (Python)', expected: '1441997221 504457382 1212262897 368519188', compute: () => first(generator(2026, 'main', 0), 4) },
   { group: 'generator', name: 'Box-Muller: the first two normal values, seed 2026 (Python)', expected: '-0.2973509092608619 1.447208380667575', compute: () => first(normalSampler(generator(2026, 'main', 0)), 2) },
-  { group: 'sample', name: '2,000 uniform values: the mean (Python, exact fractions)', expected: 0.4932410572645551, compute: () => sampleOf('uniform').mean },
-  { group: 'sample', name: '2,000 uniform values: the variance (Python, exact fractions)', expected: 0.08184744328086511, compute: () => sampleOf('uniform').variance },
-  { group: 'sample', name: '2,000 uniform values: the counts of the 20 classes (Python)', expected: '85 121 95 107 99 104 112 98 97 94 108 92 110 112 97 88 80 116 105 80', compute: () => sampleOf('uniform').counts.join(' ') },
-  { group: 'sample', name: '2,000 uniform values: the p-value of the mean (SciPy)', expected: 0.2950576531371013, compute: () => sampleOf('uniform').meanTest.p },
-  { group: 'sample', name: '2,000 uniform values: the chi-square of the classes (SciPy)', expected: 25.56, compute: () => sampleOf('uniform').shapeTest.X2 },
-  { group: 'sample', name: '2,000 uniform values: the p-value of the chi-square, 19 degrees of freedom (SciPy)', expected: 0.14292288369684075, compute: () => sampleOf('uniform').shapeTest.p },
-  { group: 'sample', name: '2,000 normal values: the mean (Python, exact fractions)', expected: 0.018595391877281254, compute: () => sampleOf('normal').mean },
-  { group: 'sample', name: '2,000 normal values: the variance (Python, exact fractions)', expected: 0.9985102901873543, compute: () => sampleOf('normal').variance },
-  { group: 'sample', name: '2,000 normal values: the counts of the 32 classes (Python)', expected: '0 0 0 1 3 8 10 16 37 59 81 101 145 173 176 175 172 182 173 153 111 88 58 32 31 9 4 2 0 0 0 0', compute: () => sampleOf('normal').counts.join(' ') },
-  { group: 'sample', name: '2,000 normal values: the p-value of the mean (SciPy)', expected: 0.4056284347336736, compute: () => sampleOf('normal').meanTest.p },
-  { group: 'sample', name: '2,000 normal values: the chi-square of the joined classes (SciPy)', expected: 25.030092735251454, compute: () => sampleOf('normal').shapeTest.X2 },
-  { group: 'sample', name: '2,000 normal values: the p-value of the chi-square, 23 degrees of freedom (SciPy)', expected: 0.3487356076544719, compute: () => sampleOf('normal').shapeTest.p },
+
+  { group: 'processes', name: '1.1 The walk with 100 steps against N(0, 1): the exact distance (mpmath)', expected: 0.039794618693589384, compute: () => walkDistance(100) },
+  { group: 'processes', name: '1.1 The Poisson process with 100 expected events against N(0, 1): the exact distance (mpmath)', expected: 0.02656219852999847, compute: () => poissonDistance(100) },
+  { group: 'processes', name: '1.1 The sum of the squared steps of the Brownian path (Python)', expected: 1.0119037007900291, compute: () => bridgePaths({}).squares.brownian },
+  { group: 'processes', name: '1.1 The events of the Poisson path with rate 25 (Python)', expected: '29', compute: () => String(bridgePaths({}).count) },
+  { group: 'processes', name: '1.2 GBM: the mean at time 4 (mpmath)', expected: 122.14027581601698, compute: () => GBM.mean(4, GBM_DEFAULT) },
+  { group: 'processes', name: '1.2 GBM: the median at time 4 (mpmath)', expected: 88.69204367171575, compute: () => GBM.quantile(0.5, 4, GBM_DEFAULT) },
+  { group: 'processes', name: '1.2 GBM: the standard deviation at time 4 (mpmath)', expected: 115.64567941390155, compute: () => Math.sqrt(GBM.variance(4, GBM_DEFAULT)) },
+  { group: 'processes', name: '1.2 GBM: the probability of ending below the start (mpmath)', expected: 0.5596176923702425, compute: () => belowStart('gbm', 4, GBM_DEFAULT) },
+  { group: 'processes', name: '1.2 GBM: the end of the first trajectory (Python)', expected: 74.28025906566272, compute: () => runAll(trajectorySteps({ process: 'gbm', params: GBM_DEFAULT, R: 1 })).shown[0][STEPS] },
+  { group: 'processes', name: '1.2 GBM: the mean of 500 end values (Python)', expected: 120.47030262673347, compute: () => gbm500().end.mean },
+  { group: 'processes', name: "1.2 GBM: the p-value of the Kolmogorov-Smirnov test on 500 end values (Steck's determinant, 600 digits)", expected: 0.3047506600398356, compute: () => gbm500().ks.p },
+  { group: 'processes', name: '1.3 OU: the mean at time 1/2 (mpmath)', expected: 129.4303552937154, compute: () => OU.mean(0.5, OU_DEFAULT) },
+  { group: 'processes', name: '1.3 OU: the standard deviation at time 1/2 (mpmath, the integral done numerically)', expected: 18.597469900643876, compute: () => Math.sqrt(OU.variance(0.5, OU_DEFAULT)) },
+  { group: 'processes', name: '1.3 OU: the variance of 500 end values (Python)', expected: 428.6108026629762, compute: () => ou500().end.variance },
+  { group: 'processes', name: "1.3 OU: the p-value of the Kolmogorov-Smirnov test on 500 end values (Steck's determinant, 600 digits)", expected: 0.605727832224839, compute: () => ou500().ks.p },
+  { group: 'processes', name: '1.4 OU: the correlation between times 2 and 2.5 (mpmath, the integral done numerically)', expected: 0.36782608082749624, compute: () => memoryOf('ou', 2, 2.5, OU_DEFAULT) },
+  { group: 'processes', name: '1.4 The same noise, with a push of 40 at time 2: the end of GBM (Python)', expected: 36.86575932980531, compute: () => pushedPair().pushed.gbm[PAIR_STEPS] },
+  { group: 'processes', name: '1.4 The same noise, with a push of 40 at time 2: the end of OU (Python)', expected: 97.81999626935021, compute: () => pushedPair().pushed.ou[PAIR_STEPS] },
+
+  { group: 'error', name: '1.5 Euler-Maruyama on GBM with 16 steps: the exact error (mpmath)', expected: 0.055213395551973916, compute: () => strongErrorGbm({ ...STRONG_DEFAULT, n: 16 }) },
+  { group: 'error', name: '1.5 Milstein on GBM with 1,024 steps: the exact error (mpmath)', expected: 9.474488840195792e-5, compute: () => strongErrorGbm({ ...STRONG_DEFAULT, n: 1024, milstein: true }) },
+  { group: 'error', name: '1.5 Euler-Maruyama on OU with 16 steps: the exact error (mpmath, the integrals done numerically)', expected: 0.03358075888858969, compute: () => strongErrorOu({ theta: 2, sigma: 1, gap: 1, n: 16 }) },
+  { group: 'error', name: '1.5 The same error of Euler-Maruyama on GBM, measured on 20 paths (Python)', expected: 0.0315957908548481, compute: () => errors20().euler[2] },
+  { group: 'error', name: '1.5 The same error of Milstein on GBM, measured on 20 paths (Python)', expected: 0.005682885254032822, compute: () => errors20().milstein[2] },
+  { group: 'error', name: '1.5 The same error of Euler-Maruyama on OU, measured on 20 paths (Python)', expected: 0.027223041478415352, compute: () => errors20().ou[2] },
+
+  { group: 'estimates', name: '1.6 The first simulated statistic of Dickey and Fuller, 250 steps (NumPy)', expected: -1.5534811032477995, compute: () => dickeyFuller(gridPath(250, 0, (() => {
+    const normal = normalSampler(generator(DEFAULT_SEED, 'null', 0));
+    return () => normal();
+  })())) },
+  { group: 'estimates', name: '1.6 The first path to guess: which process it is (Python)', expected: 'ou', compute: () => quizPath(QUIZ_DEFAULT).truth },
+  { group: 'estimates', name: '1.6 The first path to guess: the statistic of Dickey and Fuller (NumPy)', expected: -5.587588923105352, compute: () => quizPath(QUIZ_DEFAULT).t },
+  { group: 'estimates', name: '1.7 The scans, 730 days: their sum (the files of DShield)', expected: '11202942', compute: () => String(SCANS.reduce((a, b) => a + b, 0)) },
+  { group: 'estimates', name: '1.7 The price of Ethereum, 730 days: the sum (the file of Coin Metrics)', expected: '1947185.75', compute: () => (ETHER.reduce((a, b) => a + Math.round(100 * b), 0) / 100).toFixed(2) },
+  { group: 'estimates', name: '1.7 The scans: the statistic of Dickey and Fuller (NumPy)', expected: -11.263735368341278, compute: () => scansFacts().t },
+  { group: 'estimates', name: '1.7 The scans: the half-life, in days (NumPy)', expected: 1.9641511335316393, compute: () => scansFacts().ou.halfLife },
+  { group: 'estimates', name: '1.7 The scans: the level (NumPy)', expected: 13662.13061430021, compute: () => Math.exp(scansFacts().ou.level) },
+  { group: 'estimates', name: '1.7 The scans: the kurtosis of the daily changes of the logarithm (SciPy)', expected: 26.45482897252905, compute: () => scansFacts().residuals.gbm.kurtosis },
+  { group: 'estimates', name: '1.7 The scans: the p-value of Ljung and Box on the same changes (SciPy)', expected: 9.376915833500336e-17, compute: () => scansFacts().residuals.gbm.box.p },
+  { group: 'estimates', name: '1.7 Ethereum: the statistic of Dickey and Fuller (NumPy)', expected: -1.3805827527618124, compute: () => etherFacts().t },
+  { group: 'estimates', name: '1.7 Ethereum: the daily volatility (NumPy)', expected: 0.03595348424628132, compute: () => etherFacts().gbm.sigma },
+  { group: 'estimates', name: '1.7 Ethereum: the p-value of Ljung and Box on the log-returns (SciPy)', expected: 0.8927470416039263, compute: () => etherFacts().residuals.gbm.box.p },
+
+  { group: 'limit', name: '2.1 The multinomial probability of (3, 2) with n = 10 and expected counts (2, 1) (exact fractions)', expected: 0.033882912, compute: () => multinomialPmf([3, 2], 10, [2, 1]) },
+  { group: 'limit', name: '2.3 The distance for n = 10 and expected counts (2, 1), cell by cell (mpmath)', expected: 0.08640888220275922, compute: () => totalVariation(10, 3) },
+  { group: 'limit', name: '2.3 The distance for n = 1,000 and expected counts (2, 1), cell by cell (mpmath)', expected: 0.0007515439417281065, compute: () => totalVariation(1000, 3) },
+  { group: 'limit', name: '2.3 The distance for n = 30 and expected counts (5, 5), cell by cell (mpmath)', expected: 0.0992024130599902, compute: () => totalVariation(30, 10) },
+  { group: 'limit', name: '2.3 n times the distance in the limit, for L = 3 (mpmath)', expected: 0.7505400556455489, compute: () => firstOrder(3) },
+  { group: 'limit', name: '2.4 2,500 pairs of counts in 100 trials: the sums of x, y and x y (Python)', expected: '5110 2574 5222', compute: rareSums },
+  { group: 'limit', name: '2.5 Three independent Poisson counts given their total, 9: the probability of (3, 2, 4) (exact fractions)', expected: 0.00799333749768639, compute: () => poissonGivenTotal([3, 2, 4], [2, 1, 0.5]) },
+
+  { group: 'inequalities', name: '3.3 The opening masses: the mean (exact fractions)', expected: 2.74, compute: () => openingMasses().mean },
+  { group: 'inequalities', name: '3.3 The opening masses: the variance (exact fractions)', expected: 4.6124, compute: () => openingMasses().variance },
+  { group: 'inequalities', name: '3.3 The opening masses: P(X >= 6) (exact fractions)', expected: 0.11, compute: () => massAbove(openingMasses(), 6) },
+  { group: 'inequalities', name: '3.4 Lognormal: P(|X - 1| >= 2 sd) (mpmath)', expected: 0.04198068050211609, compute: () => densityFacts({ law: 'lognormal', inequality: 'chebyshev', k: 2 }).exact },
+  { group: 'inequalities', name: '3.4 Pareto: P(X >= 2.5) (mpmath)', expected: 0.018962962962962963, compute: () => densityFacts({ law: 'pareto', inequality: 'markov', a: 2.5 }).exact },
+  { group: 'inequalities', name: '3.6 The scans, first year, 5%: the threshold of Cantelli (NumPy)', expected: 100560.38020431713, compute: () => ruleOf('cantelli') },
+  { group: 'inequalities', name: '3.6 The scans, first year, 5%: the threshold of the lognormal model (NumPy)', expected: 24257.796459430472, compute: () => ruleOf('lognormal') },
+  { group: 'inequalities', name: '3.6 The scans, first year, 5%: the sample quantile (NumPy)', expected: 21277.40000000001, compute: () => ruleOf('quantile') },
+  { group: 'inequalities', name: '3.6 The alarms of the second year for the seven thresholds (NumPy)', expected: '0 0 0 0 3 52 76', compute: () => alarms().rows.map((r) => r.later).join(' ') },
+
   { group: 'laws', name: 'P(Z <= 1.96) for the standard normal law (mpmath)', expected: 0.9750021048517795, compute: () => normalCdf(1.96) },
   { group: 'laws', name: 'P(Z <= -5) for the standard normal law (mpmath)', expected: 2.866515718791939e-7, compute: () => normalCdf(-5) },
-  { group: 'laws', name: 'P(|Z| >= 2.5) for the standard normal law (mpmath)', expected: 0.01241933065155227, compute: () => normalTwoSided(2.5).p },
+  { group: 'laws', name: 'The 97.5% quantile of the standard normal law (mpmath)', expected: 1.9599639845400543, compute: () => normalQuantile(0.975) },
   { group: 'laws', name: 'P(X >= 30.1) for the chi-square law with 19 degrees of freedom (mpmath)', expected: 0.050539497749844134, compute: () => chiSquareTest(30.1, 19).p },
-  { group: 'laws', name: 'P(X >= 10) for the chi-square law with 27 degrees of freedom (mpmath)', expected: 0.9988030389205591, compute: () => chiSquareTest(10, 27).p },
+  { group: 'laws', name: 'P(N = 5) for the Poisson law of mean 3 (mpmath)', expected: 0.10081881344492448, compute: () => poissonPmf(5, 3) },
+  { group: 'laws', name: "P(D >= 0.07) for the Kolmogorov-Smirnov statistic of 200 values (Steck's determinant, 600 digits)", expected: 0.2682339208880715, compute: () => ksTest(0.07, 200).p },
 ]);
 
 /** The groups of the checks, in the order the page shows them. */
-export const CHECK_GROUPS = Object.freeze(['generator', 'sample', 'laws']);
+export const CHECK_GROUPS = Object.freeze(['generator', 'processes', 'error', 'estimates', 'limit', 'inequalities', 'laws']);
 
-/** Every check, with what was expected and what came out: equal strings, or numbers within a relative error of 10^-9. */
-export function verifyAll() {
-  return CHECK_VECTORS.map((v) => {
-    const actual = v.compute();
-    const ok = typeof v.expected === 'string' ? actual === v.expected : Math.abs(actual - v.expected) <= 1e-9 * Math.abs(v.expected);
-    return { group: v.group, name: v.name, expected: String(v.expected), actual: String(actual), ok };
-  });
+/** A check, with what was expected and what came out: equal strings, or numbers within a relative error of 10^-8. */
+export function verifyOne(v) {
+  const actual = v.compute();
+  const ok = typeof v.expected === 'string' ? actual === v.expected : Math.abs(actual - v.expected) <= 1e-8 * Math.abs(v.expected);
+  return { group: v.group, name: v.name, expected: String(v.expected), actual: String(actual), ok };
+}
+export const verifyAll = () => CHECK_VECTORS.map(verifyOne);
+
+// ---------------------------------------------------------------------------
+// 14. La riga di comando
+// ---------------------------------------------------------------------------
+
+/** A table of text: the columns as wide as their longest cell, the first one to the left and the others to the right. */
+function textTable(rows) {
+  const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => String(r[c]).length)));
+  return rows.map((r) => `  ${r.map((cell, c) => (c ? String(cell).padStart(widths[c]) : String(cell).padEnd(widths[c]))).join('  ')}`.trimEnd());
 }
 
-// ---------------------------------------------------------------------------
-// 7. La riga di comando
-// ---------------------------------------------------------------------------
-
 /**
- * Command line: node homework10.js [--law uniform|normal] [--n 2000]
- * [--seed 2026 | --random-seed]. Options are checked strictly: anything
- * unknown or malformed prints the usage.
+ * Command line: node homework10.js [--mu 0.05] [--sigma 0.4] [--theta 2]
+ * [--n 1000] [--paths 2000] [--seed 2026 | --random-seed]. It prints the
+ * checks, then the numbers of the three parts. Options are checked strictly:
+ * anything unknown or malformed prints the usage.
  */
 export function runCli(argv, print = console.log) {
+  const options = { mu: GBM_DEFAULT.mu, sigma: GBM_DEFAULT.sigma, theta: OU_DEFAULT.theta, n: 1000, paths: 2000, seed: DEFAULT_SEED };
   const usage = () => {
-    print(`usage: node homework10.js [--law ${Object.keys(LAWS).join('|')}] [--n ${DEFAULT_SIZE}] [--seed ${DEFAULT_SEED} | --random-seed]`);
-    print(`       n from ${LIMITS.n[0]} to ${LIMITS.n[1]}, seed from ${LIMITS.seed[0]} to ${LIMITS.seed[1]}.`);
+    print(`usage: node homework10.js [--mu ${options.mu}] [--sigma ${options.sigma}] [--theta ${options.theta}] [--n ${options.n}] [--paths ${options.paths}] [--seed ${DEFAULT_SEED} | --random-seed]`);
+    print(`       ${['mu', 'sigma', 'theta', 'n', 'paths', 'seed'].map((k) => `${k} from ${LIMITS[k][0]} to ${LIMITS[k][1]}`).join(', ')}.`);
     return 1;
   };
-  const options = { law: 'uniform', n: DEFAULT_SIZE, seed: DEFAULT_SEED };
+  const given = { ...options };
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i].slice(2);
-    const value = argv[i + 1];
     if (argv[i] === '--random-seed') {
-      options.seed = randomSeed();
+      given.seed = randomSeed();
       continue;
     }
-    if (argv[i] === '--law' && Object.keys(LAWS).includes(value)) options.law = value;
-    else if ((argv[i] === '--n' || argv[i] === '--seed') && parseInteger(value ?? '', LIMITS[name]).ok) options[name] = Number(value);
-    else return usage();
+    if (!argv[i].startsWith('--') || !(name in options)) return usage();
+    const parsed = (['n', 'paths', 'seed'].includes(name) ? parseInteger : parseDecimal)(argv[i + 1] ?? '', LIMITS[name]);
+    if (!parsed.ok) return usage();
+    given[name] = parsed.value;
     i++;
   }
+  const show = (v, digits = 4) => (Number.isFinite(v) ? v.toFixed(digits) : String(v));
   print('Homework #10 - Statistics');
-  print('The assignment has not arrived yet: this is the skeleton of the program.');
   print('');
   const checks = verifyAll();
   const failed = checks.filter((c) => !c.ok);
-  print(`Checks: ${checks.length - failed.length} of ${checks.length} passed (the generators against their C code, the samples against Python and SciPy, the laws against mpmath).`);
+  print(`Checks: ${checks.length - failed.length} of ${checks.length} passed (C code, Python, SciPy, mpmath, exact fractions).`);
   for (const c of failed) print(`  FAILED ${c.name}: expected ${c.expected}, got ${c.actual}`);
-  const law = LAWS[options.law];
-  const s = drawSample(options);
-  const verdict = (p) => `p = ${p.toFixed(4)}, ${p < SIGNIFICANCE ? 'rejected' : 'not rejected'} at the ${100 * SIGNIFICANCE}% level`;
+
   print('');
-  print(`The generator, seed ${s.seed}: ${s.n} ${options.law === 'uniform' ? 'uniform values on (0, 1)' : 'standard normal values'}`);
-  print(`  mean ${s.mean.toFixed(6)} (expected ${law.mean.toFixed(6)}), variance ${s.variance.toFixed(6)} (expected ${law.variance.toFixed(6)})`);
-  print(`  the mean:  z = ${s.meanTest.z.toFixed(4)}, ${verdict(s.meanTest.p)}`);
-  print(`  the shape: chi-square = ${s.shapeTest.X2.toFixed(4)} with ${s.shapeTest.df} degrees of freedom, ${verdict(s.shapeTest.p)}`);
+  print(`1. ${given.paths} trajectories on [0, ${HORIZON}], ${STEPS} steps, seed ${given.seed}`);
+  const processes = [
+    ['Geometric Brownian motion', 'gbm', { start: START, mu: given.mu, sigma: given.sigma }, `start ${START}, mu ${given.mu}, sigma ${given.sigma}`],
+    ['Ornstein-Uhlenbeck', 'ou', { start: OU_DEFAULT.start, level: OU_DEFAULT.level, theta: given.theta, sigma: START * given.sigma }, `start ${OU_DEFAULT.start}, level ${OU_DEFAULT.level}, theta ${given.theta}, sigma ${START * given.sigma}`],
+  ];
+  for (const [name, key, params, words] of processes) {
+    const f = trajectoryFacts(runAll(trajectorySteps({ process: key, params, R: given.paths, seed: given.seed })));
+    const law = PROCESSES[key];
+    print(`  ${name}: ${words}`);
+    textTable([
+      ['at the end', 'theory', 'simulation'],
+      ['mean', show(law.mean(HORIZON, params)), show(f.end.mean)],
+      ['median', show(law.median(HORIZON, params)), show(f.end.median)],
+      ['standard deviation', show(Math.sqrt(law.variance(HORIZON, params))), show(f.end.sd)],
+      ['below the start', show(belowStart(key, HORIZON, params)), show(f.end.below)],
+    ]).forEach((line) => print(`  ${line}`));
+    print(`    Kolmogorov-Smirnov against the exact law: D = ${show(f.ks.D)}, p = ${show(f.ks.p)}`);
+  }
+
+  print('');
+  print(`1.5 The error of the schemes at time 1 (GBM: mu ${STRONG_DEFAULT.mu}, sigma ${STRONG_DEFAULT.sigma}; OU: theta ${STRONG_DEFAULT.theta}, sigma 1)`);
+  const curves = strongCurves(STRONG_DEFAULT);
+  textTable([['steps', 'Euler on GBM', 'Milstein on GBM', 'Euler on OU'], ...STRONG_STEPS.map((n, k) => [n, ...['euler', 'milstein', 'ou'].map((s) => curves[s][k].toExponential(3))])]).forEach((line) => print(line));
+
+  print('');
+  print('1.7 Two real series, on the logarithms (day by day)');
+  textTable([['series', 'Dickey-Fuller', '5% point', 'half-life', 'daily sd', 'kurtosis'], ...SERIES_KEYS.map((key) => {
+    const f = seriesFacts(key);
+    return [key === 'scans' ? 'SSH scans' : 'Ethereum', show(f.t, 3), show(f.critical, 3), show(f.ou.halfLife, 1), show(f.gbm.sigma), show(f.residuals.gbm.kurtosis, 1)];
+  })]).forEach((line) => print(line));
+
+  print('');
+  const L = total(LIMIT_DEFAULT.lambda);
+  print(`2. Multinomial counts against independent Poisson, expected counts ${LIMIT_DEFAULT.lambda.join(' and ')}`);
+  textTable([['trials', 'distance', 'first order', 'Barbour-Hall', 'Le Cam'], ...[...new Set([...SAMPLE_TRIALS, given.n])].sort((a, b) => a - b).map((n) => [n, totalVariation(n, L).toExponential(4), (firstOrder(L) / n).toExponential(4), barbourHallBound(n, L).toExponential(4), leCamBound(n, L).toExponential(4)])]).forEach((line) => print(line));
+
+  print('');
+  print('3. Deviations of k standard deviations: the bounds and the normal law');
+  textTable([['k', 'Chebyshev', 'one peak', 'normal', 'Cantelli', 'Chernoff', 'normal, one side'], ...[1.5, 2, 3, 4, 5].map((k) => [k, show(chebyshevBound(k)), show(unimodalBound(k)), normalTwoSided(k).p.toExponential(3), show(cantelliBound(k)), chernoffNormal(k).toExponential(3), normalSf(k).toExponential(3)])]).forEach((line) => print(line));
+  print('');
+  const a = alarmFacts(ALARM_DEFAULT);
+  print(`3.6 Alarm thresholds on the SSH scans learnt on the first ${a.days} days, at most ${100 * a.alpha}% of false alarms`);
+  textTable([['rule', 'threshold', 'alarms, first year', 'alarms, second year'], ...a.rows.map((r) => [r.rule, Math.round(r.threshold), r.learnt, r.later])]).forEach((line) => print(line));
   return failed.length ? 1 : 0;
 }

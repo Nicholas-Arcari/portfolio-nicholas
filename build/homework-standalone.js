@@ -32,8 +32,8 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
  * la libreria importa e che finiscono dentro di lei (i parametri della
  * consegna dell'Exercise 1, la lista di parole di BIP-39 dell'Exercise 2, il
  * corpus dell'Homework #2, i record di NSL-KDD dell'Homework #6, gli SMS e
- * NSL-KDD dell'Homework #7, le colonne numeriche di NSL-KDD dell'Homework #8;
- * gli Homework #3, #4, #5 e #10 non ne hanno). `ui`
+ * NSL-KDD dell'Homework #7, le colonne numeriche di NSL-KDD dell'Homework #8,
+ * le due serie dell'Homework #10; gli Homework #3, #4 e #5 non ne hanno). `ui`
  * sono i moduli dell'interfaccia comuni a piu' homework, uniti ad app.js
  * prima di view.js: il kit dei grafici interattivi (chartkit), nell'ordine
  * in cui dipendono l'uno dall'altro.
@@ -162,11 +162,10 @@ export const HOMEWORKS = [
     source: 'hw10',
     library: 'homework10.js',
     global: 'Homework10',
-    inner: [],
-    ui: CHARTKIT,
-    contents: 'Skeleton, ready before the assignment: xoshiro128** and SplitMix64, Box-Muller, the normal and chi-square laws, the two tests of the generator,\n * the histogram with labels and toggling legends, the checks, and command line (node homework10.js [options]).',
-    description: 'Homework #10 - Statistics: in preparation, the assignment has not arrived yet.',
-    published: false,
+    inner: ['series.js'],
+    ui: [...CHARTKIT, 'glue.js'],
+    contents: 'Data and computations: two real daily series of 730 days (the sources that probed port 22 of the DShield sensors, the price of Ethereum); Brownian\n * motion as the limit of the random walk and of the Poisson process, geometric Brownian motion and the Ornstein-Uhlenbeck process with their exact\n * steps and laws, the strong error of Euler-Maruyama and Milstein in closed form, estimates and the Dickey-Fuller test with its simulated law;\n * the multinomial against independent Poisson counts, their exact total variation and the bounds of Le Cam, Barbour and Hall; Markov, Chebyshev,\n * Cantelli, Chernoff and Gauss on discrete and continuous laws, the thresholds of an alarm; Kolmogorov\'s exact law, Ljung-Box and the chi-square;\n * xoshiro128** and SplitMix64, charts with labels and toggling legends, the handles to drag, and command line (node homework10.js [options]).',
+    description: 'Homework #10 - Statistics: geometric Brownian motion and the Ornstein-Uhlenbeck process, the Poisson law as the limit of the multinomial, Markov\'s and Chebyshev\'s inequalities.',
   },
 ];
 

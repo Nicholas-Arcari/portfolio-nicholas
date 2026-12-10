@@ -1281,6 +1281,30 @@ body.dark-mode .hw1-scroll {
 .hw1-compact.hw9-whole td {
     overflow-wrap: normal;
 }
+/* le tabelle dell'Homework #10: poche righe, che si leggono tutte senza
+   scorrere dentro il riquadro, e colonne larghe quanto i loro numeri (6,33 ×
+   10^-5 resta su una riga sola); sui telefoni scorrono di lato. La riga del
+   valore scelto con i comandi e' evidenziata */
+.hw1-scroll.hw10-whole {
+    max-height: none;
+}
+.hw10-whole .hw1-compact {
+    table-layout: auto;
+}
+.hw10-whole .hw1-compact th,
+.hw10-whole .hw1-compact td {
+    overflow-wrap: normal;
+}
+.hw10-whole thead th {
+    text-transform: none;
+    letter-spacing: 0.02em;
+}
+.hw10-whole tr.is-current {
+    background: rgba(213, 35, 73, 0.1);
+}
+body.dark-mode .hw10-whole tr.is-current {
+    background: rgba(233, 69, 96, 0.2);
+}
 .hw1-figure-wide {
     margin: 0.5em 0 1.5em;
 }
@@ -2582,6 +2606,7 @@ body.dark-mode .hw6-residuals td.hw6-res-n3 { background: rgba(121, 134, 203, 0.
    il grigio del testo restava sotto 4,5:1: nel tema chiaro diventa #333 */
 body:not(.dark-mode) .hw6-residuals td[class*="hw6-res-"],
 body:not(.dark-mode) .hw6-series tr.is-current > *,
+body:not(.dark-mode) .hw10-whole tr.is-current > *,
 body:not(.dark-mode) .hw5-ztable td.is-mark,
 body:not(.dark-mode) .hw1-table tr.is-marked > th,
 body:not(.dark-mode) .hw1-table tr.is-marked > td,

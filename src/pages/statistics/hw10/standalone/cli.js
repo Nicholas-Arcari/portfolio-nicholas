@@ -15,7 +15,7 @@
 //     ricava dalla traccia dello stack, l'unico modo che non richiede
 //     import.meta (che in uno script classico sarebbe un errore di sintassi).
 
-// Command line: node homework10.js [--law uniform|normal] [--n 2000] [--seed 2026 | --random-seed]
+// Command line: node homework10.js [--mu 0.05] [--sigma 0.4] [--theta 2] [--n 1000] [--paths 2000] [--seed 2026 | --random-seed]
 (function () {
   if (typeof window !== 'undefined' || typeof process !== 'object' || !process || !process.versions || !process.versions.node) return;
   const run = () => {

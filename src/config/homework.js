@@ -144,15 +144,15 @@ export const STATISTICS_HOMEWORK = [
     due: '2026-12-10T21:00:00+01:00',
   },
   {
-    // in preparazione: la consegna non e' ancora arrivata. La pagina ha gia'
-    // lo scheletro (pages/statistics/hw10); la teoria e il programma
-    // scaricabile si accendono con il contenuto
     slug: 'homework-10',
     name: 'Homework #10',
     type: 'homework',
-    theory: false,
-    description: { it: 'In preparazione.', en: 'In preparation.' },
-    completed: null,
+    theory: true,
+    description: {
+      it: 'Dalla simulazione precedente, cambiando una riga, il moto browniano geometrico e il processo di Ornstein-Uhlenbeck: soluzioni, traiettorie a confronto, l\'errore dei metodi a passi e due serie vere, le scansioni SSH e il prezzo di Ethereum. La Poisson come limite della multinomiale, con la distanza esatta. Markov e Chebyshev, dimostrate per ogni legge, e la soglia di un allarme.',
+      en: 'From the previous simulation, changing one line, geometric Brownian motion and the Ornstein-Uhlenbeck process: solutions, trajectories compared, the error of step-by-step methods and two real series, SSH scans and the price of Ethereum. The Poisson law as the limit of the multinomial, with the exact distance. Markov and Chebyshev, proved for every law, and the threshold of an alarm.',
+    },
+    completed: '2026-12-10T20:24:00+01:00',
     due: '2026-12-17T21:00:00+01:00',
   },
   {

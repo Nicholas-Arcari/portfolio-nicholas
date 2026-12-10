@@ -104,6 +104,9 @@ async function dragLine(ctx, step, { touch = false } = {}) {
   ctx.ok(title, after !== before && still, `${diff(before, after)}${touch ? `; il grafico da ${px(b.y)} a ${px(s.y)} dall'alto` : ''}`);
 }
 
+// il percorso di un dato trascinato: il punto di partenza, la meta', la fine
+const along = (p, [dx, dy] = [40, 0], part = 1) => [0, 0.5, 1].map((k) => [p.x + k * part * dx, p.y + k * part * dy]);
+
 // il canvas di una prova che disegna da se' (sito e zip hanno classi diverse)
 async function markSource(ctx, source) {
   const selector = source[ctx.variant];
@@ -208,7 +211,8 @@ const SOURCES = {
     },
   },
 
-  // dati da trascinare (i punti hanno il cursore grab): il trascinamento resta loro anche ingrandito
+  // dati da trascinare (i punti hanno il cursore grab): il trascinamento resta loro anche ingrandito.
+  // by: di quanto, in pixel, con il mouse (un dito fa tre quarti): di lato, se la scheda non dice altro
   drag: {
     async desktop(ctx, s) {
       if (!(await markSource(ctx, s))) return ctx.ok(`${s.title}: il canvas`, false, 'non trovato');
@@ -220,7 +224,7 @@ const SOURCES = {
       if (!p) ctx.ok(`${s.title}: un dato da prendere, ingrandito`, false, 'nessuno');
       else {
         const before = await ctx.call('words', s.section);
-        await ctx.page.drag([[p.x, p.y], [p.x + 20, p.y], [p.x + 40, p.y]]);
+        await ctx.page.drag(along(p, s.by));
         await ctx.sleep(400);
         const after = await ctx.call('words', s.section);
         const still = (await ctx.call('state', 'source')).zoomed;
@@ -235,7 +239,7 @@ const SOURCES = {
       if (!p) ctx.ok(`${s.title}: un dato da prendere con un dito`, false, 'nessuno');
       else {
         const before = await ctx.call('words', s.section);
-        await ctx.page.drag([[p.x, p.y], [p.x + 15, p.y], [p.x + 30, p.y]], { touch: true });
+        await ctx.page.drag(along(p, s.by, 0.75), { touch: true });
         await ctx.sleep(400);
         const after = await ctx.call('words', s.section);
         const st = await ctx.call('state', 'source');

@@ -1,28 +1,40 @@
 // src/pages/statistics/Homework10.jsx
-// Homework #10 di Statistics: lo scheletro pronto prima della consegna, con
-// la struttura degli altri homework (la consegna, il compito, i test
-// statistici, il contesto storico, le conclusioni) e gli strumenti gia' al
-// lavoro: il generatore messo alla prova su un campione, con i comandi e il
-// grafico interattivo, e le verifiche dei calcoli. Quando arriva la
-// consegna, le sue sezioni entrano qui nello stesso ordine del testo, e il
-// riquadro "Scarica il codice" torna nella barra laterale (il programma
-// scaricabile e' gia' in hw10/standalone, ma la build non lo pubblica ancora).
+// Homework #10 di Statistics. La prima parte modifica la simulazione
+// precedente (il processo di Poisson a passi brevi dell'Homework #9, con la
+// passeggiata del #3 come ponte) perche' generi il moto browniano geometrico
+// e il processo di Ornstein-Uhlenbeck, e ne confronta le traiettorie; poi
+// l'errore del metodo di Eulero-Maruyama, il test che riconosce il processo
+// da una traiettoria sola, e due serie vere (le scansioni SSH di DShield, il
+// prezzo di Ethereum). La seconda dimostra che la Poisson e' il limite della
+// multinomiale e misura quanto manca. La terza dimostra le disuguaglianze di
+// Markov e di Chebyshev, anche per le leggi continue, con quelle piu' strette
+// e le soglie di un allarme.
 //
-// Qui c'e' solo la pagina React. I calcoli e i grafici sono in
-// hw10/homework10.js, i testi in hw10/texts.js e la logica di presentazione
-// in hw10/view.js: sono gli stessi file da cui la build ricava il programma
-// scaricabile (build/homework-standalone.js), cosi' la pagina e il download
-// non possono raccontare due cose diverse.
-import React, { useMemo } from 'react';
+// Qui c'e' solo la pagina React, ed e' un lettore: ogni sezione e' descritta
+// in hw10/view.js come una lista di blocchi (paragrafi, formule, comandi,
+// grafici, tabelle, maniglie da trascinare), e questo file sa soltanto come
+// si mostra ogni tipo di blocco. Il programma scaricabile legge gli stessi
+// blocchi con un altro lettore (hw10/standalone/app.js): la pagina e il
+// download non possono raccontare due cose diverse. I calcoli sono in
+// hw10/homework10.js, i testi in hw10/texts.js, i dati delle due serie in
+// hw10/series.js.
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { ChartControls } from './chartkit/ChartControls';
 import { ChartFigure } from './chartkit/ChartFigure';
-import { useModel } from './chartkit/useModel';
+import { useChartTools } from './chartkit/ChartTools';
+import { createSourceChart } from './chartkit/kitSource';
+import { createModel } from './chartkit/kitSpec';
+import { zoomPan } from './chartkit/kitPlugins';
+import { ChartLegend } from './ChartLegend';
+import { hiddenParts, useHidden } from './legendState';
 import * as hw from './hw10/homework10';
 import * as view from './hw10/view';
-import { HW10_TEXTS, originalAssignment } from './hw10/texts';
+import { HW10_TEXTS } from './hw10/texts';
+
+const DOWNLOADS = `${import.meta.env.BASE_URL}downloads/statistics/`;
 
 const PALETTES = {
   light: hw.DEFAULT_PALETTE,
@@ -47,193 +59,294 @@ const Title = ({ id, level, children }) => {
   return <Tag id={id} tabIndex={-1} className="hw1-anchor">{children}</Tag>;
 };
 
-const Paras = ({ list }) => (Array.isArray(list) ? list : [list]).filter(Boolean).map((t, i) => <p key={i}>{t}</p>);
-
-const Check = ({ ok, children }) => <p className={ok ? 'hw2-check is-ok' : 'hw2-check is-bad'}>{children}</p>;
-
-const Formulas = ({ children }) => <pre tabIndex={0} className="hw1-formulas">{children}</pre>;
-
 const TableTitle = ({ children }) => <p className="hw1-table-title"><strong>{children}</strong></p>;
 
-const Caption = ({ children, live = 'polite' }) => <div className="hw1-caption hw4-line" aria-live={live}><p><strong>{children}</strong></p></div>;
+// --- I blocchi che si manovrano -----------------------------------------------------------------------
 
-// Un grafico interattivo (chartkit/ChartFigure.jsx): disegnato da
-// homework10.js, con l'etichetta sotto il puntatore, la legenda a pulsanti,
-// lo zoom e il lettore dell'animazione.
-const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
+// Un grafico interattivo (chartkit/ChartFigure.jsx), disegnato da homework10.js
+const Figure = ({ block, page, wide = true, shared = {} }) => (
+  <ChartFigure lib={hw} schedule={view.scheduleFrameJob} palette={page.palette} wide={wide} title={block.title} draw={block.draw} data={block.data} tip={block.tip} legend={block.legend} note={block.note} link={block.link} animation={block.animation} handles={block.handles} pending={block.pending} {...shared} />
+);
 
-// --- 0. La consegna -------------------------------------------------------------------------------
+// Le parti nascoste dalla legenda di un editor, come lista che non cambia finche' non si preme un pulsante
+function useHiddenParts(legend) {
+  const [off, toggle] = useHidden();
+  const key = hiddenParts(legend, off).join(' ');
+  const parts = useMemo(() => (key ? key.split(' ') : []), [key]);
+  return [off, toggle, parts];
+}
 
-const Assignment = React.memo(function Assignment({ text }) {
-  const blocks = originalAssignment();
-  return (
-    <section className={SECTION}>
-      <Title id="hw10-assignment" level={0}>{text.sections.assignment}</Title>
-      <Paras list={text.assignment.intro} />
-      <details className="hw1-original" open>
-        <summary>{text.assignment.originalTitle}</summary>
-        {blocks.length === 0 ? (
-          <p className="hw1-note">{text.assignment.missing}</p>
-        ) : (
-          <>
-            <p className="hw1-note">{text.assignment.originalNote}</p>
-            <blockquote lang="en">
-              {blocks.map((block, i) => {
-                if (block.type === 'title') return <p key={i}><strong>{block.text}</strong></p>;
-                if (block.type === 'list') return <ul key={i}>{block.items.map((item) => <li key={item}>{item}</li>)}</ul>;
-                if (block.type === 'link') return <p key={i}><a href={block.href} target="_blank" rel="noopener noreferrer">{block.text}</a></p>;
-                return <p key={i}>{block.text}</p>;
-              })}
-            </blockquote>
-          </>
-        )}
-      </details>
-    </section>
-  );
-});
-
-// --- 1.1 Il generatore alla prova ------------------------------------------------------------------
-
-const Generator = ({ params, setParams, sample, text, palette }) => {
-  const G = text.generator;
-  const { decimal } = text.fmt;
-  const controls = useMemo(() => view.controls.sample(text.controls), [text]);
-  const data = useMemo(() => view.sampleData(sample, decimal), [sample, decimal]);
-  const animation = useMemo(() => view.sampleAnimation(sample, data), [sample, data]);
-  const legend = useMemo(() => view.legends.sample(text.legends), [text]);
-  const tip = useMemo(() => view.tips.sample(sample, text.tips), [sample, text]);
+// Le maniglie da trascinare (attachHandlesEditor in homework10.js): il punto
+// dei conteggi attesi sulla mappa, le masse di una legge. I posti delle
+// maniglie stanno nel modello della sezione: quando cambiano da fuori (un
+// esempio pronto) l'editor li segue (view.followBlock).
+const Editor = ({ block, page }) => {
+  const canvasRef = useRef(null);
+  const editorRef = useRef(null);
+  const chartRef = useRef(null);
+  const blockRef = useRef(block);
+  const { attach, tools } = useChartTools();
+  const { palette, decimal } = page;
+  const [off, toggle, hidden] = useHiddenParts(block.legend);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    let chart = null;
+    const editor = hw.attachHandlesEditor(canvas, {
+      ...block.setup,
+      handles: block.handles,
+      params: block.params,
+      palette,
+      decimal,
+      hidden,
+      describe: (id, state) => blockRef.current.describe(id, state),
+      tip: (hit, state) => (blockRef.current.tip ? blockRef.current.tip(hit, state) : null),
+      onChange: (state) => blockRef.current.onChange(state),
+      requestDraw: () => chart && chart.redraw(),
+    });
+    editorRef.current = editor;
+    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false, panKeys: 'shift' })] });
+    chartRef.current = chart;
+    const detachTools = attach(chart);
+    const observer = new ResizeObserver((entries) => {
+      const width = Math.round(entries[entries.length - 1].contentRect.width);
+      if (width > 0) chart.resize(width);
+    });
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      detachTools();
+      chart.destroy();
+      editor.destroy();
+      editorRef.current = null;
+      chartRef.current = null;
+    };
+    // the editor is made once; the effects below give it every new value
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    blockRef.current = block;
+    if (editorRef.current) view.followBlock(editorRef.current, block);
+  }, [block]);
+  useEffect(() => {
+    if (editorRef.current) editorRef.current.setPalette(palette);
+    if (chartRef.current) chartRef.current.setPalette(palette);
+  }, [palette]);
+  useEffect(() => {
+    if (editorRef.current) editorRef.current.setDecimal(decimal);
+  }, [decimal]);
+  useEffect(() => {
+    if (editorRef.current) editorRef.current.setHidden(hidden);
+  }, [hidden]);
   return (
     <>
-      <Paras list={G.intro} />
-      <Formulas>{G.formulas}</Formulas>
-      <ChartControls controls={controls} params={params} onChange={setParams} />
-      <div className="hw1-charts">
-        <Figure title={G.chartTitle(sample)} draw={hw.drawHistogram} data={data} palette={palette} tip={tip} wide legend={legend} note={G.note} animation={animation} />
+      <div className="kit-stage kit-source">
+        <div className="kit-plot">
+          <canvas ref={canvasRef} className={`hw1-canvas hw7-editor hw10-${block.name}`} tabIndex={0} role="application" aria-label={block.label} />
+        </div>
+        {tools}
       </div>
-      <Caption>{G.readout(sample, hw.LAWS[sample.law])}</Caption>
-      <p>{G.after}</p>
+      <ChartLegend items={block.legend} palette={palette} hidden={off} onToggle={toggle} />
     </>
   );
 };
 
-// --- 1.2 Le verifiche --------------------------------------------------------------------------------
+// --- Le tabelle ------------------------------------------------------------------------------------------
 
-const Verify = React.memo(function Verify({ text }) {
-  const V = text.checks;
-  const checks = useMemo(() => hw.verifyAll(), []);
-  const ok = checks.filter((r) => r.ok).length;
-  const groups = hw.CHECK_GROUPS.map((group) => ({ group, rows: checks.filter((r) => r.group === group) }));
+// Numeri: senza le colonne e le righe delle parti che una legenda ha nascosto
+const Table = ({ block, hidden = [] }) => {
+  const shown = (part) => !part || !hidden.includes(part);
+  const columns = block.headers.map((c) => shown(c.part));
   return (
     <>
-      <p>{V.intro}</p>
-      <Check ok={ok === checks.length}><strong>{V.summary(ok, checks.length)}</strong></Check>
-      <details className="hw2-details">
-        <summary>{V.details(checks.length)}</summary>
-        {groups.map((g) => (
-          <React.Fragment key={g.group}>
-            <TableTitle>{V.groups[g.group]}</TableTitle>
-            <table className="hw1-table hw1-discussion-table hw2-vectors hw3-checks">
-              <thead>
-                <tr><th>{V.cols.check}</th><th>{V.cols.expected}</th><th>{V.cols.actual}</th><th>{V.cols.result}</th></tr>
-              </thead>
-              <tbody>
-                {g.rows.map((r) => (
-                  <tr key={r.name}>
-                    <th data-label={V.cols.check}>{r.name}</th>
-                    <td data-label={V.cols.expected}><code>{r.expected}</code></td>
-                    <td data-label={V.cols.actual}><code>{r.actual}</code></td>
-                    <td data-label={V.cols.result} className={r.ok ? 'is-ok' : 'is-bad'}>
-                      <span aria-label={r.ok ? V.ok : V.failed}>{r.ok ? '✓' : '✗'}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </React.Fragment>
-        ))}
-      </details>
+      <TableTitle>{block.title}</TableTitle>
+      <div tabIndex={0} className="hw1-scroll hw10-whole">
+        <table id={block.id} className={`hw1-table hw1-compact${block.wide ? ' hw9-wide' : ''}`}>
+          <thead>
+            <tr>{block.headers.map((c, i) => (columns[i] ? <th key={i} scope="col">{c.text}</th> : null))}</tr>
+          </thead>
+          <tbody>
+            {block.rows.map((r, k) => (shown(r.part) ? (
+              <tr key={k} className={r.current ? 'is-current' : undefined}>
+                {r.cells.map((c, i) => {
+                  if (!columns[i]) return null;
+                  return c.head ? <th key={i} scope="row">{c.text}</th> : <td key={i}>{c.text}</td>;
+                })}
+              </tr>
+            ) : null))}
+          </tbody>
+        </table>
+      </div>
+      {block.note && <p className="hw1-note">{block.note}</p>}
+    </>
+  );
+};
+
+// Un grafico e la tabella che la sua legenda sfoltisce
+const Linked = ({ block, page }) => {
+  const [off, toggle] = useHidden();
+  return (
+    <>
+      <div className="hw1-charts"><Figure block={block.figure} page={page} shared={{ hidden: off, onToggle: toggle }} /></div>
+      <Table block={block.table} hidden={hiddenParts(block.figure.legend, off)} />
+    </>
+  );
+};
+
+const CARDS = {
+  words: 'hw1-table hw1-discussion-table',
+  checks: 'hw1-table hw1-discussion-table hw2-vectors hw3-checks',
+  tests: 'hw1-table hw1-discussion-table hw2-summary hw3-summary',
+};
+
+const CardText = ({ cell }) => {
+  if (cell.code) return <code>{cell.text}</code>;
+  return cell.label ? <span aria-label={cell.label}>{cell.text}</span> : cell.text;
+};
+
+// Parole: sui telefoni ogni riga diventa una scheda, con il nome della colonna davanti a ogni cella
+const Cards = ({ block }) => (
+  <table className={CARDS[block.kind]}>
+    <thead>
+      <tr>{block.headers.map((x, i) => <th key={i} scope="col">{x}</th>)}</tr>
+    </thead>
+    <tbody>
+      {block.rows.map((r, k) => (
+        <tr key={k} className={r.rejected ? 'is-rejected' : undefined}>
+          {r.cells.map((c, i) => {
+            if (c.head) return <th key={i} scope="row" data-label={block.headers[i]}><CardText cell={c} /></th>;
+            const outcome = c.ok === undefined ? undefined : c.ok ? 'is-ok' : 'is-bad';
+            return <td key={i} data-label={block.headers[i]} className={outcome}><CardText cell={c} /></td>;
+          })}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+);
+
+// --- Il lettore: come si mostra ogni tipo di blocco --------------------------------------------------------
+
+const READERS = {
+  paras: ({ block }) => block.list.map((t, i) => <p key={i}>{t}</p>),
+  bold: ({ block }) => <p><strong>{block.text}</strong></p>,
+  formulas: ({ block }) => <pre tabIndex={0} className="hw1-formulas">{block.text}</pre>,
+  note: ({ block }) => <p className="hw1-note">{block.text}</p>,
+  pending: ({ block }) => <p className="hw1-note hw1-pending" role="status">{block.text}</p>,
+  subtitle: ({ block }) => <TableTitle>{block.text}</TableTitle>,
+  caption: ({ block }) => <div className="hw1-caption hw4-line" aria-live="polite"><p><strong>{block.text}</strong></p></div>,
+  check: ({ block }) => <p className={block.ok ? 'hw2-check is-ok' : 'hw2-check is-bad'}><strong>{block.text}</strong></p>,
+  controls: ({ block, page }) => {
+    const { params, pending } = page.states[block.model];
+    return <ChartControls controls={block.list} params={params} onChange={(next) => page.set(block.model, next)} pending={pending} />;
+  },
+  buttons: ({ block }) => (
+    <div className="hw3-choices" role="group" aria-label={block.label}>
+      {block.label && <span className="hw3-choices-label">{block.label}</span>}
+      {block.list.map((b) => <button key={b.key} type="button" className="button alt" aria-pressed={b.pressed} onClick={b.run}>{b.label}</button>)}
+    </div>
+  ),
+  charts: ({ block, page }) => (
+    <div className="hw1-charts">{block.list.map((f) => <Figure key={f.key} block={f} page={page} wide={block.list.length === 1} />)}</div>
+  ),
+  linked: Linked,
+  table: ({ block }) => <Table block={block} />,
+  editor: Editor,
+  cards: Cards,
+  details: ({ block, page }) => (
+    <details className={block.kind === 'original' ? 'hw1-original' : 'hw2-details'} open={!!block.open}>
+      <summary>{block.summary}</summary>
+      <Blocks list={block.blocks} page={page} />
+    </details>
+  ),
+  quote: ({ block }) => <blockquote lang="en"><ul>{block.items.map((t) => <li key={t}>{t}</li>)}</ul></blockquote>,
+  timeline: ({ block }) => (
+    <ol className="hw2-timeline">
+      {block.items.map((e) => (
+        <li key={`${e.year}-${e.title}`} className={e.task ? 'is-task' : 'is-context'}>
+          <span className="hw2-year">{e.year}</span>
+          <div>
+            <strong>{e.title}</strong>
+            <p>{e.text}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  ),
+  sources: ({ block }) => (
+    <ul className="hw1-note">
+      {block.items.map((s) => <li key={s.href}>{`${s.text} `}<a href={s.href} target="_blank" rel="noopener noreferrer">{s.label}</a></li>)}
+    </ul>
+  ),
+};
+
+// `page` e' quello che serve a mostrare un blocco: la tavolozza, la virgola o il punto, lo stato dei modelli della sezione e come cambiarli
+const Blocks = ({ list, page }) =>
+  list.map((block) => {
+    const Reader = READERS[block.type];
+    return <Reader key={block.key} block={block} page={page} />;
+  });
+
+// --- La pagina ------------------------------------------------------------------------------------------------
+
+// Una sezione: segue i modelli che usa, e si rifa' quando uno di loro cambia
+const Section = React.memo(function Section({ section, homework, text, palette }) {
+  const store = useMemo(() => view.joinModels(homework.models, section.uses), [homework, section]);
+  const list = useSyncExternalStore(store.subscribe, store.get);
+  const blocks = useMemo(() => view.blocksOf(section, list, { text, set: homework.set }), [section, list, text, homework]);
+  const page = useMemo(
+    () => ({ palette, decimal: text.fmt.decimal, set: homework.set, states: Object.fromEntries(section.uses.map((key, i) => [key, list[i]])) }),
+    [palette, text, homework, section, list],
+  );
+  return (
+    <>
+      <Title id={section.id} level={section.level}>{text.sections[section.key]}</Title>
+      <Blocks list={blocks} page={page} />
     </>
   );
 });
-
-// --- 2. Il riepilogo dei test statistici ---------------------------------------------------------------
-
-const TestsSummary = ({ rows, text }) => {
-  const T = text.tests;
-  return (
-    <section className={SECTION}>
-      <Title id="hw10-tests" level={0}>{text.sections.tests}</Title>
-      <p>{T.intro}</p>
-      <table className="hw1-table hw1-discussion-table hw2-summary hw3-summary">
-        <thead>
-          <tr><th>{T.cols.subject}</th><th>{T.cols.hypothesis}</th><th>{T.cols.statistic}</th><th>{T.cols.p}</th><th>{T.cols.verdict}</th><th>{T.cols.expected}</th></tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => {
-            const c = view.testCells(r, text);
-            return (
-              <tr key={r.key} className={c.rejected ? 'is-rejected' : ''}>
-                <th data-label={T.cols.subject}>{c.subject}</th>
-                <td data-label={T.cols.hypothesis}>{c.hypothesis}</td>
-                <td data-label={T.cols.statistic}>{c.statistic}</td>
-                <td data-label={T.cols.p}>{c.p}</td>
-                <td data-label={T.cols.verdict}>{c.verdict}</td>
-                <td data-label={T.cols.expected}>{c.expected}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </section>
-  );
-};
-
-// --- La pagina ------------------------------------------------------------------------------------------
 
 const Homework10 = () => {
   const { language } = useLanguage();
   const { theme } = useTheme();
   const text = HW10_TEXTS[language] || HW10_TEXTS.en;
   const palette = PALETTES[theme === 'dark' ? 'dark' : 'light'];
-  const S = text.sections;
-  // il campione della 1.1, che leggono il grafico, la sua frase e il riepilogo dei test
-  const [{ params }, model] = useModel(view.MODELS.sample);
-  const sample = useMemo(() => hw.drawSample(params), [params]);
-  const testRows = useMemo(() => view.testRows(sample), [sample]);
+  // i modelli di tutte le sezioni, creati una volta: le simulazioni partono dopo il primo disegno, una alla volta
+  const [homework] = useState(() => view.createModels(createModel));
+  useEffect(() => {
+    homework.start();
+    return () => homework.destroy();
+  }, [homework]);
   const toc = useMemo(
     () => ({
-      sections: view.tocEntries(S),
+      sections: view.tocEntries(text.sections),
       labels: { button: text.ui.index, title: text.ui.indexTitle, close: text.ui.close },
     }),
-    [S, text.ui],
+    [text],
+  );
+  const show = useCallback((s) => <Section key={s.id} section={s} homework={homework} text={text} palette={palette} />, [homework, text, palette]);
+
+  const sidebar = (
+    <section>
+      <ul className="divided">
+        <li>
+          <article className="box highlight hw1-download">
+            <header><h3>{text.download.title}</h3></header>
+            <p>{text.download.text}</p>
+            <p className="hw1-note">{text.download.contents}</p>
+            <a href={`${DOWNLOADS}homework10.zip`} download="homework10.zip" className="button icon solid fa-download">{text.download.zip}</a>
+            <a href={`${DOWNLOADS}homework10/index.html?lang=${language === 'en' ? 'en' : 'it'}`} target="_blank" rel="noopener noreferrer" className="button alt icon solid fa-external-link-alt">{text.download.online}</a>
+          </article>
+        </li>
+      </ul>
+    </section>
   );
 
   return (
-    <HomeworkShell slug="homework-10" toc={toc}>
-      <Assignment text={text} />
-
-      <section className={SECTION}>
-        <Title id="hw10-task" level={0}>{S.task}</Title>
-        <Paras list={text.task.intro} />
-
-        <Title id="hw10-generator" level={1}>{S.generator}</Title>
-        <Generator params={params} setParams={model.setParams} sample={sample} text={text} palette={palette} />
-
-        <Title id="hw10-checks" level={1}>{S.checks}</Title>
-        <Verify text={text} />
-      </section>
-
-      <TestsSummary rows={testRows} text={text} />
-
-      <section className={SECTION}>
-        <Title id="hw10-history" level={0}>{S.history}</Title>
-        <Paras list={text.history.intro} />
-      </section>
-
-      <section className={SECTION}>
-        <Title id="hw10-conclusion" level={0}>{S.conclusion}</Title>
-        <Paras list={text.conclusion.paras} />
-      </section>
+    <HomeworkShell slug="homework-10" sidebar={sidebar} toc={toc}>
+      {view.GROUPS.map((group) => (
+        <section key={group[0].id} className={view.isFar(group) ? `${SECTION} hw2-far` : SECTION}>
+          {group.map((s) => (view.isTry(s) ? <div key={s.id} className="hw4-try">{show(s)}</div> : show(s)))}
+        </section>
+      ))}
     </HomeworkShell>
   );
 };

@@ -404,6 +404,26 @@ pre {
   color: var(--muted);
 }
 
+/* le tabelle di numeri: poche righe, che si leggono tutte senza scorrere
+   dentro il riquadro, e colonne larghe quanto i loro numeri (6.33 × 10^-5
+   resta su una riga sola); sui telefoni scorrono di lato */
+.scroll.whole {
+  max-height: none;
+}
+
+.scroll.whole .table.compact {
+  table-layout: auto;
+}
+
+.scroll.whole .table.compact th,
+.scroll.whole .table.compact td {
+  overflow-wrap: normal;
+}
+
+.table.compact.wide-table {
+  min-width: 40em;
+}
+
 .table.discussion th[data-label] {
   font-weight: 600;
 }
@@ -1130,8 +1150,14 @@ pre.core {
 }
 
 .caption.line {
+  min-height: 2.9rem;
+  margin-bottom: 1rem;
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+.caption.line p {
+  margin: 0;
 }
 
 .table tr.is-current {
