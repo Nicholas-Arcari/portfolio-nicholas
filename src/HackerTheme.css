@@ -1844,7 +1844,8 @@ body.dark-mode .hw2-legend-context::before {
     .hw2-compare th:nth-child(1) { width: 24%; }
     .hw2-compare th:nth-child(2) { width: 28%; }
     .hw2-vectors th:nth-child(1) { width: 34%; }
-    .hw2-vectors th:nth-child(3) { width: 10%; }
+    /* l'esito, una spunta, e' l'ultima colonna: le tabelle ne hanno tre o quattro */
+    .hw2-vectors th:last-child { width: 10%; }
     .hw2-accounts th:nth-child(1) { width: 16%; }
     .hw2-accounts th:nth-child(2) { width: 26%; }
     .hw2-accounts th:nth-child(4) { width: 16%; }
@@ -2232,7 +2233,6 @@ body.dark-mode .hw3-over {
     .hw3-fits th:nth-child(1) { width: 22%; }
     .hw3-fits th:nth-child(4) { width: 14%; }
     .hw3-checks th:nth-child(1) { width: 38%; }
-    .hw3-checks th:nth-child(3) { width: 10%; }
     .hw3-summary th:nth-child(1) { width: 16%; }
     .hw3-summary th:nth-child(3),
     .hw3-summary th:nth-child(4) { width: 14%; }
