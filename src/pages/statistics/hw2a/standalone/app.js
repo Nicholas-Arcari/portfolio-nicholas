@@ -2,9 +2,11 @@
 // L'interfaccia del programma scaricabile, in JavaScript puro: niente React,
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
-// stessi calcoli (homework2a.js). La build (build/homework-standalone.js) lo
-// unisce a view.js e texts.js in un unico app.js, uno script classico che si
-// apre anche da file:// con un doppio clic su index.html.
+// stessi calcoli (homework2a.js); i pezzi di pagina e chi costruisce i grafici
+// sono quelli del kit (chartkit/kitPage.js). La build
+// (build/homework-standalone.js) lo unisce a view.js, guides.js e texts.js in
+// un unico app.js, uno script classico che si apre anche da file:// con un
+// doppio clic su index.html.
 //
 // Da file:// i worker non partono: i calcoli lunghi (esplorazione, costo
 // degli attacchi, attacchi sulla chiave) girano qui, a fette di pochi
@@ -14,8 +16,10 @@
 // quello che si scrive nei campi puo' diventare markup.
 import * as hw from '../homework2a.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW2A_TEXTS, originalAssignment } from '../texts.js';
-import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { chartMaker, fill } from '../../chartkit/kitPage.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -116,26 +120,8 @@ function languageModels() {
 }
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi della pagina e i grafici
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => list.filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -150,41 +136,9 @@ const formulas = (content, label = null) => [label && subtitle(label), h('pre', 
 /** A labelled value: the label above, the (long) value below. */
 const value = (label, content, extra = '') => h('div', { class: `value ${extra}`.trim() }, h('span', { class: 'value-label', text: label }), h('code', null, content));
 
-// what the reader hid in the legends, by chart: a region filled anew (a step, a result) keeps it
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
+const { figure, tie } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
-/** The parts of the drawing covered by the hidden items of a legend. */
-const partsOf = (items, hidden) => items.flatMap((item, i) => (hidden.has(i) ? item.parts || [] : []));
-
-/** Hides the cells and rows of a table that belong to hidden parts (data-part), and shows the others. */
-function hideParts(tableEl, parts) {
-  for (const el of tableEl.querySelectorAll('[data-part]')) el.hidden = parts.includes(el.dataset.part);
-}
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework2a.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom (bars by whole groups). onHide(parts) runs when the reader hides
- * or shows a part, for the table tied to the chart, and `keep` (a set,
- * keep(name)) remembers the hidden items when the chart is built again.
- * `reveal` (milliseconds a point) draws a line chart point by point, as
- * the length or the key grows.
- */
-function figure(caption, draw, data, { wide = false, tip = null, items = null, note = null, link = null, onHide = null, keep: kept = null, reveal = 0 } = {}) {
-  return kit.createFigure({ label: caption, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note, link, onHide, keep: kept, wide, animation: reveal ? view.reveal(data, reveal) : null });
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
-
-/** A table: column headers, then rows of cells, each { text | node, class?, head? } (head: a row header, th); `id` for a table tied to a chart (view.LINKED_TABLES); `columns` gives the part of a chart each column belongs to, and a row can have its own `part`: hideParts() hides them with their curve. */
+/** A table: column headers, then rows of cells, each { text | node, class?, head? } (head: a row header, th); `id` for a table tied to a chart (view.LINKED_TABLES); `columns` gives the part of a chart each column belongs to, and a row can have its own `part`: the legend of the chart (tie) hides them with their curve. */
 function table(className, headers, rows, id = null, columns = []) {
   return h(
     'table',
@@ -311,6 +265,7 @@ function inputBlock() {
   });
   controls.key.value = f.keyText;
   controls.message = h('textarea', {
+    'data-control': 'message',
     rows: 3,
     ...PRIVATE_FIELD,
     maxlength: view.MESSAGE_MAX_LENGTH,
@@ -530,6 +485,9 @@ function caesarSection() {
   const C = text.caesarCipher;
   for (const name of ['shiftHelp', 'caesarLive', 'compare', 'propertiesLive', 'propertiesStats']) regions[name] = h('div');
   controls.shift = h('input', {
+    'data-control': 'shift',
+    'data-min': 0,
+    'data-max': 25,
     type: 'text',
     inputmode: 'numeric',
     class: 'shift',
@@ -582,14 +540,14 @@ function updateCaesar() {
   );
   const F = text.fmt;
   const letters = view.letterChart(state.applied.message, F.decimal);
-  const cipherLetters = view.letterChart(c.caesar.cipher, F.decimal);
+  const cipherLetters = view.letterChart(c.caesar.cipher, F.decimal, shift);
   fill(
     regions.propertiesLive,
     h(
       'div',
       { class: 'charts' },
-      figure(P.lettersChart, hw.drawBarChart, letters, { tip: view.tips.letters(letters, text.tips), items: view.legends.letters(text), keep: keep('letters') }),
-      figure(P.cipherChart(shift), hw.drawBarChart, cipherLetters, { tip: view.tips.letters(cipherLetters, text.tips), items: view.legends.cipher(text), keep: keep('cipher') }),
+      figure('properties/letters', P.lettersChart, hw.drawBarChart, letters, { wide: false, tip: view.tips.letters(letters, text.tips), items: view.legends.letters(text) }),
+      figure('properties/cipher', P.cipherChart(shift), hw.drawBarChart, cipherLetters, { wide: false, tip: view.tips.letters(cipherLetters, text.tips), items: view.legends.cipher(text) }),
     ),
   );
   updateAlgorithm();
@@ -619,7 +577,7 @@ function updateProperties() {
   fill(
     regions.propertiesStats,
     h('p', { text: P.sampleIntro(s) }),
-    figure(P.bytesChart(s), hw.drawBarChart, bytes, { wide: true, tip: view.tips.ecBytes(bytes, text.tips), items: view.legends.bytes(text), keep: keep('bytes') }),
+    figure('properties/bytes', P.bytesChart(s), hw.drawBarChart, bytes, { tip: view.tips.ecBytes(bytes, text.tips), items: view.legends.bytes(text) }),
     subtitle(P.tableTitle),
     table('discussion ciphers', [P.cols.text, P.cols.symbols, P.cols.entropy, P.cols.ic], view.cipherRows(s).map((r) => ({
       cells: [{ head: true, text: P.rowNames[r.key] }, { text: F.int(r.symbols) }, { text: P.entropyCell(r.entropy, r.max) }, { text: P.icCell(r.ic, r.uniformIc) }],
@@ -680,7 +638,7 @@ function updateCorpus() {
       class: `is-${c.role}`,
       cells: [{ head: true, text: c.number }, { text: c.title }, { text: F.int(c.letters) }, { text: C.roles[c.role] }],
     }))),
-    figure(C.chart(s), hw.drawBarChart, chart, { wide: true, tip: view.tips.corpus(chart, text.tips), items: view.legends.corpus(text), keep: keep('corpus') }),
+    figure('corpus/letters', C.chart(s), hw.drawBarChart, chart, { tip: view.tips.corpus(chart, text.tips), items: view.legends.corpus(text) }),
     paras(C.facts(s)),
     tests('corpus', s),
     paras(C.modelsIntro),
@@ -704,12 +662,12 @@ function updateAlgorithm() {
   const c = current();
   const shift = state.applied.shift;
   const crack = hw.crackCaesar(c.caesar.cipher, models);
-  const chart = view.posteriorChart(crack, F.decimal);
+  const chart = view.posteriorChart(crack, shift, F.decimal);
   const candidates = view.candidateRows(crack);
   fill(
     regions.algorithmLive,
     check(crack.key === shift, A.live(crack, shift)),
-    figure(A.posteriorChart, hw.drawBarChart, chart, { wide: true, tip: view.tips.posterior(crack, text.tips), link: view.links.candidates(candidates), items: view.legends.posterior(text), keep: keep('posterior') }),
+    figure('algorithm/posterior', A.posteriorChart, hw.drawBarChart, chart, { tip: view.tips.posterior(crack, text.tips), link: view.links.candidates(candidates), items: view.legends.posterior(text) }),
     subtitle(A.candidatesTitle),
     table('discussion candidates', [A.candidateCols.shift, A.candidateCols.perLetter, A.candidateCols.posterior, A.candidateCols.text], candidates.map((r) => ({
       class: r.shift === crack.key ? 'is-current' : null,
@@ -732,11 +690,11 @@ function updateLengths() {
   const lengths = table('compact lengths', [L.cols.length, L.cols.trials, L.cols.rate, L.cols.interval, L.cols.bound], view.lengthRows(s).map((r) => ({
     cells: [{ text: r.length }, { text: F.int(r.trials) }, { text: F.pct(r.rates.unigram) }, { text: `${F.pct(r.interval[0])} - ${F.pct(r.interval[1])}` }, { text: F.pct(r.bound) }],
   })), view.LINKED_TABLES.lengths, [null, null, 'series:0', 'series:0', 'series:1']);
-  hideParts(lengths, partsOf(view.legends.success(text), keep('success')));
+  const legend = tie('lengths/success', view.legends.success(text), lengths);
   fill(
     regions.lengths,
     paras(L.intro(s)),
-    figure(L.chart, hw.drawLineChart, chart, { wide: true, reveal: 200, tip: view.tips.success(s, text.tips), link: view.links.lengths, items: view.legends.success(text), keep: keep('success'), onHide: (parts) => hideParts(lengths, parts) }),
+    figure('lengths/success', L.chart, hw.drawLineChart, chart, { reveal: 200, tip: view.tips.success(s, text.tips), link: view.links.lengths, ...legend }),
     subtitle(L.tableTitle),
     h('div', { class: 'scroll' }, lengths),
     paras(L.explain(s)),
@@ -757,10 +715,10 @@ function updateMethods() {
     part: `series:${hw.METHODS.indexOf(row.method)}`,
     cells: [{ head: true, text: text.methodNames[row.method] }, ...row.levels.map((v) => ({ text: v === null ? M.never : String(v) }))],
   })));
-  hideParts(thresholds, partsOf(view.legends.methods(text), keep('methods')));
+  const legend = tie('methods/success', view.legends.methods(text), thresholds);
   fill(
     regions.methods,
-    figure(M.chart, hw.drawLineChart, chart, { wide: true, reveal: 200, tip: view.tips.methods(s, text.tips), items: view.legends.methods(text), keep: keep('methods'), onHide: (parts) => hideParts(thresholds, parts) }),
+    figure('methods/success', M.chart, hw.drawLineChart, chart, { reveal: 200, tip: view.tips.methods(s, text.tips), ...legend }),
     subtitle(M.tableTitle),
     thresholds,
     paras(M.explain(s)),
@@ -846,11 +804,11 @@ function updateScaling() {
     part: `series:${i}`,
     cells: [{ head: true, text: text.attackNames[m] }, { text: `${F.num(sc.fits[m].slope, 3)} ± ${F.num(sc.fits[m].slopeError, 3)}` }, { text: F.num(sc.fits[m].exponent, 1) }, { text: F.num(sc.fits[m].constant, 2) }],
   })));
-  hideParts(fits, partsOf(view.legends.scaling(text), keep('scaling')));
+  const legend = tie('scaling/cost', view.legends.scaling(text), fits);
   fill(
     regions.scaling,
     paras(C.intro(sc)),
-    figure(C.chart, hw.drawLineChart, chart, { wide: true, reveal: 220, tip: view.tips.scaling(sc, text.tips), items: view.legends.scaling(text), keep: keep('scaling'), onHide: (parts) => hideParts(fits, parts) }),
+    figure('scaling/cost', C.chart, hw.drawLineChart, chart, { reveal: 220, tip: view.tips.scaling(sc, text.tips), ...legend }),
     subtitle(C.fitsTitle),
     fits,
     subtitle(C.extrapolationTitle),

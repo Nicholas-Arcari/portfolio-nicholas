@@ -7,7 +7,8 @@
 //     con se' kitControls { list, params, onChange }
 //   quelli messi uno per uno nella pagina, che portano solo il loro nome
 //     (data-control): un cursore, un elenco, una casella, una fila di
-//     pulsanti, un pulsante solo
+//     pulsanti, un pulsante solo, un campo di testo, un campo con un numero
+//     fra data-min e data-max (che nella scheda diventa un cursore)
 // Il valore dei secondi si legge da loro, e si cambia come farebbe una mano:
 // chi ascolta, React o il programma, non vede la differenza. Una specie nuova
 // e' una voce in piu' in PLAIN, con quattro funzioni.
@@ -20,11 +21,12 @@ const valueOf = (text) => (text !== '' && Number.isFinite(Number(text)) ? Number
 
 // writes in a field the way a hand does: whoever listens to it hears the event (React looks at the native value, too)
 const put = (node, value, event) => {
-  const type = node.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
-  Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(node, String(value));
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, String(value));
   node.dispatchEvent(new Event(event, { bubbles: true }));
 };
-const labelOf = (node) => (node.labels && node.labels[0] ? node.labels[0].textContent.trim() : node.getAttribute('aria-label') || '');
+// the words of a label, without what is written in the field it may hold
+const wordsIn = (label) => [...label.childNodes].filter((child) => child.value === undefined).map((child) => child.textContent).join(' ').trim();
+const labelOf = (node) => (node.labels && node.labels[0] ? wordsIn(node.labels[0]) : node.getAttribute('aria-label') || '');
 const buttonsOf = (node) => [...node.querySelectorAll('button[data-value]')];
 const isPressed = (button) => button.getAttribute('aria-pressed') === 'true';
 
@@ -33,9 +35,24 @@ const isPressed = (button) => button.getAttribute('aria-pressed') === 'true';
  *   is(node)           whether a node is one of them
  *   read(node)         its value now
  *   write(node, value) the value changed as by hand
- *   spec(node)         what kitSpec would say of it: values, options, label
+ *   spec(node)         what kitSpec would say of it: values, options, label; a `kind` here is how the card of a guide shows it, when it is not its own
  */
 const PLAIN = {
+  number: {
+    is: (node) => node.dataset.min !== undefined,
+    read: (node) => Number(node.value),
+    write: (node, value) => put(node, value, 'input'),
+    spec(node) {
+      const [from, to] = [node.dataset.min, node.dataset.max].map(Number);
+      return { kind: 'slider', values: Array.from({ length: to - from + 1 }, (_, i) => from + i), label: (v) => `${labelOf(node)}: ${v}` };
+    },
+  },
+  text: {
+    is: (node) => node.tagName === 'TEXTAREA' || node.type === 'text',
+    read: (node) => node.value,
+    write: (node, value) => put(node, value, 'input'),
+    spec: (node) => ({ label: labelOf(node), most: node.maxLength }),
+  },
   slider: {
     is: (node) => node.type === 'range',
     read: (node) => Number(node.value),

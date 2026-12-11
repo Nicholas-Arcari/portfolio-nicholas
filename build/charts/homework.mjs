@@ -51,11 +51,13 @@ export const HOMEWORK = [
     zip: 'homework2a',
     anchors: ['hw2a-conclusion'],
     charts: 8,
+    guides: true,
     players: 3,
     checks: 11,
     steps: [
       { type: 'box', title: 'i 256 byte', label: 'byte', from: [0.2, 0.3], to: [0.35, 0.8], tip: true },
       { type: 'wheel', title: 'la crescita', label: 'log2|bit' },
+      { type: 'sketch', title: 'quante lettere servono', section: 'hw2a-lengths', chart: 0 },
     ],
   },
   {

@@ -19,6 +19,9 @@ const say = (node, text) => {
 const row = (label, buttons) => el('div', { class: 'kit-answers', role: label ? 'group' : null, 'aria-label': label || null }, buttons);
 const press = (text, onclick) => el('button', { type: 'button', class: 'kit-answer', text, onclick });
 
+// what one writes stays in the browser: no completions, no outside correctors
+const PRIVATE = { autocomplete: 'off', autocorrect: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-gramm': 'false', 'data-lpignore': 'true' };
+
 /**
  * A control of the page inside the card, by kind (kitSpec.js, and the plain
  * ones of kitControls.js): it makes its node and gives, as node.update(now),
@@ -64,6 +67,18 @@ const CONTROLS = {
     node.update = (now) => {
       on = !!now.read()[now.spec.key];
       button.setAttribute('aria-pressed', String(on));
+    };
+    return node;
+  },
+  text({ spec }, turn) {
+    const id = `kit-c${(uid += 1)}`;
+    const label = el('label', { for: id });
+    const field = el('textarea', { ...PRIVATE, id, rows: 2, maxlength: spec.most > 0 ? spec.most : null, oninput: (e) => turn(e.target.value) });
+    const node = el('div', { class: 'kit-move' }, label, field);
+    node.update = (now) => {
+      const text = now.read()[now.spec.key];
+      say(label, now.spec.label);
+      if (field.value !== text) field.value = text;
     };
     return node;
   },

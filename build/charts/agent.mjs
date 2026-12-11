@@ -115,10 +115,16 @@ export function agent() {
   // quanti caratteri regge ogni testo prima che la scheda smetta di leggersi in un colpo d'occhio (quello
   // che viene dopo un passo fatto puo' cominciare con le parole dell'etichetta del grafico)
   const MOST = { question: 62, step: 235, answer: 60, after: 340 };
+  // in un campo di testo si scrive una frase vera, poi una parola, poi una lettera
+  const writeIn = (field, text) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const SENTENCES = ['The bridge is open tonight, bring the map and wait for the signal', 'hello', 'e'];
   // i modi di fare quello che un passo chiede, con eventi che vede solo la pagina
   const TASKS = {
     // un comando dentro la scheda: un cursore si prova ai due capi e poi valore per valore, un elenco e una
-    // fila di pulsanti voce per voce, finche' il passo e' soddisfatto
+    // fila di pulsanti voce per voce, un campo di testo con frasi lunghe e corte, finche' il passo e' soddisfatto
     async move(g) {
       const node = g.querySelector('.kit-task [data-kind]');
       if (!node) return false;
@@ -145,9 +151,10 @@ export function agent() {
       };
       const input = node.querySelector('input');
       const list = node.querySelector('select');
+      const field = node.querySelector('textarea');
       const values = input ? Array.from({ length: Number(input.max) - Number(input.min) + 1 }, (_, i) => Number(input.min) + i) : [];
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      const tries = input
+      const tries = field ? SENTENCES.map((text) => () => writeIn(field, text)) : input
         ? [values[values.length - 1], ...values].map((v) => put(input, 'input', () => set.call(input, String(v))))
         : list
           ? [...list.options].map((o, i) => put(list, 'change', () => {
@@ -275,6 +282,7 @@ export function agent() {
       const g = guideOf(c);
       const ask = g && g.querySelector('.kit-ask');
       if (!ask) return { question: null };
+      const written = [...document.querySelectorAll('textarea[data-control]')].map((field) => [field, field.value]);
       await until(() => drawn(c), 3000);
       const out = { question: ask.textContent.trim(), steps: 0, wrong: [], tasks: [], words: [] };
       const check = (text, what, most) => {
@@ -340,6 +348,10 @@ export function agent() {
           } else out.wrong.push(`passo ${k + 1}: riaperta la scheda la domanda non c'e' piu'`);
           close();
         }
+      }
+      // quello che c'era scritto nella pagina torna com'era: le verifiche ci contano
+      for (const [field, text] of written) {
+        if (field.value !== text) writeIn(field, text);
       }
       return out;
     },

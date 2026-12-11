@@ -20,6 +20,7 @@ import { useHidden } from './legendState';
 import { ChartFigure } from './chartkit/ChartFigure';
 import * as hw from './hw2a/homework2a';
 import * as view from './hw2a/view';
+import { GUIDES } from './hw2a/guides';
 import { HW2A_TEXTS, originalAssignment } from './hw2a/texts';
 import { useJob, useSettled } from './hw2a/useJob';
 
@@ -334,7 +335,7 @@ const Properties = React.memo(function Properties({ message, shift, cipher, stat
   const F = text.fmt;
   const s = stats.value || null;
   const letters = useMemo(() => view.letterChart(message, F.decimal), [message, F]);
-  const cipherLetters = useMemo(() => view.letterChart(cipher, F.decimal), [cipher, F]);
+  const cipherLetters = useMemo(() => view.letterChart(cipher, F.decimal, shift), [cipher, F, shift]);
   const lettersTip = useMemo(() => view.tips.letters(letters, text.tips), [letters, text]);
   const cipherTip = useMemo(() => view.tips.letters(cipherLetters, text.tips), [cipherLetters, text]);
   const bytes = useMemo(() => (s ? view.ecBytesChart(s, F.decimal) : null), [s, F]);
@@ -343,15 +344,15 @@ const Properties = React.memo(function Properties({ message, shift, cipher, stat
     <>
       <Paras list={P.intro} />
       <div className="hw1-charts">
-        <Figure title={P.lettersChart} draw={hw.drawBarChart} data={letters} palette={palette} tip={lettersTip} legend={view.legends.letters(text)} />
-        <Figure title={P.cipherChart(shift)} draw={hw.drawBarChart} data={cipherLetters} palette={palette} tip={cipherTip} legend={view.legends.cipher(text)} />
+        <Figure name="properties/letters" title={P.lettersChart} draw={hw.drawBarChart} data={letters} palette={palette} tip={lettersTip} legend={view.legends.letters(text)} />
+        <Figure name="properties/cipher" title={P.cipherChart(shift)} draw={hw.drawBarChart} data={cipherLetters} palette={palette} tip={cipherTip} legend={view.legends.cipher(text)} />
       </div>
       {!s ? (
         <Pending text={text} result={stats} />
       ) : (
         <>
           <p>{P.sampleIntro(s)}</p>
-          <Figure wide title={P.bytesChart(s)} draw={hw.drawBarChart} data={bytes} palette={palette} tip={bytesTip} legend={view.legends.bytes(text)} />
+          <Figure name="properties/bytes" wide title={P.bytesChart(s)} draw={hw.drawBarChart} data={bytes} palette={palette} tip={bytesTip} legend={view.legends.bytes(text)} />
           <p className="hw1-table-title"><strong>{P.tableTitle}</strong></p>
           <table className="hw1-table hw1-discussion-table hw2a-ciphers">
             <thead>
@@ -409,7 +410,7 @@ const Corpus = React.memo(function Corpus({ stats, text, palette }) {
               ))}
             </tbody>
           </table>
-          <Figure wide title={C.chart(s)} draw={hw.drawBarChart} data={chart} palette={palette} tip={tip} legend={view.legends.corpus(text)} />
+          <Figure name="corpus/letters" wide title={C.chart(s)} draw={hw.drawBarChart} data={chart} palette={palette} tip={tip} legend={view.legends.corpus(text)} />
           <Paras list={C.facts(s)} />
           <Tests group="corpus" s={s} text={text} />
           <Paras list={C.modelsIntro} />
@@ -443,7 +444,7 @@ const Corpus = React.memo(function Corpus({ stats, text, palette }) {
 const Algorithm = React.memo(function Algorithm({ crack, models, shift, stats, text, palette }) {
   const A = text.algorithm;
   const F = text.fmt;
-  const chart = useMemo(() => (crack ? view.posteriorChart(crack, F.decimal) : null), [crack, F]);
+  const chart = useMemo(() => (crack ? view.posteriorChart(crack, shift, F.decimal) : null), [crack, shift, F]);
   const tip = useMemo(() => (crack ? view.tips.posterior(crack, text.tips) : null), [crack, text]);
   const checks = useMemo(() => (crack && models ? view.fitChecks(crack, models) : null), [crack, models]);
   const candidates = useMemo(() => (crack ? view.candidateRows(crack) : null), [crack]);
@@ -458,7 +459,7 @@ const Algorithm = React.memo(function Algorithm({ crack, models, shift, stats, t
       ) : (
         <>
           <Check ok={crack.key === shift}>{A.live(crack, shift)}</Check>
-          <Figure wide title={A.posteriorChart} draw={hw.drawBarChart} data={chart} palette={palette} tip={tip} link={link} legend={view.legends.posterior(text)} />
+          <Figure name="algorithm/posterior" wide title={A.posteriorChart} draw={hw.drawBarChart} data={chart} palette={palette} tip={tip} link={link} legend={view.legends.posterior(text)} />
           <p className="hw1-table-title"><strong>{A.candidatesTitle}</strong></p>
           <table id={view.LINKED_TABLES.candidates} className="hw1-table hw1-discussion-table hw2a-candidates">
             <thead>
@@ -501,7 +502,7 @@ const Lengths = React.memo(function Lengths({ stats, text, palette }) {
   return (
     <>
       <Paras list={L.intro(s)} />
-      <Figure wide title={L.chart} draw={hw.drawLineChart} data={chart} palette={palette} tip={tip} link={view.links.lengths} legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
+      <Figure name="lengths/success" wide title={L.chart} draw={hw.drawLineChart} data={chart} palette={palette} tip={tip} link={view.links.lengths} legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
       <p className="hw1-table-title"><strong>{L.tableTitle}</strong></p>
       <div tabIndex={0} className="hw1-scroll">
         <table id={view.LINKED_TABLES.lengths} className="hw1-table hw1-compact hw2a-lengths">
@@ -558,7 +559,7 @@ const Methods = React.memo(function Methods({ stats, text, palette }) {
         <Pending text={text} result={stats} />
       ) : (
         <>
-          <Figure wide title={M.chart} draw={hw.drawLineChart} data={chart} palette={palette} tip={tip} legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
+          <Figure name="methods/success" wide title={M.chart} draw={hw.drawLineChart} data={chart} palette={palette} tip={tip} legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
           <p className="hw1-table-title"><strong>{M.tableTitle}</strong></p>
           <table className="hw1-table hw1-discussion-table hw2a-thresholds">
             <thead>
@@ -626,6 +627,7 @@ const Scaling = React.memo(function Scaling({ result, text, palette }) {
     <>
       <Paras list={C.intro(sc)} />
       <Figure
+        name="scaling/cost"
         wide
         title={C.chart}
         draw={hw.drawLineChart}
@@ -921,7 +923,7 @@ const Homework2a = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-2a" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-2a" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* 1. TASK: lo schema giocattolo */}
@@ -955,6 +957,7 @@ const Homework2a = () => {
           <label className="hw2-mnemonic hw2a-message">
             {I.messageLabel}
             <textarea
+              data-control="message"
               rows={3}
               {...PRIVATE_FIELD}
               maxLength={view.MESSAGE_MAX_LENGTH}
@@ -1015,6 +1018,9 @@ const Homework2a = () => {
           <label className="hw2a-shift">
             {C.shiftLabel}
             <input
+              data-control="shift"
+              data-min={0}
+              data-max={25}
               type="text"
               inputMode="numeric"
               {...PRIVATE_FIELD}

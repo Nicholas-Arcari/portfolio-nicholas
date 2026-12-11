@@ -10,6 +10,7 @@
 //           | { key, kind: 'choice', options: [[value, name], ...], label }
 //           | { key, kind: 'list', options: [[value, name], ...], label }   la stessa scelta, da un elenco
 //           | { key, kind: 'toggle', label }
+//           | { key, kind: 'text', label, most }   una frase, di al massimo `most` caratteri
 //           | { kind: 'action', label, run(params) -> params }
 // Le etichette sono gia' nella lingua della pagina; il modello tiene solo i
 // parametri, che non dipendono dalla lingua.
@@ -24,10 +25,10 @@ export function sliderIndex(control, params) {
   return best;
 }
 
-/** The parameters after a control is used: a slider gives the index of its value, a choice its value, a toggle true or false, an action nothing. */
+/** The parameters after a control is used: a slider gives the index of its value, a choice or a text its value, a toggle true or false, an action nothing. */
 export function applyControl(control, params, input) {
   if (control.kind === 'slider') return { ...params, [control.key]: control.values[input] };
-  if (control.kind === 'choice' || control.kind === 'list') return { ...params, [control.key]: input };
+  if (['choice', 'list', 'text'].includes(control.kind)) return { ...params, [control.key]: input };
   if (control.kind === 'toggle') return { ...params, [control.key]: !!input };
   if (control.kind === 'action') return control.run(params);
   return params;

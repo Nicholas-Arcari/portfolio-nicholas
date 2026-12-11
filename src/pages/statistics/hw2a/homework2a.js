@@ -1994,12 +1994,24 @@ function barTop({ values, expected = null, max = null }) {
   return max ?? Math.max(1e-9, ...values, ...refs) * 1.1;
 }
 
+/** Which of the bars on screen have their label under them: the first, the middle and the last one or, with `all`, as many as fit without touching, one every so many. */
+function labelsUnder(ctx, texts, barW, all) {
+  const last = texts.length - 1;
+  if (!all) return [...new Set([0, Math.floor(last / 2), last])];
+  const widths = texts.map((text) => ctx.measureText(text).width);
+  const touch = (step) => widths.some((w, i) => i % step === 0 && i + step <= last && (w + widths[i + step]) / 2 + 2 > step * barW);
+  let step = 1;
+  while (touch(step)) step++;
+  return texts.map((_, i) => i).filter((i) => i % step === 0);
+}
+
 /**
  * Bar chart of `values` with an optional dashed reference (`expected`, one
  * value per bar or a single number), labels under the first, the middle
- * and the last bar (or under every bar, with `allLabels`), and the bars of
- * `highlight` in another colour. With more bars than pixels each pixel
- * column shows the largest of its bars, so that no value disappears.
+ * and the last bar (or, with `allLabels`, under every bar, or under one
+ * every few where they would touch), and the bars of `highlight` in another
+ * colour. With more bars than pixels each pixel column shows the largest of
+ * its bars, so that no value disappears.
  */
 export function drawBarChart(canvas, { values, expected = null, labels = null, allLabels = false, highlight = [], max = null, xMin = null, xMax = null, yMin = 0, hidden = [], decimal = '.', width: knownWidth = 0 }, palette = DEFAULT_PALETTE) {
   const pal = { ...DEFAULT_PALETTE, ...palette };
@@ -2057,8 +2069,7 @@ export function drawBarChart(canvas, { values, expected = null, labels = null, a
   if (labels) {
     ctx.textAlign = 'center';
     const barW = w / count;
-    const shown = allLabels && barW >= 9 ? labels.slice(first, last).map((_, i) => i) : [...new Set([0, Math.floor((count - 1) / 2), count - 1])];
-    for (const i of shown) ctx.fillText(labels[first + i], margin.left + (i + 0.5) * barW, margin.top + h + 15);
+    for (const i of labelsUnder(ctx, labels.slice(first, last), barW, allLabels)) ctx.fillText(labels[first + i], margin.left + (i + 0.5) * barW, margin.top + h + 15);
   }
 }
 

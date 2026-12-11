@@ -200,12 +200,13 @@ export function caesarFacts(message, shift) {
 /**
  * The letter counts of a text for a bar chart, with the counts expected
  * from the frequencies of the training chapters (L q) as the dashed
- * reference.
+ * reference; for a Caesar ciphertext, `shift` says by how much.
  */
-export function letterChart(text, decimal = '.') {
+export function letterChart(text, decimal = '.', shift = 0) {
   const counts = hw.letterCounts(hw.letterIndices(text));
   const L = counts.reduce((s, c) => s + c, 0);
-  return { values: counts, expected: hw.trainingFrequencies().map((q) => q * L), labels: UPPER, allLabels: true, decimal };
+  const english = hw.trainingFrequencies();
+  return { values: counts, expected: english.map((q) => q * L), labels: UPPER, allLabels: true, decimal, letters: L, english, shift };
 }
 
 /** The table of section 2.3: entropy and index of coincidence of the plaintext and of the two ciphertexts. */
@@ -222,7 +223,7 @@ export function cipherRows(s) {
 export function ecBytesChart(s, decimal = '.') {
   const counts = s.ciphers.ec.counts;
   const N = counts.reduce((a, b) => a + b, 0);
-  return { values: counts, expected: N / 256, labels: counts.map((_, i) => String(i)), decimal };
+  return { values: counts, expected: N / 256, labels: counts.map((_, i) => String(i)), decimal, total: N, pValue: s.ciphers.ec.uniform.pValue };
 }
 
 // ---------------------------------------------------------------------------
@@ -259,14 +260,17 @@ export function candidateRows(crack, limit = 5) {
     .slice(0, limit);
 }
 
-/** The posterior of the 26 shifts, with the best one in another colour. */
-export const posteriorChart = (crack, decimal = '.') => ({
+/** The posterior of the 26 shifts, with the best one in another colour; `shift` is the one used. */
+export const posteriorChart = (crack, shift, decimal = '.') => ({
   values: crack.posterior,
   labels: Array.from({ length: 26 }, (_, s) => String(s)),
   allLabels: true,
   highlight: crack.key === null ? [] : [crack.key],
   max: 1,
   decimal,
+  letters: crack.letters,
+  key: crack.key,
+  shift,
 });
 
 /** The check of the live attack: the letters decrypted with the best shift, and with the second best, against the English frequencies. */
@@ -399,6 +403,7 @@ export function scalingChart(sc, decimal = '.') {
     xTicks: [8, 16, 24, 32],
     yFormat: (v) => String(v),
     decimal,
+    fits: sc.fits,
   };
 }
 
