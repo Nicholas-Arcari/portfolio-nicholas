@@ -1199,6 +1199,7 @@ function streamRepeats({ benign = SUPER_DEFAULT.benign, attack = SUPER_DEFAULT.a
   const z = (share - expected) / Math.sqrt((expected * (1 - expected)) / R);
   return {
     R,
+    p,
     merged,
     mergedFit: poissonFitTest(merged, (benign + attack) * T),
     mergedRejections,
@@ -4430,8 +4431,9 @@ function attachPointsEditor(canvas, options = {}) {
   const step = (lo, hi) => 10 ** (Math.floor(Math.log10(hi - lo)) - 2);
   const round = (v, s) => Number((Math.round(v / s) * s).toPrecision(12));
 
-  const planeData = (view) => {
-    const base = { ...axes, xName: labels.xName, yName: labels.yName, hidden, decimal, points: [{ xs, ys, part: 'points', size: 5.5, alpha: 0.85 }] };
+  // `off`: parts left out besides those the legend hides, when the kit draws one part apart from the others
+  const planeData = (view, off = []) => {
+    const base = { ...axes, xName: labels.xName, yName: labels.yName, hidden: off.length ? [...hidden, ...off] : hidden, decimal, points: [{ xs, ys, part: 'points', size: 5.5, alpha: 0.85 }] };
     const ok = xs.length >= 3 && Math.min(...xs) !== Math.max(...xs) && Math.min(...ys) !== Math.max(...ys);
     if (ok) {
       const line = fits.includes('line') ? polyFit(xs, ys, 1) : null;
@@ -4457,12 +4459,12 @@ function attachPointsEditor(canvas, options = {}) {
       valueY: (Y) => data.y0 + (1 - (Y - L.margin.top) / L.h) * (data.y1 - data.y0),
     };
   };
-  const paint = (target, view, known) => {
+  const paint = (target, view, known, pal = palette, off = [], bare = false) => {
     shown = view;
     if (known) width = known;
     const G = geometry(view, known);
-    drawPlane(target, { ...G.data, width: known || 0 }, palette);
-    if (focused && selected < xs.length) {
+    drawPlane(target, { ...(off.length ? planeData(view, off) : G.data), ...(bare ? { xName: null, yName: null } : {}), width: known || 0 }, pal);
+    if (focused && selected < xs.length && !off.includes('points')) {
       const ctx = target.getContext('2d');
       ctx.save();
       ctx.beginPath();
@@ -4647,7 +4649,9 @@ function attachPointsEditor(canvas, options = {}) {
     },
     redraw: () => render(),
     // a source of the kit (chartkit/kitSource.js)
-    draw: (target, view, known) => paint(target, view, known),
+    kind: 'plane',
+    data: () => planeData(null),
+    draw: (target, view, known, pal, off, bare) => paint(target, view, known, pal && { ...DEFAULT_PALETTE, ...pal }, off, bare),
     frame: (view, known) => chartFrame(drawPlane, planeData(view), known),
     height: (known) => planeLayout(axes, known).height,
     locate(x, y, view, known) {
@@ -4753,7 +4757,8 @@ function attachHandlesEditor(canvas, options) {
   };
 
   const widthOf = (known) => known || width || canvas.clientWidth || 480;
-  const planeData = (view, known) => withView(drawPlane, { ...scene(state(), widthOf(known)), hidden, decimal }, view);
+  // `off`: parts left out besides those the legend hides, when the kit draws one part apart from the others
+  const planeData = (view, known, off = []) => withView(drawPlane, { ...scene(state(), widthOf(known)), hidden: off.length ? [...hidden, ...off] : hidden, decimal }, view);
   const geometry = (view = shown, known = width) => {
     const w = widthOf(known);
     const data = planeData(view, w);
@@ -4766,13 +4771,13 @@ function attachHandlesEditor(canvas, options) {
       pixel: (data.x1 - data.x0) / L.w,
     };
   };
-  const paint = (target, view, known) => {
+  const paint = (target, view, known, pal = palette, off = [], bare = false) => {
     shown = view;
     if (known) width = known;
     const G = geometry(view, known);
-    drawPlane(target, { ...G.data, width: known || 0 }, palette);
+    drawPlane(target, { ...(off.length ? planeData(view, widthOf(known), off) : G.data), ...(bare ? { xName: null, yName: null } : {}), width: known || 0 }, pal);
     const id = ids[selected];
-    if (focused && visibleHandle(id)) {
+    if (focused && visibleHandle(id) && !off.includes(parts[id])) {
       const ctx = target.getContext('2d');
       ctx.save();
       ctx.beginPath();
@@ -4948,7 +4953,9 @@ function attachHandlesEditor(canvas, options) {
     },
     redraw: () => render(),
     // a source of the kit (chartkit/kitSource.js)
-    draw: (target, view, known) => paint(target, view, known),
+    kind: 'plane',
+    data: () => planeData(null, width),
+    draw: (target, view, known, pal, off, bare) => paint(target, view, known, pal && { ...DEFAULT_PALETTE, ...pal }, off, bare),
     frame: (view, known) => chartFrame(drawPlane, planeData(view, known), known),
     height: (known) => planeLayout(planeData(null, known), known).height,
     locate(x, y, view, known) {

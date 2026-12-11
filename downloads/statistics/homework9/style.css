@@ -1778,9 +1778,30 @@ canvas.editor:focus-visible {
   accent-color: var(--slider, var(--accent, #d52349));
 }
 
+/* e un elenco: il template gli toglie la freccia e gli da' un bordo nero (nel tema scuro del sito lo sfondo lo mette lui) */
+.kit-guide .kit-move select {
+  all: revert;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.3em;
+  padding: 0.25em 0.5em;
+  border: 1px solid var(--kit-line);
+  border-radius: 5px;
+  background: var(--bg, #ffffff);
+  color: inherit;
+  font: inherit;
+  font-size: 0.88em;
+}
+
+.kit-guide .kit-move select:focus-visible {
+  outline: 2px solid var(--kit-accent);
+  outline-offset: 2px;
+}
+
 /* con un dito i pulsanti sono piu' alti */
 @media (pointer: coarse) {
-  .kit-guide button {
+  .kit-guide button,
+  .kit-guide .kit-move select {
     min-height: 40px;
   }
 }

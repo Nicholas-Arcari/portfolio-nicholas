@@ -2306,6 +2306,7 @@ var kitSpec$ = (function () {
 //
 //   control = { key, kind: 'slider', values: [...], label(value) }
 //           | { key, kind: 'choice', options: [[value, name], ...], label }
+//           | { key, kind: 'list', options: [[value, name], ...], label }   la stessa scelta, da un elenco
 //           | { key, kind: 'toggle', label }
 //           | { kind: 'action', label, run(params) -> params }
 // Le etichette sono gia' nella lingua della pagina; il modello tiene solo i
@@ -2324,7 +2325,7 @@ function sliderIndex(control, params) {
 /** The parameters after a control is used: a slider gives the index of its value, a choice its value, a toggle true or false, an action nothing. */
 function applyControl(control, params, input) {
   if (control.kind === 'slider') return { ...params, [control.key]: control.values[input] };
-  if (control.kind === 'choice') return { ...params, [control.key]: input };
+  if (control.kind === 'choice' || control.kind === 'list') return { ...params, [control.key]: input };
   if (control.kind === 'toggle') return { ...params, [control.key]: !!input };
   if (control.kind === 'action') return control.run(params);
   return params;
@@ -2547,6 +2548,121 @@ const kitLabels = (lang) => KIT_LABELS[lang] || KIT_LABELS.en;
 return { KIT_LABELS, kitLabels };
 })();
 
+var kitNumbers$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitNumbers.js
+// I numeri nelle parole delle guide, scritti allo stesso modo in ogni
+// homework: virgola e punto seguono la lingua, e quello che per uno statistico
+// e' una probabilita' qui diventa "5 volte su 100" o "1 volta su 2.000".
+
+const missing = (v) => v === null || v === undefined || Number.isNaN(v);
+
+function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
+  const local = (s) => s.replace('.', decimal);
+  const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, thousands);
+  /** With a fixed number of digits after the decimal point. */
+  const num = (v, digits = 0) => {
+    if (missing(v)) return na;
+    if (!Number.isFinite(v)) return v > 0 ? '∞' : '-∞';
+    const [whole, part] = Math.abs(v).toFixed(digits).split('.');
+    const negative = v < 0 && Math.abs(v) >= 0.5 * 10 ** -digits;
+    return `${negative ? '-' : ''}${group(whole)}${part ? `${decimal}${part}` : ''}`;
+  };
+  /** With so many significant digits, for numbers whose size is not known in advance. */
+  const sig = (v, digits = 3) => {
+    if (missing(v) || !Number.isFinite(v)) return num(v);
+    if (v === 0) return '0';
+    const e = Math.floor(Math.log10(Math.abs(v)) + 1e-12);
+    if (e >= -4 && e < 9) return num(v, Math.min(12, Math.max(0, digits - 1 - e)));
+    return `${num(v / 10 ** e, digits - 1)} ${times} 10^${e}`;
+  };
+  /** As it is, without digits that say nothing. */
+  const plain = (v) => (missing(v) || !Number.isFinite(v) ? num(v) : local(String(Number(v.toPrecision(12)))));
+  /** A share as a number out of 100, which needs no article before it. */
+  const hundred = (v) => {
+    if (missing(v)) return na;
+    if (v !== 0 && Math.abs(v) < 0.001) return sig(100 * v, 2);
+    return plain(Number((100 * v).toFixed(Math.abs(v) < 0.0995 ? 1 : 0)));
+  };
+  return Object.freeze({
+    int: (v) => num(v, 0),
+    num,
+    sig,
+    sig3: (v) => sig(v, 3),
+    plain,
+    hundred,
+    /** How many times as much: "1.4", "6", "25". */
+    fold: (v) => plain(Number(v.toFixed(v < 10 ? 1 : 0))),
+    /** How often something happens: "5 times out of 100", "1 time in 2,000", "almost never". */
+    often: (p) => {
+      if (p >= 0.995) return always;
+      if (p >= 0.0195) return outOf(hundred(p));
+      return p >= 1e-6 ? one(num(Number((1 / p).toPrecision(2)))) : never;
+    },
+  });
+}
+
+const NUMBERS = Object.freeze({
+  it: numbers({ decimal: ',', thousands: '.', na: 'n/d', times: '×', outOf: (n) => `${n} volte su 100`, one: (n) => `1 volta su ${n}`, always: 'quasi sempre', never: 'quasi mai' }),
+  en: numbers({ decimal: '.', thousands: ',', na: 'n/a', times: '×', outOf: (n) => `${n} times out of 100`, one: (n) => `1 time in ${n}`, always: 'almost always', never: 'almost never' }),
+});
+
+/** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, hundred, fold, often. */
+const numbersIn = (lang) => NUMBERS[lang === 'it' ? 'it' : 'en'];
+
+return { numbersIn };
+})();
+
+var kitGlue$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitGlue.js
+// Le formule corte dentro una frase restano su una riga sola. La usano le
+// parole delle guide (kitSteps.js), i blocchi dell'Homework #10 (hw10/view.js),
+// quindi la pagina e il programma scaricabile, e la sua pagina di teoria
+// (theory/Theory10.jsx).
+
+const FIRM_SPACE = String.fromCharCode(160);
+// after a hyphen, a bar or a slash a line may break even before a firm space: this joiner, which takes no room, says no
+const JOINER = String.fromCharCode(0x2060);
+const LONGEST = 26;
+const A_WORD = /[A-Za-zÀ-ÿ]{3}/;
+const A_NAME = /\b(exp|max|min|Var|Cov|Bin)\b/g;
+const inWords = (piece) => A_WORD.test(piece.replace(A_NAME, ''));
+const A_SIGN = /^[=≥≤<>≈~→·×+-]$/;
+const A_FORMULA = /[()^=|_√∞²Α-ω]/;
+const A_JOINT = new RegExp(`([-|/])(?!${JOINER})`, 'g');
+
+/**
+ * A text whose short formulas stay on one line: the spaces of a parenthesis
+ * without words, as in N(0, 1), and those around a sign, as in μ - σ²/2 or
+ * 3.1 × 10^-5, become spaces that do not break, like the one between a
+ * number and its error, 0.002 (0.001); the hyphens, the bars and the slashes
+ * of a formula, as in |x|/e^(-θt), do not break it either. Never more than
+ * `LONGEST` characters in a row, so that a phone can still break a long one.
+ */
+function glue(text) {
+  const words = text
+    .replace(/\((?:[^()]|\([^()]*\)){1,24}\)/g, (m) => (inWords(m) ? m : m.replace(/([-|/]) /g, `$1${JOINER}${FIRM_SPACE}`).replaceAll(' ', FIRM_SPACE)))
+    .replace(/(\d%?) (?=\(-?\d)/g, `$1${FIRM_SPACE}`)
+    .replace(/\bE (?=[SUXYZ]\b|[ez]\^)|\bb (?=b\b)/g, (m) => m.replace(' ', FIRM_SPACE))
+    .split(' ')
+    .map((w) => (w.length > 1 && A_FORMULA.test(w) && !inWords(w) ? w.replace(A_JOINT, `$1${JOINER}`) : w));
+  let out = words[0];
+  let run = out.length;
+  for (let i = 1; i < words.length; i++) {
+    const firm = (A_SIGN.test(words[i]) || A_SIGN.test(words[i - 1])) && run + 1 + words[i].length <= LONGEST;
+    if (firm && /[-|/]$/.test(out)) out += JOINER;
+    out += (firm ? FIRM_SPACE : ' ') + words[i];
+    run = firm ? run + 1 + words[i].length : words[i].length;
+  }
+  return out;
+}
+
+return { glue };
+})();
+
 var kitSteps$ = (function () {
 'use strict';
 
@@ -2560,8 +2676,11 @@ var kitSteps$ = (function () {
 // Ogni testo e' [italiano, inglese], oppure una funzione (c) => [italiano,
 // inglese] quando contiene numeri: c e' { data, params, F, lang }, i dati del
 // grafico com'e' adesso, i parametri dei comandi della sezione, e le
-// funzioni che scrivono i numeri. I numeri quindi non si scrivono mai a mano,
-// e seguono i comandi. Vale anche per le parti da accendere e per i segni.
+// funzioni che scrivono i numeri (kitNumbers.js). I numeri quindi non si
+// scrivono mai a mano, e seguono i comandi. Vale anche per le parti da
+// accendere e per i segni. Quello che si legge spesso da un grafico e' in
+// kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
+const { glue } = kitGlue$;
 
 /** A guide: the question the chart answers, and the steps. */
 const guide = (ask, ...steps) => Object.freeze({ ask, steps: Object.freeze(steps.flat().filter(Boolean)) });
@@ -2600,10 +2719,10 @@ const so = (text, more = {}) => tell(text, { so: true, ...more });
 /**
  * A place to find on the chart with the pointer or with a finger: 'max',
  * 'min', 'first', 'last' of a part (its family knows where), or a function
- * (c) => { x, y } or { index }. Once found, the label under the pointer goes in
- * the card, followed by `after`.
+ * (c) => { x, y } or { index }. Once found, what the label of the chart says
+ * there goes in the card, followed by `after`; with `quiet` only `after` does.
  */
-const find = (goal, { part = null, text = null, after = null, ...more } = {}) => ({ kind: 'find', goal, part, text, after, ...more });
+const find = (goal, { part = null, text = null, after = null, quiet = false, ...more } = {}) => ({ kind: 'find', goal, part, text, after, quiet, ...more });
 
 /** A question with a few answers, [text, whether it is right, why]; `hide`, the parts of the chart that would give it away. */
 const pick = (text, answers, { hide = null, after = null, ...more } = {}) => ({ kind: 'pick', text, answers, hide, after, ...more });
@@ -2615,23 +2734,312 @@ const sketch = (part, text, { given = 0, after = null, ...more } = {}) => ({ kin
  * Something to change: the control `key` of the section, which the card shows
  * too; `handle` is the line of the chart that does the same when dragged, and
  * beats meanwhile. Both may be functions of c. The step is done when
- * until(params, c) is true. Without a key the reader moves something on the
- * chart itself or presses a button of the page.
+ * until(params, c, start) is true, start being the parameters as they were
+ * when the step began. Without a key the reader moves something on the chart
+ * itself or presses a button of the page.
  */
 const move = (key, until, text, { handle = null, after = null, ...more } = {}) => ({ kind: 'move', key, until, text, handle, after, ...more });
 
 /** The animation of the chart, to start and watch to its end. */
 const watch = (text, { after = null, ...more } = {}) => ({ kind: 'watch', text, after, ...more });
 
-/** A text of a guide in the language of the page; null stays null. F.finish, if the homework has one, gives the words their last touch. */
+/** The end of a `move` step: the control is no longer where it was. */
+const moved = (key) => (params, c, start) => params[key] !== start[key];
+
+/** A text of a guide in the language of the page, with its short formulas on one line; null stays null. */
 function inWords(text, c) {
   const said = typeof text === 'function' ? text(c) : text;
   if (said === null || said === undefined) return null;
-  const words = Array.isArray(said) ? said[c.lang === 'it' ? 0 : 1] : String(said);
-  return c.F && c.F.finish ? c.F.finish(words) : words;
+  return glue(Array.isArray(said) ? said[c.lang === 'it' ? 0 : 1] : String(said));
 }
 
-return { guide, axis, point, here, level, span, strip, gap, tell, look, light, so, find, pick, sketch, move, watch, inWords };
+return { guide, axis, point, here, level, span, strip, gap, tell, look, light, so, find, pick, sketch, move, watch, moved, inWords };
+})();
+
+var kitRead$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitRead.js
+// Che cosa le guide leggono da un grafico, per scrivere numeri che seguono i
+// comandi: l'ultimo valore di una riga, la cima di un istogramma, la distanza
+// fra due scale, quanto una retta spiega una nuvola di punti. Ogni funzione
+// prende il contesto del passo, c = { data, params, F, lang }, e guarda solo
+// i dati del grafico com'e' disegnato adesso.
+
+const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+
+// ---- le righe
+
+/** The values of the line i. */
+const valuesOf = (c, i) => c.data.series[i].values;
+/** The last number of a list that may have gaps. */
+const last = (list) => list.reduce((found, v) => (finite(v) ? v : found), null);
+/** The value of the line i where the axis is worth x. */
+const valueAt = (c, i, x) => valuesOf(c, i)[c.data.x.indexOf(x)];
+/** The place on the axis where x is, or the nearest one. */
+const placeAt = (c, x) => c.data.x.reduce((best, v, i) => (Math.abs(v - x) < Math.abs(c.data.x[best] - x) ? i : best), 0);
+/** The first place from which a condition on the value of the line i holds, or -1. */
+const firstWhere = (c, i, holds) => valuesOf(c, i).findIndex((v) => finite(v) && holds(v));
+/** How many times a path passes from one side to the other of a height. */
+const crossings = (list, y) => list.reduce((n, v, i) => n + (i > 0 && (v > y) !== (list[i - 1] > y) ? 1 : 0), 0);
+
+// ---- gli istogrammi
+
+/** The middle of a bar. */
+const middleOf = (bar) => (bar.from + bar.to) / 2;
+/** The highest bar of a histogram. */
+const highest = (c) => c.data.bars.reduce((a, b) => (b.value > a.value ? b : a));
+/** The mean of what the bars of a histogram hold. */
+const meanOf = (c) => {
+  const total = c.data.bars.reduce((s, b) => s + b.count, 0);
+  return total ? c.data.bars.reduce((s, b) => s + b.count * middleOf(b), 0) / total : 0;
+};
+/** The height at x of a curve given by its points [x, y]. */
+function heightAt(points, x) {
+  const k = points.findIndex((p) => p[0] >= x);
+  if (k <= 0) return points[k < 0 ? points.length - 1 : 0][1];
+  const [[x0, y0], [x1, y1]] = [points[k - 1], points[k]];
+  return x1 > x0 ? y0 + ((x - x0) / (x1 - x0)) * (y1 - y0) : y1;
+}
+
+// ---- i piani
+
+const LAYERS = ['points', 'curves', 'lines', 'segments', 'polygons', 'arrows', 'markers', 'cells'];
+/** The first layer of a plane with the name `part`; `kind` says of which sort. */
+const layerOf = (c, part, kind = null) => {
+  for (const name of kind ? [kind] : LAYERS) {
+    const found = (c.data[name] || []).find((layer) => layer.part === part);
+    if (found) return found;
+  }
+  return null;
+};
+/** How many arrivals, people or connections a cloud of points stands for. */
+const sizeOf = (layer) => (layer.weights ? Array.from(layer.weights).reduce((s, w) => s + w, 0) : layer.xs.length);
+/** The height at x of a line or of a curve of a plane. */
+const followed = (layer) => (layer.points ? (x) => heightAt(layer.points, x) : (x) => layer.a + layer.b * x);
+/** How much of the differences between the heights of some points a line or a curve accounts for: 0 nothing, 1 everything. */
+function explainedBy(cloud, layer) {
+  const at = followed(layer);
+  const n = sizeOf(cloud);
+  const w = (i) => (cloud.weights ? cloud.weights[i] : 1);
+  const ys = Array.from(cloud.ys);
+  const mean = ys.reduce((s, y, i) => s + w(i) * y, 0) / n;
+  const left = ys.reduce((s, y, i) => s + w(i) * (y - at(cloud.xs[i])) ** 2, 0);
+  const all = ys.reduce((s, y, i) => s + w(i) * (y - mean) ** 2, 0);
+  return all > 0 ? Math.max(0, 1 - left / all) : 0;
+}
+/** The point of a cloud that lies furthest to the right and is still inside the chart. */
+const lastInside = (c, part = 'points') => {
+  const cloud = layerOf(c, part, 'points');
+  let best = null;
+  for (let i = 0; i < cloud.xs.length; i++) {
+    const [x, y] = [cloud.xs[i], cloud.ys[i]];
+    if (x <= c.data.x1 && y <= c.data.y1 && (!best || x > best.x)) best = { x, y };
+  }
+  return best;
+};
+
+return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, heightAt, layerOf, sizeOf, followed, explainedBy, lastInside };
+})();
+
+var kitRecipes$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitRecipes.js
+// Le guide dei grafici che tornano in un homework dopo l'altro. Come si legge
+// un grafico di quella specie si spiega sempre con le stesse parole; chi
+// scrive la guida ci mette la domanda, che cosa sono i dati e la risposta. Una
+// ricetta restituisce una guida come quelle scritte a mano (kitSteps.js).
+const { lastInside, layerOf, sizeOf } = kitRead$;
+const { find, guide, light, look, so } = kitSteps$;
+
+const on = (v, c) => (typeof v === 'function' ? v(c) : v);
+/** Some sentences one after the other, in both languages; one that is null is left out. */
+const join = (...texts) => (c) => [0, 1].map((i) => texts.map((t) => on(t, c)).filter(Boolean).map((t) => t[i]).join(' '));
+
+// ---------------------------------------------------------------------------
+// Parole che tornano
+// ---------------------------------------------------------------------------
+
+/** The bars of a histogram. */
+const TALLER = ['Più è alta, più sono.', 'The taller, the more there are.'];
+const HIGHEST_BAR = ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'];
+/** A logarithmic scale from the bottom up. */
+const POWERS = ['Ogni riga della griglia vale 10 volte quella sotto.', 'Every line of the grid is worth 10 times the one below.'];
+/** A time axis. */
+const THE_TIME = ['il tempo che passa', 'time goes by'];
+
+/** How often chance alone gives at least as much, from a p-value. */
+const byChance = (p, F) => [`Il caso, da solo, fa almeno così tanto ${F.often(p)}.`, `Chance alone does at least this much ${F.often(p)}.`];
+
+// ---------------------------------------------------------------------------
+// La funzione di distribuzione empirica contro quella di una legge
+// ---------------------------------------------------------------------------
+
+/** The largest gap between the staircase and the curve of an empirical distribution function, from the segment drawn there: its place, how large it is and over how many values. */
+function largestGap(c) {
+  const [x, y, , other] = layerOf(c, 'ks', 'segments').list;
+  return { x, y, D: Math.abs(y - other), n: sizeOf(layerOf(c, 'ecdf', 'points')) };
+}
+
+/**
+ * The staircase of the data against the curve of a law, and the place where
+ * they are furthest apart. `what`: the values that are lined up; `x`: the
+ * axis; `law`: what the curve is; `test(gap)`: its p-value, when the law is
+ * known in advance; `answer(c, gap)`: the answer.
+ */
+const staircase = ({ ask, what, x, law = ['La linea liscia è quella che la formula prevede, senza guardare i dati.', 'The smooth line is what the formula predicts, without looking at the data.'], test = null, steps = [], answer }) =>
+  guide(
+    ask,
+    look(join(what, ['Andando verso destra, la scala sale di un gradino a ogni dato che incontra: parte da zero, e alla fine li ha contati tutti.', 'Going right, the staircase goes up a step at each one: at the start it has counted none, at the end all of them.']), { x, y: ['quanti ne ha già contati', 'how many it has counted'] }),
+    light('cdf', law),
+    find((c) => largestGap(c), {
+      quiet: true,
+      text: ['Dove sono più lontane le due linee? C\'è un pallino: passateci sopra, o toccatelo.', 'Where are the two lines furthest apart? A dot marks it: move over it, or tap it.'],
+      after: (c) => {
+        const g = largestGap(c);
+        const most = [`Al massimo differiscono di ${c.F.hundred(g.D)} su 100.`, `At most they differ by ${c.F.hundred(g.D)} out of 100.`];
+        return test ? join(most, byChance(test(g, c), c.F))(c) : most;
+      },
+    }),
+    ...steps,
+    so((c) => answer(c, largestGap(c))),
+  );
+
+// ---------------------------------------------------------------------------
+// Il grafico dei quantili
+// ---------------------------------------------------------------------------
+
+/**
+ * Each value against what a law expects of it. `what`: what a point is;
+ * `last(c, { x, y })`: the words for the last point on the right, expected x
+ * and measured y; `answer`.
+ */
+const quantiles = ({ ask, what, x = ['quanto doveva essere', 'what it should be'], y = ['quanto è stato', 'what it was'], last, answer }) =>
+  guide(
+    ask,
+    look(join(what, ['A destra quanto doveva essere secondo la formula, in alto quanto è stato davvero.', 'To the right, what it should be according to the formula; upwards, what it really was.']), { x, y }),
+    light('diagonal', ['Sulla linea tratteggiata le due cose sono uguali. Sopra, il valore vero è più grande del previsto; sotto, più piccolo.', 'On the dashed line the two are equal. Above it the true value is larger than expected; below it, smaller.']),
+    find((c) => lastInside(c), {
+      part: 'points',
+      quiet: true,
+      text: ['Trovate l\'ultimo punto a destra: passateci sopra, o toccatelo.', 'Find the last point on the right: move over it, or tap it.'],
+      after: (c) => last(c, lastInside(c)),
+    }),
+    so(answer),
+  );
+
+return { join, TALLER, HIGHEST_BAR, POWERS, THE_TIME, byChance, largestGap, staircase, quantiles };
+})();
+
+var kitControls$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitControls.js
+// I comandi della pagina come li vede la guida di un grafico (kitGuide.js): un
+// passo dice "aumentate n", e la guida deve trovare quel cursore, leggerne il
+// valore e saperlo muovere. I comandi sono di due specie, e da fuori si usano
+// allo stesso modo:
+//   quelli di una sezione con un modello (kitSpec.js): il loro riquadro porta
+//     con se' kitControls { list, params, onChange }
+//   quelli messi uno per uno nella pagina, che portano solo il loro nome
+//     (data-control): un cursore, un elenco, una casella, una fila di
+//     pulsanti, un pulsante solo
+// Il valore dei secondi si legge da loro, e si cambia come farebbe una mano:
+// chi ascolta, React o il programma, non vede la differenza. Una specie nuova
+// e' una voce in piu' in PLAIN, con quattro funzioni.
+
+/** The name of a control, from its id without the prefix of the homework: 'hw9-lambda' is 'lambda'. */
+const controlName = (id) => (id ? id.replace(/^hw\d+a?-/, '') : null);
+
+/** A value written in the page: a number when it is one. */
+const valueOf = (text) => (text !== '' && Number.isFinite(Number(text)) ? Number(text) : text);
+
+// writes in a field the way a hand does: whoever listens to it hears the event (React looks at the native value, too)
+const put = (node, value, event) => {
+  const type = node.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(node, String(value));
+  node.dispatchEvent(new Event(event, { bubbles: true }));
+};
+const labelOf = (node) => (node.labels && node.labels[0] ? node.labels[0].textContent.trim() : node.getAttribute('aria-label') || '');
+const buttonsOf = (node) => [...node.querySelectorAll('button[data-value]')];
+const isPressed = (button) => button.getAttribute('aria-pressed') === 'true';
+
+/**
+ * The kinds of plain controls, each with:
+ *   is(node)           whether a node is one of them
+ *   read(node)         its value now
+ *   write(node, value) the value changed as by hand
+ *   spec(node)         what kitSpec would say of it: values, options, label
+ */
+const PLAIN = {
+  slider: {
+    is: (node) => node.type === 'range',
+    read: (node) => Number(node.value),
+    write: (node, value) => put(node, value, 'input'),
+    spec: (node) => ({ values: Array.from({ length: Number(node.max) - Number(node.min) + 1 }, (_, i) => Number(node.min) + i), label: () => labelOf(node) }),
+  },
+  list: {
+    is: (node) => node.tagName === 'SELECT',
+    read: (node) => valueOf(node.value),
+    write: (node, value) => put(node, value, 'change'),
+    spec: (node) => ({ options: [...node.options].map((o) => [valueOf(o.value), o.textContent]), label: labelOf(node) }),
+  },
+  toggle: {
+    is: (node) => node.type === 'checkbox',
+    read: (node) => node.checked,
+    write: (node, value) => node.checked !== value && node.click(),
+    spec: (node) => ({ label: labelOf(node) }),
+  },
+  action: {
+    is: (node) => node.tagName === 'BUTTON',
+    read: isPressed,
+    write: (node) => node.click(),
+    spec: (node) => ({ label: node.textContent, run: (params) => params }),
+  },
+  choice: {
+    is: (node) => buttonsOf(node).length > 0,
+    read: (node) => buttonsOf(node).filter(isPressed).map((b) => valueOf(b.dataset.value))[0],
+    write: (node, value) => buttonsOf(node).filter((b) => valueOf(b.dataset.value) === value).forEach((b) => b.click()),
+    spec: (node) => ({ options: buttonsOf(node).map((b) => [valueOf(b.dataset.value), b.textContent]), label: node.getAttribute('aria-label') }),
+  },
+};
+const kindOf = (node) => Object.keys(PLAIN).find((kind) => PLAIN[kind].is(node));
+
+// the nearest of some nodes before the chart, or else the first
+const nearest = (nodes, host) => {
+  const before = nodes.filter((node) => node.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING);
+  return before[before.length - 1] || nodes[0] || null;
+};
+const has = (box, key) => box.kitControls.list.some((control) => control.key === key);
+const boxes = (key) => [...document.querySelectorAll('.kit-controls')].filter((box) => box.kitControls && (!key || has(box, key)));
+const plain = (key = null) => [...document.querySelectorAll(key ? `[data-control="${key}"]` : '[data-control]')];
+
+/**
+ * The control `key` of the page, the nearest before the node `host`: { spec
+ * (as in kitSpec.js), read() -> params, change(params) }, or null. It is
+ * looked up at every use, because the page may have made it anew.
+ */
+function controlNear(host, key) {
+  const node = nearest([...boxes(key), ...plain(key)], host);
+  if (!node) return null;
+  if (node.kitControls) return { spec: node.kitControls.list.find((control) => control.key === key), read: () => node.kitControls.params, change: (next) => node.kitControls.onChange(next) };
+  const kind = kindOf(node);
+  return kind ? { spec: { kind, key, ...PLAIN[kind].spec(node) }, read: () => ({ [key]: PLAIN[kind].read(node) }), change: (next) => PLAIN[kind].write(node, next[key]) } : null;
+}
+
+/** The values of the controls around `host`, by name: the plain ones, and those of the nearest section with a model (the one that has `key`, if given). */
+function paramsNear(host, key = null) {
+  const params = {};
+  for (const node of plain()) {
+    const kind = kindOf(node);
+    if (kind) params[node.dataset.control] = PLAIN[kind].read(node);
+  }
+  const box = nearest(boxes(key), host) || nearest(boxes(), host);
+  return box ? { ...params, ...box.kitControls.params } : params;
+}
+
+return { controlName, controlNear, paramsNear };
 })();
 
 var kitCard$ = (function () {
@@ -2654,34 +3062,68 @@ const say = (node, text) => {
   node.hidden = !next;
 };
 
-/** One control of the section (kitSpec) inside the card: it moves the parameters of the section, like the one above the charts. */
-function controlNode({ spec, read, change }) {
-  const turn = (value) => change(applyControl(spec, read(), value));
-  if (spec.kind === 'slider') {
+// a row of buttons, the pressed one being the value now
+const row = (label, buttons) => el('div', { class: 'kit-answers', role: label ? 'group' : null, 'aria-label': label || null }, buttons);
+const press = (text, onclick) => el('button', { type: 'button', class: 'kit-answer', text, onclick });
+
+/**
+ * A control of the page inside the card, by kind (kitSpec.js, and the plain
+ * ones of kitControls.js): it makes its node and gives, as node.update(now),
+ * what keeps it up to date. turn(value) changes the parameter.
+ */
+const CONTROLS = {
+  slider({ spec }, turn) {
     const id = `kit-c${(uid += 1)}`;
     const label = el('label', { for: id });
     const input = el('input', { id, type: 'range', min: 0, max: spec.values.length - 1, step: 1, oninput: (e) => turn(Number(e.target.value)) });
     const node = el('div', { class: 'kit-move' }, label, input);
-    node.update = (next) => {
-      const index = sliderIndex(next.spec, next.read());
-      const text = next.spec.label(next.spec.values[index]);
+    node.update = (now) => {
+      const index = sliderIndex(now.spec, now.read());
+      const text = now.spec.label(now.spec.values[index]);
       say(label, text);
       if (Number(input.value) !== index) input.value = String(index);
       input.setAttribute('aria-valuetext', text);
     };
     return node;
-  }
-  if (spec.kind === 'choice') {
-    const buttons = spec.options.map(([value, name]) => el('button', { type: 'button', class: 'kit-answer', text: name, onclick: () => turn(value) }));
-    const node = el('div', { class: 'kit-answers', role: 'group', 'aria-label': spec.label }, buttons);
-    node.update = (next) => buttons.forEach((b, i) => {
-      b.setAttribute('aria-pressed', String(next.read()[spec.key] === next.spec.options[i][0]));
-      say(b, next.spec.options[i][1]);
+  },
+  list({ spec }, turn) {
+    const id = `kit-c${(uid += 1)}`;
+    const select = el('select', { id, onchange: (e) => turn(spec.options[e.target.selectedIndex][0]) }, spec.options.map(([, name]) => el('option', { text: name })));
+    const node = el('div', { class: 'kit-move' }, el('label', { for: id, text: spec.label }), select);
+    node.update = (now) => {
+      select.selectedIndex = now.spec.options.findIndex(([value]) => value === now.read()[now.spec.key]);
+    };
+    return node;
+  },
+  choice({ spec }, turn) {
+    const buttons = spec.options.map(([value, name]) => press(name, () => turn(value)));
+    const node = row(spec.label, buttons);
+    node.update = (now) => buttons.forEach((b, i) => {
+      b.setAttribute('aria-pressed', String(now.read()[now.spec.key] === now.spec.options[i][0]));
+      say(b, now.spec.options[i][1]);
     });
     return node;
-  }
-  const node = el('div', { class: 'kit-answers' }, el('button', { type: 'button', class: 'kit-answer', text: spec.label, onclick: () => turn() }));
-  node.update = () => {};
+  },
+  toggle({ spec }, turn) {
+    let on = false;
+    const button = press(spec.label, () => turn(!on));
+    const node = row(null, button);
+    node.update = (now) => {
+      on = !!now.read()[now.spec.key];
+      button.setAttribute('aria-pressed', String(on));
+    };
+    return node;
+  },
+  action({ spec }, turn) {
+    const button = press(spec.label, () => turn());
+    const node = row(null, button);
+    node.update = (now) => say(button, now.spec.label);
+    return node;
+  },
+};
+function controlNode(control) {
+  const node = CONTROLS[control.spec.kind](control, (value) => control.change(applyControl(control.spec, control.read(), value)));
+  node.dataset.kind = control.spec.kind;
   return node;
 }
 
@@ -2839,7 +3281,9 @@ var kitGuide$ = (function () {
 // tipo nuovo e' una voce in piu' nella tabella. Le parole vanno nella scheda
 // (kitCard.js), il resto lo fa il grafico (kitChart.js) con i suoi plugin.
 const { createCard } = kitCard$;
+const { controlNear, paramsNear } = kitControls$;
 const { kitLabels } = kitLabels$;
+const { numbersIn } = kitNumbers$;
 const { inWords } = kitSteps$;
 const { pixelAt } = kitView$;
 
@@ -2851,16 +3295,6 @@ const LOOK_MS = 150;
 
 /** How close, in pixels, the pointer must come to the place to find. */
 const NEAR = 10;
-
-/** The controls of the page that change the parameter `key` (or any, without a key): the nearest before the chart, as an object { list, params, onChange } that their adapter puts on the node. */
-function controlsNear(host, key) {
-  const boxes = [...document.querySelectorAll('.kit-controls')].filter((box) => box.kitControls && (!key || box.kitControls.list.some((control) => control.key === key)));
-  const before = boxes.filter((box) => box.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING);
-  const box = before.length ? before[before.length - 1] : boxes[0];
-  return box ? box.kitControls : null;
-}
-
-const specOf = (near, key) => near && near.list.find((control) => control.key === key);
 
 // the place a `find` step asks for: from its function, or from the family of the chart
 const placeOf = (step, stage) => (typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
@@ -2894,14 +3328,16 @@ const KINDS = {
     task: true,
     enter(step, m, stage) {
       return stage.chart.on('hit', (said) => {
-        if (m.done || !said || !reached(said.hit, placeOf(step, stage), stage.chart)) return;
-        m.said = said.text;
+        const place = placeOf(step, stage);
+        if (m.done || !said || !reached(said.hit, place, stage.chart)) return;
+        // the words of the place itself: the pointer may be on the point next to it
+        m.said = (stage.chart.read(place) || said).text;
         stage.done();
       });
     },
     view: (step, m, { labels }) => ({
       text: labels.find[typeof step.goal === 'string' ? step.goal : 'place'],
-      after: m.said ? labels.read(m.said) : null,
+      after: m.said && !step.quiet ? labels.read(m.said) : null,
       actions: m.done ? [] : [{ id: 'show', label: labels.show }],
     }),
     act(id, value, step, m, stage) {
@@ -2993,21 +3429,17 @@ const KINDS = {
 
   move: {
     task: true,
-    enter(step, m, { handles, context }) {
+    enter(step, m, { handles, context, params }) {
+      if (!m.start) m.start = params(given(step.key, context()));
       const handle = given(step.handle, context());
       if (!handles || !handle) return null;
       handles.call(handle);
       return () => handles.call(null);
     },
-    check(step, m, { controls, context }) {
-      const near = controls(given(step.key, context()));
-      return !!step.until(near ? near.params : {}, context());
-    },
-    view(step, m, { controls, context }) {
+    check: (step, m, { params, context }) => !!step.until(params(given(step.key, context())), context(), m.start),
+    view(step, m, { control, context }) {
       const key = given(step.key, context());
-      const spec = key && specOf(controls(key), key);
-      // the control is looked up again at every use: the page may have made it anew
-      return { control: spec ? { spec, read: () => controls(key).params, change: (next) => controls(key).onChange(next) } : null };
+      return { control: key ? control(key) : null };
     },
   },
 
@@ -3027,14 +3459,13 @@ const KINDS = {
  * The guide of a chart, inside `host` (an empty node under it). The tools:
  * chart (kitChart.js), marks and pencil (its plugins kitMarks.js and
  * kitSketch.js), handles (the plugin of its lines to drag) and player, when
- * the chart has them. set(guide, { lang, format }) gives the guide (kitSteps.js;
- * null for none), the language and the functions that write the numbers:
- * called again, it changes them where they are. destroy() takes everything away.
+ * the chart has them. set(guide, lang) gives the guide (kitSteps.js; null for
+ * none) and the language of its words and numbers: called again, it changes
+ * them where they are. destroy() takes everything away.
  */
 function attachGuide(host, { chart, marks, pencil, handles = null, player = null }) {
   let now = null; // the guide
   let lang = 'en';
-  let format = null;
   let open = false;
   let finished = false;
   let index = 0;
@@ -3045,11 +3476,8 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   let card = null;
   let marked = '';
 
-  const controls = (key) => controlsNear(host, key);
-  const context = () => {
-    const near = controls();
-    return { data: chart.getData(), params: near ? near.params : {}, F: format, lang };
-  };
+  const params = (key) => paramsNear(host, key);
+  const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
   const say = (text) => inWords(text, context());
   const step = () => now.steps[index];
   const kind = () => KINDS[step().kind];
@@ -3060,7 +3488,9 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     pencil,
     handles,
     player,
-    controls,
+    params,
+    /** A control of the page: it is looked up at every use, because the page may have made it anew. */
+    control: (key) => controlNear(host, key),
     context,
     say,
     get labels() {
@@ -3196,10 +3626,9 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   const off = chart.on('render', () => stage.refresh());
 
   return {
-    set(next, { lang: language = lang, format: f = format } = {}) {
+    set(next, language = lang) {
       const other = next !== now;
       lang = language;
-      format = f;
       if (!next) {
         stop();
         if (card) card.destroy();
@@ -3534,18 +3963,21 @@ const sizes = typeof ResizeObserver === 'function'
 
 /**
  * An interactive chart for the programs. `options`:
+ *   name ('section/figure': the same chart, made again with other data, keeps its place: kitPage.js, fill)
  *   label, draw, data, palette, lang
  *   lib (the library of the homework), schedule (the queue of the first drawings)
  *   tip (describe(hit, hidden)), link, items (the legend), keep (the set of hidden items that outlives the chart),
  *   table (the id of the linked table: the legend hides its parts too), onHide(parts) (anything else the legend hides), note, wide
  *   animation ({ frames, at(t) -> data, ms }: the chart step by step, with the player)
  *   handles ({ items, onChange(id, value) }: the lines to drag), pending (a simulation is running)
- *   guide (kitSteps.js: the question the chart answers and its steps), format (what writes the numbers in it)
- * Returns the <figure>, with figure.kit = { chart, setData, setTip, setLabel,
- * setNote, relabel, setHidden, setAnimation, setHandles, setGuide, setPending, destroy }.
+ *   guide (kitSteps.js: the question the chart answers and its steps)
+ * Returns the <figure>, with figure.kit = { options, chart, setData, setTip,
+ * setLabel, setNote, setLegend, relabel, setHidden, setAnimation, setHandles,
+ * setGuide, setPending, take, destroy }.
  */
 function createFigure(options) {
-  const { label, draw, palette, lib, schedule = null, lang = 'en', items = null, note = null, link = null, table = null, wide = true } = options;
+  const { label, draw, palette, lib, schedule = null, lang = 'en', note = null, link = null, wide = true } = options;
+  let { items = null, table = null, onHide = null } = options;
   const labels = kitLabels(lang);
   const id = `kit${(uid += 1)}`;
   const hidden = options.keep || new Set();
@@ -3627,21 +4059,21 @@ function createFigure(options) {
 
   const guideHost = el('div', { class: 'kit-guide' });
   const guide = attachGuide(guideHost, { chart, marks, pencil, handles, player: animation ? player : null });
-  guide.set(options.guide || null, { lang, format: options.format || null });
+  guide.set(options.guide || null, lang);
 
-  const legendEl = items
-    ? legend(
-      items,
-      (parts) => {
-        chart.setHidden(parts);
-        if (table) hideParts(document.getElementById(table), parts);
-        if (options.onHide) options.onHide(parts);
-      },
-      hidden,
-      palette,
-      (parts) => chart.setLight(parts),
-    )
-    : null;
+  const makeLegend = () => legend(
+    items,
+    (parts) => {
+      chart.setHidden(parts);
+      if (table) hideParts(document.getElementById(table), parts);
+      if (onHide) onHide(parts);
+    },
+    hidden,
+    palette,
+    (parts) => chart.setLight(parts),
+  );
+  let legendEl = items ? makeLegend() : null;
+  const words = (list) => JSON.stringify((list || []).map(({ label: text, color, paletteKey, dashed, box, parts }) => [text, color, paletteKey, dashed, box, parts]));
   const figure = el(
     'figure',
     { class: `${wide ? 'figure wide' : 'figure'} kit-figure${options.pending ? ' is-pending' : ''}` },
@@ -3653,6 +4085,7 @@ function createFigure(options) {
     caption,
   );
   figure.kit = {
+    options,
     chart,
     setData(next) {
       given = next;
@@ -3674,6 +4107,16 @@ function createFigure(options) {
         if (next[i]) button.lastChild.textContent = next[i].label;
       });
     },
+    /** Another legend: new labels, or items that were not there. */
+    setLegend(next) {
+      if (words(next) === words(items)) return;
+      items = next;
+      const old = legendEl;
+      legendEl = items ? makeLegend() : null;
+      if (old) old.remove();
+      if (legendEl) noteEl.before(legendEl);
+      chart.setHidden(items ? partsOf(items, hidden) : []);
+    },
     setHidden: (parts) => chart.setHidden(parts),
     /** A new animation (the parameters changed): when stopped, the player goes to the end, where the chart is complete. */
     setAnimation(next) {
@@ -3689,11 +4132,31 @@ function createFigure(options) {
       onHandle = next.onChange;
       handles.setSpecs(next.items);
     },
-    setGuide: (next, format) => guide.set(next || null, { format }),
+    setGuide: (next) => guide.set(next || null),
     setPending(on) {
       busy.hidden = !on;
       figure.classList.toggle('is-pending', !!on);
       canvas.setAttribute('aria-busy', on ? 'true' : 'false');
+    },
+    /** Becomes another figure of the same chart, just made and not on the page: its data, its words, its lines to drag. That one is released, and whoever holds it reaches this one. */
+    take(other) {
+      const next = other.kit.options;
+      other.kit.destroy();
+      other.kit = figure.kit;
+      figure.kit.options = next;
+      table = next.table || null;
+      onHide = next.onHide || null;
+      given = next.data;
+      chart.setDescribe(next.tip || null);
+      chart.setLink(next.link || null);
+      figure.kit.setLabel(next.label);
+      figure.kit.setNote(next.note);
+      figure.kit.setLegend(next.items || null);
+      figure.kit.setHandles(next.handles);
+      figure.kit.setAnimation(next.animation);
+      figure.kit.setPending(next.pending);
+      figure.kit.setGuide(next.guide);
+      if (table && hidden.size) requestAnimationFrame(() => hideParts(document.getElementById(table), partsOf(items, hidden)));
     },
     destroy() {
       clearTimeout(hintTimer);
@@ -3714,12 +4177,14 @@ const REPLACED_MS = 1500;
 let releasedAt = -Infinity;
 const replacing = () => Date.now() - releasedAt < REPLACED_MS;
 
-/** Releases the charts and the controls inside a region that is about to be replaced. */
+/** Releases the charts and the controls of a region that is about to be replaced: those inside it, and itself if it is one. */
 function releaseFigures(region) {
-  const figures = region.querySelectorAll('figure.kit-figure');
+  if (region.nodeType !== Node.ELEMENT_NODE) return;
+  const within = (selector) => [...(region.matches(selector) ? [region] : []), ...region.querySelectorAll(selector)];
+  const figures = within('figure.kit-figure');
   if (figures.length) releasedAt = Date.now();
   for (const figure of figures) if (figure.kit) figure.kit.destroy();
-  for (const box of region.querySelectorAll('.kit-controls, .kit-stage')) if (box.kitRelease) box.kitRelease();
+  for (const box of within('.kit-controls, .kit-stage')) if (box.kitRelease) box.kitRelease();
 }
 
 /**
@@ -3729,12 +4194,12 @@ function releaseFigures(region) {
  * follows its width. `options`: palette, lib (the library of the homework),
  * lang, plugins (zoomPan(zoom) by default), zoom (the options of that
  * zoomPan: { drag: false } leaves the mouse and one finger to the canvas,
- * panKeys: 'shift' moves the view with shift + arrows), schedule, guide and
- * format (as in createFigure). Returns { stage, chart }:
+ * panKeys: 'shift' moves the view with shift + arrows), schedule, guide (as
+ * in createFigure). Returns { stage, chart, guide }:
  * the stage takes the place of the canvas in the page, and carries
  * kitRelease (releaseFigures calls it).
  */
-function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null, format = null }) {
+function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null }) {
   const labels = kitLabels(lang);
   const plot = el('div', { class: 'kit-plot' }, canvas);
   const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
@@ -3748,7 +4213,7 @@ function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins 
   const pencil = sketchPlugin();
   const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: [pencil, ...(plugins || [zoomPan(zoom)]), marks], schedule });
   const guide = attachGuide(guideHost, { chart, marks, pencil });
-  guide.set(words, { lang, format });
+  guide.set(words, lang);
   zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
   zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
   reset.addEventListener('click', () => chart.resetView());
@@ -3789,52 +4254,244 @@ function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins 
 return { createModel, partsOf, hideParts, legend, controlsOf, modelControls, createFigure, releaseFigures, createSourceStage };
 })();
 
-var glue$ = (function () {
+var kitPage$ = (function () {
 'use strict';
 
-// src/pages/statistics/hw10/glue.js
-// Le formule corte dentro una frase restano su una riga sola. La usano i
-// blocchi di view.js, quindi la pagina e il programma scaricabile, e la pagina
-// di teoria (theory/Theory10.jsx).
+// src/pages/statistics/chartkit/kitPage.js
+// I pezzi di pagina che i programmi scaricabili hanno in comune: i comandi
+// messi uno per uno (cursori, scelte, elenchi), chi costruisce i grafici di
+// un homework, e il modo in cui una regione cambia contenuto senza rifare i
+// grafici che ci sono gia'. La pagina React ha gli stessi comandi in
+// PageControls.jsx, e i suoi grafici restano al loro posto da soli.
+//
+// Un comando porta il suo nome in data-control: la guida di un grafico
+// (kitGuide.js) lo trova da li' e lo mostra anche nella sua scheda.
+const { controlName } = kitControls$;
+const { createFigure, createSourceStage, legend, partsOf, releaseFigures } = kitDom$;
+const { el } = kitEl$;
 
-const FIRM_SPACE = String.fromCharCode(160);
-// after a hyphen, a bar or a slash a line may break even before a firm space: this joiner, which takes no room, says no
-const JOINER = String.fromCharCode(0x2060);
-const LONGEST = 26;
-const A_WORD = /[A-Za-zÀ-ÿ]{3}/;
-const A_NAME = /\b(exp|max|min|Var|Cov|Bin)\b/g;
-const inWords = (piece) => A_WORD.test(piece.replace(A_NAME, ''));
-const A_SIGN = /^[=≥≤<>≈~→·×+-]$/;
-const A_FORMULA = /[()^=|_√∞²Α-ω]/;
-const A_JOINT = new RegExp(`([-|/])(?!${JOINER})`, 'g');
+// ---------------------------------------------------------------------------
+// I comandi
+// ---------------------------------------------------------------------------
 
 /**
- * A text whose short formulas stay on one line: the spaces of a parenthesis
- * without words, as in N(0, 1), and those around a sign, as in μ - σ²/2 or
- * 3.1 × 10^-5, become spaces that do not break, like the one between a
- * number and its error, 0.002 (0.001); the hyphens, the bars and the slashes
- * of a formula, as in |x|/e^(-θt), do not break it either. Never more than
- * `LONGEST` characters in a row, so that a phone can still break a long one.
+ * A slider on the indices from 0 to max; its name is its id without the
+ * homework. Returns { el, input, label(text), set(max, value, text) }.
  */
-function glue(text) {
-  const words = text
-    .replace(/\((?:[^()]|\([^()]*\)){1,24}\)/g, (m) => (inWords(m) ? m : m.replace(/([-|/]) /g, `$1${JOINER}${FIRM_SPACE}`).replaceAll(' ', FIRM_SPACE)))
-    .replace(/(\d%?) (?=\(-?\d)/g, `$1${FIRM_SPACE}`)
-    .replace(/\bE (?=[SUXYZ]\b|[ez]\^)|\bb (?=b\b)/g, (m) => m.replace(' ', FIRM_SPACE))
-    .split(' ')
-    .map((w) => (w.length > 1 && A_FORMULA.test(w) && !inWords(w) ? w.replace(A_JOINT, `$1${JOINER}`) : w));
-  let out = words[0];
-  let run = out.length;
-  for (let i = 1; i < words.length; i++) {
-    const firm = (A_SIGN.test(words[i]) || A_SIGN.test(words[i - 1])) && run + 1 + words[i].length <= LONGEST;
-    if (firm && /[-|/]$/.test(out)) out += JOINER;
-    out += (firm ? FIRM_SPACE : ' ') + words[i];
-    run = firm ? run + 1 + words[i].length : words[i].length;
-  }
-  return out;
+function slider(id, label, max, value, onChange) {
+  const words = el('label', { for: id, text: label });
+  const input = el('input', { id, type: 'range', min: 0, max, step: 1, value, 'aria-valuetext': label, 'data-control': controlName(id), oninput: (e) => onChange(Number(e.target.value)) });
+  const say = (text) => {
+    words.textContent = text;
+    input.setAttribute('aria-valuetext', text);
+  };
+  return {
+    el: el('div', { class: 'slider' }, words, input),
+    input,
+    label: say,
+    set(top, at, text) {
+      input.max = String(top);
+      input.value = String(at);
+      say(text);
+    },
+  };
 }
 
-return { glue };
+/** A choice among a few values, [value, name]: the pressed button is the active one; node.set(value) presses another. */
+function choices(name, label, options, value, onChange) {
+  const buttons = options.map(([key, text]) => el('button', { type: 'button', class: 'btn alt', 'data-value': key, text, onclick: () => pick(key) }));
+  const node = el('div', { class: 'choices', role: 'group', 'aria-label': label, 'data-control': name }, el('span', { class: 'choices-label', text: label }), buttons);
+  node.set = (now) => options.forEach(([key], i) => buttons[i].setAttribute('aria-pressed', String(key === now)));
+  const pick = (key) => {
+    node.set(key);
+    onChange(key);
+  };
+  node.set(value);
+  return node;
+}
+
+/** A choice from a long list, [value, name]. */
+function select(id, label, options, value, onChange) {
+  return el(
+    'div',
+    null,
+    el('label', { for: id, text: label }),
+    el('select', { id, 'data-control': controlName(id), onchange: (e) => onChange(e.target.value) }, options.map(([key, name]) => el('option', { value: key, text: name, selected: String(key) === String(value) }))),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// I grafici di un programma
+// ---------------------------------------------------------------------------
+
+/** A canvas used from the keyboard too, whose mouse and finger move its own things: its zoom is in the buttons, the wheel and the keys. */
+const EDITOR = Object.freeze({ tabindex: 0, role: 'application' });
+const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
+
+/**
+ * What builds the charts of a program: what does not change from one to the
+ * next is said once. `lib` the library of the homework, `schedule` the queue
+ * of the first drawings, `guides` the guides by the name of their chart,
+ * lang() and palette() the language and the colours now. What a legend hides
+ * is remembered by the name of its chart: keep(name) is that set. Returns
+ *   figure(name, label, draw, data, options)   a chart (kitDom.js, createFigure)
+ *   source(name, { make, label, kind, items, attrs, zoom })   a canvas that draws itself, with its legend under it:
+ *     make(canvas, { palette, hidden, requestDraw }) gives the source (kitSource.js). Returns { source, chart, stage, legend };
+ *     the stage, when its region goes away, releases the source too
+ */
+function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
+  const kept = new Map();
+  const keep = (name) => {
+    if (!kept.has(name)) kept.set(name, new Set());
+    return kept.get(name);
+  };
+  const common = (name) => ({ name, guide: guides[name] || null, lib, schedule, lang: lang(), palette: palette() });
+  return {
+    keep,
+    figure: (name, label, draw, data, options = {}) => createFigure({ ...common(name), label, draw, data, keep: keep(name), ...options }),
+    source(name, { make, label, kind = '', items = null, attrs = EDITOR, zoom = OWN_GESTURES }) {
+      const canvas = el('canvas', { class: kind ? `chart editor ${kind}` : 'chart editor', 'aria-label': label, ...attrs });
+      const hidden = keep(name);
+      let chart = null;
+      const made = make(canvas, { palette: palette(), hidden: items ? partsOf(items, hidden) : [], requestDraw: () => chart && chart.redraw() });
+      const box = createSourceStage(canvas, made, { ...common(name), zoom });
+      chart = box.chart;
+      const release = box.stage.kitRelease;
+      box.stage.kitRelease = () => {
+        release();
+        if (made.destroy) made.destroy();
+      };
+      return { source: made, chart, stage: box.stage, legend: items && legend(items, (parts) => made.setHidden(parts), hidden, palette(), (parts) => chart.setLight(parts)) };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Il contenuto di una regione
+// ---------------------------------------------------------------------------
+
+/** A chart on the page with other data, words and label under the pointer. */
+function refresh(figure, label, data, tip) {
+  figure.kit.setData(data);
+  figure.kit.setTip(tip);
+  figure.kit.setLabel(label);
+}
+
+const isFigure = (node) => node.nodeType === Node.ELEMENT_NODE && node.matches('figure.kit-figure');
+/** The charts with a name that a node is or holds. */
+const chartsIn = (node) => (isFigure(node) ? [node] : node.nodeType === Node.ELEMENT_NODE ? [...node.querySelectorAll('figure.kit-figure')] : []).filter((figure) => figure.kit && figure.kit.options.name);
+const same = (a, b) => ['name', 'draw', 'lang', 'palette'].every((key) => a.kit.options[key] === b.kit.options[key]) && ['animation', 'handles'].every((key) => !a.kit.options[key] === !b.kit.options[key]);
+
+// from `at` on, the node of the page that is, or holds, the same chart as a new one
+function twinOf(node, at) {
+  const fresh = chartsIn(node);
+  for (let old = at; fresh.length && old; old = old.nextSibling) {
+    if (old.nodeName === node.nodeName && isFigure(old) === isFigure(node) && chartsIn(old).some((a) => fresh.some((b) => same(a, b)))) return old;
+  }
+  return null;
+}
+
+function graft(parent, nodes) {
+  let at = parent.firstChild;
+  const clear = (stop) => {
+    while (at !== stop) {
+      const gone = at;
+      at = at.nextSibling;
+      releaseFigures(gone);
+      gone.remove();
+    }
+  };
+  for (const node of nodes) {
+    const twin = twinOf(node, at);
+    if (twin) {
+      clear(twin);
+      at = twin.nextSibling;
+      if (isFigure(twin)) twin.kit.take(node);
+      else {
+        for (const { name } of [...twin.attributes]) if (!node.hasAttribute(name)) twin.removeAttribute(name);
+        for (const { name, value } of [...node.attributes]) twin.setAttribute(name, value);
+        graft(twin, [...node.childNodes]);
+      }
+    } else parent.insertBefore(node, at);
+  }
+  clear(null);
+}
+
+/**
+ * Replaces the content of a region. A chart with a name that was there
+ * already stays where it is and takes the data and the words of the new
+ * one: its bars glide to their new places, its guide stays open on the same
+ * step, the slider under the finger goes on. What goes away is released.
+ */
+function fill(region, ...nodes) {
+  if (!region) return;
+  graft(region, nodes.flat(Infinity).filter((node) => node !== null && node !== undefined && node !== false).map((node) => (node instanceof Node ? node : document.createTextNode(String(node)))));
+}
+
+return { slider, choices, select, chartMaker, refresh, fill };
+})();
+
+var kitRuns$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitRuns.js
+// I calcoli lunghi fatti a fette di pochi millisecondi, senza worker: la
+// pagina continua a rispondere, e intanto dice a che punto e'. Li usano la
+// pagina React (useRuns.js) e i programmi scaricabili, che aperti da file://
+// non possono avere un worker.
+
+/** How long a slice may keep the page busy, in ms. */
+const SLICE_MS = 12;
+
+/**
+ * Runs a generator of a library a slice at a time: after every slice
+ * onStep({ done, progress | value }) receives what it last said, or its
+ * result. Returns the function that stops it.
+ */
+function runInSlices(make, onStep) {
+  let timer = 0;
+  let steps = null;
+  const tick = () => {
+    if (!steps) steps = make();
+    const end = performance.now() + SLICE_MS;
+    let step = steps.next();
+    while (!step.done && performance.now() < end) step = steps.next();
+    if (!step.done) timer = setTimeout(tick, 0);
+    onStep(step.done ? { done: true, value: step.value } : { done: false, progress: step.value });
+  };
+  timer = setTimeout(tick, 0);
+  return () => clearTimeout(timer);
+}
+
+/**
+ * A run that starts again when the key of its inputs changes: { key, value,
+ * progress, last }, where value is null until the run of this key is over
+ * and last is the last value of all, perhaps of another key, for the charts
+ * that stay on screen in the meantime. start(key, make, onChange) does
+ * nothing if the key is the same: a change of language keeps the results.
+ */
+function createRun() {
+  let stop = null;
+  const run = {
+    key: null,
+    value: null,
+    progress: null,
+    last: null,
+    start(key, make, onChange) {
+      if (run.key === key) return;
+      if (stop) stop();
+      Object.assign(run, { key, value: null, progress: null });
+      stop = runInSlices(make, (step) => {
+        if (step.done) Object.assign(run, { value: step.value, progress: null, last: step.value });
+        else run.progress = step.progress;
+        onChange();
+      });
+    },
+  };
+  return run;
+}
+
+return { runInSlices, createRun };
 })();
 
 var view$ = (function () {
@@ -3854,7 +4511,7 @@ var view$ = (function () {
 // qui, e compare uguale in tutti e due. I calcoli sono in homework10.js, le
 // parole in texts.js.
 const hw = Homework10;
-const { glue } = glue$;
+const { glue } = kitGlue$;
 
 // ---------------------------------------------------------------------------
 // 1. Le sezioni
@@ -4802,10 +5459,10 @@ function alarmData(f, F) {
  *   controls   { model, list }                the controls of a model (kitSpec)
  *   buttons    { label, list: [{ label, pressed, run }] }, with or without the label
  *   charts     { list }                       figures side by side when there is room
- *   figure     { title, draw, data, tip, legend, link, note, animation, handles, pending, guide, format }
+ *   figure     { title, draw, data, tip, legend, link, note, animation, handles, pending, guide (the name of its guide) }
  *   linked     { figure, table }              a figure and the table its legend hides parts of
  *   table      { id, title, headers: [{ text, part }], rows: [{ part, cells: [{ text, head }] }], note }
- *   editor     { name, label, setup, handles, params, describe, tip, legend, onChange, guide, format }
+ *   editor     { name, label, setup, handles, params, describe, tip, legend, onChange, guide }
  *   caption    { text }                       the reading of the numbers on screen, announced when it changes
  *   check      { ok, text }                   a line with its outcome
  *   details    { summary, open, blocks }      blocks that open on request
@@ -5768,9 +6425,9 @@ const withKeys = (blocks) =>
     ...(b.type === 'charts' ? { list: withKeys(b.list) } : {}),
   }));
 
-/** Every chart of a section with its guide (guides.js, found by 'section/figure') and the functions that write the numbers in it. */
-const withGuides = (blocks, key, text) => {
-  const guided = (b) => (text.guides[`${key}/${b.key}`] ? { ...b, guide: text.guides[`${key}/${b.key}`], format: text.fmt } : b);
+/** Every chart of a section with the name of its guide: 'section/figure', as in guides.js. */
+const withGuides = (blocks, key) => {
+  const guided = (b) => ({ ...b, guide: `${key}/${b.key}` });
   const walk = (list) =>
     list.map((b) => {
       if (b.type === 'figure' || b.type === 'editor') return guided(b);
@@ -5784,7 +6441,7 @@ const withGuides = (blocks, key, text) => {
 /** The blocks of a section, given the states of its models in the order of `uses`. */
 function blocksOf(section, states, { text, set }) {
   const byModel = Object.fromEntries(section.uses.map((key, i) => [key, states[i]]));
-  return withKeys(withGuides(PANELS[section.key]({ text, set, states: byModel }), section.key, text));
+  return withKeys(withGuides(PANELS[section.key]({ text, set, states: byModel }), section.key));
 }
 
 // ---------------------------------------------------------------------------
@@ -5838,33 +6495,22 @@ var guides$ = (function () {
 // nessuno e' scritto a mano, e tutti seguono i cursori.
 const hw = Homework10;
 const { FAN, FAN_PATHS, lawsFor } = view$;
+const { crossings, highest, last, middleOf, valueAt, valuesOf } = kitRead$;
+const { HIGHEST_BAR, POWERS, THE_TIME } = kitRecipes$;
 const { find, gap, guide, level, light, look, move, pick, sketch, so, tell, watch } = kitSteps$;
 
 // ---------------------------------------------------------------------------
 // I numeri che le guide citano
 // ---------------------------------------------------------------------------
 
-/** The last number of a list that may have gaps. */
-const last = (list) => list.reduce((found, v) => (Number.isFinite(v) ? v : found), null);
-const valuesOf = (c, i) => c.data.series[i].values;
-/** The value of a line of the chart where the axis is worth x. */
-const valueAt = (c, i, x) => valuesOf(c, i)[c.data.x.indexOf(x)];
 /** A probability as a number out of 100, which needs no article before it. */
-const ofHundred = (c, v) => (v > 0 && v < 0.001 ? c.F.sig(100 * v, 2) : c.F.plain(Number((100 * v).toFixed(v < 0.0995 ? 1 : 0))));
+const ofHundred = (c, v) => c.F.hundred(v);
 /** By how much the last doubling of the steps divides an error. */
 const halved = (c, i) => valuesOf(c, i)[valuesOf(c, i).length - 2] / last(valuesOf(c, i));
 /** The middle of the highest bar of a histogram. */
-const peakOf = (c) => {
-  const top = c.data.bars.reduce((a, b) => (b.value > a.value ? b : a));
-  return (top.from + top.to) / 2;
-};
+const peakOf = (c) => middleOf(highest(c));
 /** The cell of the map with the largest probability. */
 const likeliest = (c) => c.data.cells.reduce((a, b) => (b[c.params.show] > a[c.params.show] ? b : a));
-/** How many times a path passes from one side to the other of a height. */
-const crossings = (list, y) => list.reduce((n, v, i) => n + (i > 0 && (v > y) !== (list[i - 1] > y) ? 1 : 0), 0);
-
-const THE_TIME = ['il tempo che passa', 'time goes by'];
-const POWERS = ['Ogni riga della griglia vale 10 volte quella sotto.', 'Every line of the grid is worth 10 times the one below.'];
 
 // ---------------------------------------------------------------------------
 // 1. I due processi
@@ -5955,7 +6601,7 @@ const gbmLaw = guide(
   ),
   find('max', {
     part: 'bars',
-    text: ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'],
+    text: HIGHEST_BAR,
     after: (c) => (peakOf(c) < c.data.marker
       ? ['Sono i prezzi più comuni, e stanno più in basso della media, che è la linea tratteggiata.', 'These are the most common prices, and they lie below the average, the dashed line.']
       : ['Sono i prezzi più comuni. Con oscillazioni così piccole stanno quasi sulla media, la linea tratteggiata.', 'These are the most common prices. With swings this small they are almost on the average, the dashed line.']),
@@ -5996,7 +6642,7 @@ const ouLaw = guide(
   ),
   find('max', {
     part: 'bars',
-    text: ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'],
+    text: HIGHEST_BAR,
     after: (c) => [`I valori più comuni stanno vicino alla media, ${c.F.num(c.data.marker, 0)}.`, `The most common values are near the average, ${c.F.num(c.data.marker, 0)}.`],
   }),
   light('curve', ['La curva della formula è simmetrica, la famosa campana: qui gli scarti in su e quelli in giù capitano allo stesso modo.', 'The curve from the formula is symmetric, the famous bell: here swings up and swings down happen equally often.']),
@@ -6172,7 +6818,7 @@ const powerChart = guide(
   so(['Abbastanza da vedere la linea andarsene e tornare parecchie volte. Guardare più spesso non basta.', 'Long enough to see the line leave and come back several times. Looking more often is not enough.']),
 );
 
-const middleOf = (c) => (Math.min(...valuesOf(c, 0)) + Math.max(...valuesOf(c, 0))) / 2;
+const halfway = (c) => (Math.min(...valuesOf(c, 0)) + Math.max(...valuesOf(c, 0))) / 2;
 const quizChart = guide(
   ['Questa linea ha una molla o va per conto suo?', 'Does this line have a spring, or does it wander?'],
   look(
@@ -6180,9 +6826,9 @@ const quizChart = guide(
     { x: THE_TIME, y: ['il valore', 'the value'] },
   ),
   tell((c) => [
-    `Un trucco: guardate la riga a metà altezza. Chi ha la molla la attraversa di continuo, chi non ce l'ha resta a lungo da una parte. Questa la attraversa ${c.F.int(crossings(valuesOf(c, 0), middleOf(c)))} volte.`,
-    `A trick: look at the line halfway up. With a spring the path crosses it all the time, without one it stays on one side for long. This one crosses it ${c.F.int(crossings(valuesOf(c, 0), middleOf(c)))} times.`,
-  ], { marks: (c) => [level(middleOf(c))] }),
+    `Un trucco: guardate la riga a metà altezza. Chi ha la molla la attraversa di continuo, chi non ce l'ha resta a lungo da una parte. Questa la attraversa ${c.F.int(crossings(valuesOf(c, 0), halfway(c)))} volte.`,
+    `A trick: look at the line halfway up. With a spring the path crosses it all the time, without one it stays on one side for long. This one crosses it ${c.F.int(crossings(valuesOf(c, 0), halfway(c)))} times.`,
+  ], { marks: (c) => [level(halfway(c))] }),
   move(null, (p) => !!p.guesses && hw.quizAnswer(p) !== null, ['Scegliete con i pulsanti sotto il grafico: Ornstein-Uhlenbeck è quello con la molla.', 'Choose with the buttons below the chart: Ornstein-Uhlenbeck is the one with the spring.'], {
     after: (c) => (hw.quizPath(c.params).truth === 'ou' ? ['La molla c\'era.', 'There was a spring.'] : ['Nessuna molla: andava per conto suo.', 'No spring: it was wandering.']),
   }),
@@ -6481,8 +7127,6 @@ var texts$ = (function () {
 // una stringa e' un paragrafo, { bold } un enunciato, { formulas } righe di
 // formule.
 const hw = Homework10;
-const { glue } = glue$;
-const { GUIDES } = guides$;
 const { pParts } = view$;
 
 /** The assignment as the professor wrote it, in English. */
@@ -6542,8 +7186,6 @@ function formatters(decimal, thousands, na, times) {
       const { m, e } = pParts(p, log10p);
       return `${local(m.toFixed(2))} ${times} 10^${e}`;
     },
-    // the last touch to the words of the guides: short formulas stay on one line, as in the blocks of view.js
-    finish: glue,
   };
 }
 
@@ -6601,7 +7243,6 @@ const timesIt = (bound, exact) => (exact > 0 ? `${IT.num(bound / exact, 1)} volt
 
 const it = {
   fmt: IT,
-  guides: GUIDES,
   original: ORIGINAL,
   ui: {
     index: 'Indice',
@@ -7453,7 +8094,6 @@ const timesEn = (bound, exact) => (exact > 0 ? `${EN.num(bound / exact, 1)} time
 
 const en = {
   fmt: EN,
-  guides: GUIDES,
   original: ORIGINAL,
   ui: {
     index: 'Contents',
@@ -8313,6 +8953,7 @@ return { HW10_TEXTS };
 // Ogni testo entra nella pagina con textContent, mai come HTML.
 const hw = Homework10;
 const view = view$;
+const { GUIDES } = guides$;
 const { HW10_TEXTS } = texts$;
 const kit = kitDom$;
 
@@ -8435,8 +9076,7 @@ function makeFigure(block, page, { wide = true, table = null } = {}) {
     animation: block.animation || null,
     handles: block.handles || null,
     pending: !!block.pending,
-    guide: block.guide || null,
-    format: block.format || null,
+    guide: GUIDES[block.guide],
   });
   return {
     node,
@@ -8517,7 +9157,7 @@ function makeEditor(block, page) {
     onChange: (at) => now.onChange(at),
     requestDraw: () => chart && chart.redraw(),
   });
-  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' }, guide: block.guide || null, format: block.format || null });
+  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' }, guide: GUIDES[block.guide] });
   chart = source.chart;
   return {
     node: h('div', null, source.stage, kit.legend(block.legend, (parts) => editor.setHidden(parts), hidden, palette(), (parts) => chart.setLight(parts))),
