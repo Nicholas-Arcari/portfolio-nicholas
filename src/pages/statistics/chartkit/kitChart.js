@@ -37,7 +37,8 @@ const HEAVY = 14;
 /**
  * Makes `canvas` an interactive chart. `deps`:
  *   draw, data, palette        the chart and what it draws
- *   frame(draw, data, width)   where the plot lies and what it shows (null: no zoom)
+ *   frame(draw, data, width)   where the plot lies and what it shows (null: no zoom); tools: 'below' in it puts the buttons
+ *                              of the zoom under the plot, for a drawing that leaves nothing free in its corner
  *   withView(draw, data, view) the same data in another view
  *   height(draw, data, width)  the height of the canvas at this width
  *   hitTest, hitAt, pointerLabel   the label under the pointer (attachPointerLabel of shared/canvas.js)

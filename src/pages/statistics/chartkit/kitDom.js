@@ -38,6 +38,43 @@ export function hideParts(table, parts) {
 }
 
 /**
+ * The buttons of the zoom and the hint about the wheel: { tools, hint }, to
+ * put over the drawing, and follow(chart), which ties them to it and returns
+ * the function that lets them go.
+ */
+function zoomTools(labels) {
+  const button = (label, text, disabled = null) => el('button', { type: 'button', 'aria-label': label, title: label, text, disabled });
+  const [zoomIn, zoomOut, reset] = [button(labels.zoomIn, '+'), button(labels.zoomOut, '-', true), button(labels.reset, '⤢', true)];
+  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
+  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  let timer = 0;
+  const follow = (chart) => {
+    zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
+    zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
+    reset.addEventListener('click', () => chart.resetView());
+    chart.on('render', ({ frame }) => {
+      tools.hidden = !frame;
+      tools.classList.toggle('is-below', !!frame && frame.tools === 'below');
+    });
+    chart.on('view', () => {
+      const zoomed = chart.isZoomed();
+      tools.classList.toggle('is-zoomed', zoomed);
+      zoomOut.disabled = !zoomed;
+      reset.disabled = !zoomed;
+    });
+    chart.on('hint', () => {
+      hint.hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        hint.hidden = true;
+      }, HINT_MS);
+    });
+    return () => clearTimeout(timer);
+  };
+  return { tools, hint, follow };
+}
+
+/**
  * The legend of a chart: { label, color? | paletteKey?, dashed?, box?,
  * parts }. Every item is a button: pressed its parts are on screen,
  * released they are hidden; onChange(parts) receives the hidden parts.
@@ -225,11 +262,7 @@ export function createFigure(options) {
 
   const canvas = el('canvas', { class: 'chart', role: 'img', 'aria-label': label });
   const plot = el('div', { class: 'kit-plot' }, canvas);
-  const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
-  const zoomOut = el('button', { type: 'button', 'aria-label': labels.zoomOut, title: labels.zoomOut, text: '-', disabled: true });
-  const reset = el('button', { type: 'button', 'aria-label': labels.reset, title: labels.reset, text: '⤢', disabled: true });
-  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
-  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  const { tools, hint, follow } = zoomTools(labels);
   const busy = el('p', { class: 'kit-busy', role: 'status', text: labels.pending, hidden: !options.pending });
   const caption = el('figcaption', { text: label });
   const noteEl = el('p', { class: 'figure-note', text: note || '', hidden: !note });
@@ -256,26 +289,7 @@ export function createFigure(options) {
     entrance: !replacing(),
   });
   if (handles) handles.setSpecs(options.handles.items);
-  zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
-  zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
-  reset.addEventListener('click', () => chart.resetView());
-  chart.on('render', ({ frame }) => {
-    tools.hidden = !frame;
-  });
-  chart.on('view', () => {
-    const zoomed = chart.isZoomed();
-    tools.classList.toggle('is-zoomed', zoomed);
-    zoomOut.disabled = !zoomed;
-    reset.disabled = !zoomed;
-  });
-  let hintTimer = 0;
-  chart.on('hint', () => {
-    hint.hidden = false;
-    clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => {
-      hint.hidden = true;
-    }, HINT_MS);
-  });
+  const unfollow = follow(chart);
 
   // the animation: the player starts on the last step, where the chart is complete
   let bar = null;
@@ -398,7 +412,7 @@ export function createFigure(options) {
       if (table && hidden.size) requestAnimationFrame(() => hideParts(document.getElementById(table), partsOf(items, hidden)));
     },
     destroy() {
-      clearTimeout(hintTimer);
+      unfollow();
       if (sizes) sizes.unobserve(canvas);
       guide.destroy();
       player.destroy();
@@ -441,11 +455,7 @@ export function releaseFigures(region) {
 export function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null }) {
   const labels = kitLabels(lang);
   const plot = el('div', { class: 'kit-plot' }, canvas);
-  const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
-  const zoomOut = el('button', { type: 'button', 'aria-label': labels.zoomOut, title: labels.zoomOut, text: '-', disabled: true });
-  const reset = el('button', { type: 'button', 'aria-label': labels.reset, title: labels.reset, text: '⤢', disabled: true });
-  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
-  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  const { tools, hint, follow } = zoomTools(labels);
   const guideHost = el('div', { class: 'kit-guide' });
   const stage = el('div', { class: 'kit-stage kit-source' }, plot, tools, hint, guideHost);
   const marks = marksPlugin();
@@ -453,26 +463,7 @@ export function createSourceStage(canvas, source, { palette, lib, lang = 'en', p
   const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: [pencil, ...(plugins || [zoomPan(zoom)]), marks], schedule });
   const guide = attachGuide(guideHost, { chart, marks, pencil });
   guide.set(words, lang);
-  zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
-  zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
-  reset.addEventListener('click', () => chart.resetView());
-  chart.on('render', ({ frame }) => {
-    tools.hidden = !frame;
-  });
-  chart.on('view', () => {
-    const zoomed = chart.isZoomed();
-    tools.classList.toggle('is-zoomed', zoomed);
-    zoomOut.disabled = !zoomed;
-    reset.disabled = !zoomed;
-  });
-  let hintTimer = 0;
-  chart.on('hint', () => {
-    hint.hidden = false;
-    clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => {
-      hint.hidden = true;
-    }, HINT_MS);
-  });
+  const unfollow = follow(chart);
   const observer = typeof ResizeObserver === 'function'
     ? new ResizeObserver((entries) => {
       const width = Math.round(entries[entries.length - 1].contentRect.width);
@@ -481,7 +472,7 @@ export function createSourceStage(canvas, source, { palette, lib, lang = 'en', p
     : null;
   if (observer) observer.observe(canvas);
   stage.kitRelease = () => {
-    clearTimeout(hintTimer);
+    unfollow();
     if (observer) observer.disconnect();
     guide.destroy();
     chart.destroy();

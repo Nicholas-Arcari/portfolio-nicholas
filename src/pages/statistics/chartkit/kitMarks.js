@@ -15,13 +15,13 @@ const BUSY = 15;
 
 const clamp = (v, lo, hi) => Math.min(Math.max(lo, hi), Math.max(lo, v));
 
-/** The corner taken by the buttons of the zoom, { left, bottom } in the pixels of the overlay, or null without them. */
+/** The corner taken by the buttons of the zoom, { left, top, bottom } in the pixels of the overlay, or null without them. */
 function cornerOf({ overlay }) {
   const stage = overlay.closest('.kit-stage, .kit-source');
   const tools = stage && stage.querySelector('.kit-tools');
   if (!tools || tools.hidden) return null;
   const [box, taken] = [overlay.getBoundingClientRect(), tools.getBoundingClientRect()];
-  return { left: taken.left - box.left, bottom: taken.bottom - box.top };
+  return { left: taken.left - box.left, top: taken.top - box.top, bottom: taken.bottom - box.top };
 }
 
 /** A short text on a pill, kept inside the plot and out of the corner of the buttons; (x, y) is its middle. */
@@ -33,7 +33,7 @@ function pill(ctx, pal, { plot, corner }, text, x, y) {
   const lowest = plot.y + plot.h - h - 2;
   const left = clamp(x - w / 2, plot.x + 2, plot.x + plot.w - w - 2);
   const free = clamp(y - h / 2, plot.y + 2, lowest);
-  const under = corner && left + w > corner.left - 4 && free < corner.bottom + 4;
+  const under = corner && left + w > corner.left - 4 && free < corner.bottom + 4 && free + h > corner.top;
   const top = under ? Math.min(corner.bottom + 5, lowest) : free;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(left, top, w, h, 10);

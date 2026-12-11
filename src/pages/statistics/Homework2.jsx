@@ -18,6 +18,7 @@ import { ChartFigure } from './chartkit/ChartFigure';
 import { goToSection } from './goToSection';
 import * as hw from './hw2/homework2';
 import * as view from './hw2/view';
+import { GUIDES } from './hw2/guides';
 import { HW2_TEXTS, originalAssignment } from './hw2/texts';
 import { useComputed } from './hw2/useComputed';
 
@@ -31,6 +32,7 @@ const PALETTES = {
     grid: '#262626',
     bars: '#7986cb',
     reference: '#ff6b81',
+    highlight: '#ff6b81',
     heatNegative: '#5b8def',
     heatZero: '#1e1e1e',
     heatPositive: '#ff6b81',
@@ -499,9 +501,9 @@ const Statistics = React.memo(function Statistics({ result, text, palette }) {
     <>
       {titles[0]}
       <p>{T.bip39.intro}</p>
-      <Figure wide title={T.bip39.wordsChart(s.bip39.words.test.N, s.samples.mnemonics)} draw={hw.drawBarChart} data={charts.words} palette={palette} tip={tips.words} legend={legends.words} />
+      <Figure name="bip39/words" wide title={T.bip39.wordsChart(s.bip39.words.test.N, s.samples.mnemonics)} draw={hw.drawBarChart} data={charts.words} palette={palette} tip={tips.words} legend={legends.words} />
       <div className="hw1-charts">
-        <Figure title={T.bip39.nibbleChart(s.samples.mnemonics)} draw={hw.drawBarChart} data={charts.nibble} palette={palette} tip={tips.nibble} legend={legends.nibble} />
+        <Figure name="bip39/checksum" title={T.bip39.nibbleChart(s.samples.mnemonics)} draw={hw.drawBarChart} data={charts.nibble} palette={palette} tip={tips.nibble} legend={legends.nibble} />
       </div>
       <Tests section="bip39" s={s} text={text} />
       <Paras list={T.bip39.explain(s)} />
@@ -509,8 +511,8 @@ const Statistics = React.memo(function Statistics({ result, text, palette }) {
       {titles[1]}
       <p>{T.seed.intro}</p>
       <div className="hw1-charts">
-        <Figure title={T.seed.bitsChart(s.seed.bits.N)} draw={hw.drawBarChart} data={charts.seedBits} palette={palette} tip={tips.seedBits} legend={legends.bits} />
-        <Figure title={T.seed.distanceChart(s.seed.avalanche, charts.seedDistances)} draw={hw.drawBarChart} data={charts.seedDistances} palette={palette} tip={tips.seedDistances} legend={legends.distances} />
+        <Figure name="seed/bits" title={T.seed.bitsChart(s.seed.bits.N)} draw={hw.drawBarChart} data={charts.seedBits} palette={palette} tip={tips.seedBits} legend={legends.bits} />
+        <Figure name="seed/distances" title={T.seed.distanceChart(s.seed.avalanche, charts.seedDistances)} draw={hw.drawBarChart} data={charts.seedDistances} palette={palette} tip={tips.seedDistances} legend={legends.distances} />
       </div>
       <Tests section="seed" s={s} text={text} />
       <Paras list={T.seed.explain(s)} />
@@ -518,20 +520,20 @@ const Statistics = React.memo(function Statistics({ result, text, palette }) {
       {titles[2]}
       <p>{T.bip32.intro}</p>
       <div className="hw1-charts">
-        <Figure title={T.bip32.bitsChart(s.bip32.bits.N)} draw={hw.drawBarChart} data={charts.keyBits} palette={palette} tip={tips.keyBits} legend={legends.bits} />
-        <Figure title={T.bip32.distanceChart(s.bip32.siblings, charts.siblings)} draw={hw.drawBarChart} data={charts.siblings} palette={palette} tip={tips.siblings} legend={legends.distances} />
+        <Figure name="bip32/bits" title={T.bip32.bitsChart(s.bip32.bits.N)} draw={hw.drawBarChart} data={charts.keyBits} palette={palette} tip={tips.keyBits} legend={legends.bits} />
+        <Figure name="bip32/siblings" title={T.bip32.distanceChart(s.bip32.siblings, charts.siblings)} draw={hw.drawBarChart} data={charts.siblings} palette={palette} tip={tips.siblings} legend={legends.distances} />
       </div>
-      <Figure wide title={T.bip32.heatmap(s.bip32.correlation)} draw={hw.drawHeatmap} data={charts.correlation} palette={palette} tip={tips.correlation} />
+      <Figure name="bip32/correlation" wide title={T.bip32.heatmap(s.bip32.correlation)} draw={hw.drawHeatmap} data={charts.correlation} palette={palette} tip={tips.correlation} />
       <Tests section="bip32" s={s} text={text} />
       <Paras list={T.bip32.explain(s)} />
 
       {titles[3]}
       <p>{T.secp.intro}</p>
       <div className="hw1-charts">
-        <Figure title={T.secp.xChart(s.secp256k1.bitsX.N)} draw={hw.drawBarChart} data={charts.xBits} palette={palette} tip={tips.xBits} legend={legends.bits} />
-        <Figure title={T.secp.yChart(s.secp256k1.bitsY.N)} draw={hw.drawBarChart} data={charts.yBits} palette={palette} tip={tips.yBits} legend={legends.bits} />
+        <Figure name="secp256k1/x" title={T.secp.xChart(s.secp256k1.bitsX.N)} draw={hw.drawBarChart} data={charts.xBits} palette={palette} tip={tips.xBits} legend={legends.bits} />
+        <Figure name="secp256k1/y" title={T.secp.yChart(s.secp256k1.bitsY.N)} draw={hw.drawBarChart} data={charts.yBits} palette={palette} tip={tips.yBits} legend={legends.bits} />
       </div>
-      <Figure title={T.secp.distanceChart(s.secp256k1.avalanche, charts.pointDistances)} draw={hw.drawBarChart} data={charts.pointDistances} palette={palette} tip={tips.pointDistances} legend={legends.distances} />
+      <Figure name="secp256k1/distances" title={T.secp.distanceChart(s.secp256k1.avalanche, charts.pointDistances)} draw={hw.drawBarChart} data={charts.pointDistances} palette={palette} tip={tips.pointDistances} legend={legends.distances} />
       <Tests section="secp256k1" s={s} text={text} />
       <p className="hw2-structure">{T.secp.homomorphism(s.secp256k1.homomorphism)}</p>
       <Paras list={T.secp.explain(s)} />
@@ -539,17 +541,17 @@ const Statistics = React.memo(function Statistics({ result, text, palette }) {
       {titles[4]}
       <p>{T.keccak.intro}</p>
       <div className="hw1-charts">
-        <Figure title={T.keccak.bitsChart(s.keccak.addressBits.N)} draw={hw.drawBarChart} data={charts.addressBits} palette={palette} tip={tips.addressBits} legend={legends.bits} />
-        <Figure title={T.keccak.hexChart(s.keccak.firstHex.test.N)} draw={hw.drawBarChart} data={charts.firstHex} palette={palette} tip={tips.firstHex} legend={legends.firstHex} />
+        <Figure name="keccak/bits" title={T.keccak.bitsChart(s.keccak.addressBits.N)} draw={hw.drawBarChart} data={charts.addressBits} palette={palette} tip={tips.addressBits} legend={legends.bits} />
+        <Figure name="keccak/first" title={T.keccak.hexChart(s.keccak.firstHex.test.N)} draw={hw.drawBarChart} data={charts.firstHex} palette={palette} tip={tips.firstHex} legend={legends.firstHex} />
       </div>
-      <Figure title={T.keccak.distanceChart(s.keccak.avalanche, charts.keccakDistances)} draw={hw.drawBarChart} data={charts.keccakDistances} palette={palette} tip={tips.keccakDistances} legend={legends.distances} />
-      <Figure wide title={T.keccak.heatmap} draw={hw.drawHeatmap} data={charts.sac} palette={palette} tip={tips.sac} />
+      <Figure name="keccak/distances" title={T.keccak.distanceChart(s.keccak.avalanche, charts.keccakDistances)} draw={hw.drawBarChart} data={charts.keccakDistances} palette={palette} tip={tips.keccakDistances} legend={legends.distances} />
+      <Figure name="keccak/sac" wide title={T.keccak.heatmap} draw={hw.drawHeatmap} data={charts.sac} palette={palette} tip={tips.sac} />
       <Tests section="keccak" s={s} text={text} />
       <Paras list={T.keccak.explain(s)} />
 
       {titles[5]}
       <p>{T.eip55.intro}</p>
-      <Figure title={T.eip55.lettersChart(s.eip55.letters.test.N)} draw={hw.drawBarChart} data={charts.letters} palette={palette} tip={tips.letters} legend={legends.letters} />
+      <Figure name="eip55/letters" title={T.eip55.lettersChart(s.eip55.letters.test.N)} draw={hw.drawBarChart} data={charts.letters} palette={palette} tip={tips.letters} legend={legends.letters} />
       <Tests section="eip55" s={s} text={text} />
       <Paras list={T.eip55.explain(s)} />
 
@@ -809,7 +811,7 @@ const Homework2 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-2" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-2" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* 1. TASK: la pipeline */}
@@ -824,6 +826,7 @@ const Homework2 = () => {
           <label className="hw2-mnemonic">
             {I.mnemonicLabel}
             <textarea
+              data-control="mnemonic"
               rows={3}
               {...PRIVATE_FIELD}
               maxLength={view.MNEMONIC_MAX_LENGTH}
@@ -836,7 +839,7 @@ const Homework2 = () => {
           <p id="hw2-mnemonic-status" className={a.valid ? 'hw2-check is-ok' : 'hw1-field-error'} role={a.valid ? undefined : 'alert'}>{mnemonicStatus}</p>
           <span className="hw1-buttons">
             <button type="button" className="button alt" onClick={() => change({ mnemonic: hw.TEST_MNEMONIC })}>{I.useTest}</button>
-            <button type="button" className="button alt" onClick={() => generate(12)}>{I.random(12)}</button>
+            <button type="button" data-control="phrase" className="button alt" onClick={() => generate(12)}>{I.random(12)}</button>
             <button type="button" className="button alt" onClick={() => generate(24)}>{I.random(24)}</button>
           </span>
           <p className="hw1-note">{I.randomNote}</p>
@@ -844,6 +847,7 @@ const Homework2 = () => {
             <label className="hw2-passphrase">
               {I.passphraseLabel}
               <input
+                data-control="passphrase"
                 type="text"
                 {...PRIVATE_FIELD}
                 maxLength={view.PASSPHRASE_MAX_LENGTH}
@@ -857,7 +861,7 @@ const Homework2 = () => {
           <div className="hw1-controls">
             <label className="hw2-preset">
               {I.presetLabel}
-              <select value={fields.preset} onChange={(e) => changePreset(e.target.value)}>
+              <select data-control="preset" value={fields.preset} onChange={(e) => changePreset(e.target.value)}>
                 {view.PRESETS.map((p) => <option key={p} value={p}>{I.presets[p]}</option>)}
               </select>
             </label>
@@ -865,6 +869,7 @@ const Homework2 = () => {
               <label className="hw2-path">
                 {I.pathLabel}
                 <input
+                  data-control="customPath"
                   type="text"
                   {...PRIVATE_FIELD}
                   maxLength={view.PATH_MAX_LENGTH}
@@ -878,6 +883,9 @@ const Homework2 = () => {
               <label className="hw2-index">
                 {I.indexLabel}
                 <input
+                  data-control="indexText"
+                  data-min={0}
+                  data-max={view.INDEX_MAX}
                   type="text"
                   inputMode="numeric"
                   {...PRIVATE_FIELD}

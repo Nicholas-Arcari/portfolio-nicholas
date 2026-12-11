@@ -30,9 +30,9 @@ import { marks as marksPlugin } from './kitMarks';
 import { createPlayer } from './kitPlayer';
 import { handles as handlesPlugin, zoomPan } from './kitPlugins';
 import { sketch as sketchPlugin } from './kitSketch';
+import { useZoom } from './useZoom';
+import { ZoomTools } from './ZoomTools';
 import './kitGuide.css';
-
-const HINT_MS = 2200;
 
 /** The player of an animation: back, play or pause, forward, the position and the speed. */
 const ChartPlayer = ({ id, state, player, labels }) => (
@@ -64,8 +64,7 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
   const [own, toggleOwn] = useHidden();
   const hidden = shared || own;
   const off = (offGiven || hiddenParts(legend, hidden)).join(' ');
-  const [zoom, setZoom] = useState({ can: false, zoomed: false });
-  const [hint, setHint] = useState(false);
+  const { zoom, follow } = useZoom();
 
   // the animation: the step on screen, and the player made once (it starts on the last step, where the chart is complete)
   const frames = animation ? Math.max(1, animation.frames) : 1;
@@ -115,24 +114,14 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
     chartRef.current = chart;
     if (handlesRef.current) handlesRef.current.setSpecs(handles.items);
     guideRef.current = attachGuide(guideHost.current, { chart, marks, pencil, handles: handlesRef.current, player });
-    const offRender = chart.on('render', ({ frame }) => setZoom((z) => (z.can === !!frame ? z : { ...z, can: !!frame })));
-    const offView = chart.on('view', () => setZoom((z) => ({ ...z, zoomed: chart.isZoomed() })));
-    let hintTimer = 0;
-    const offHint = chart.on('hint', () => {
-      setHint(true);
-      clearTimeout(hintTimer);
-      hintTimer = setTimeout(() => setHint(false), HINT_MS);
-    });
+    const unfollow = follow(chart);
     const observer = new ResizeObserver((entries) => {
       const width = Math.round(entries[entries.length - 1].contentRect.width);
       if (width > 0) chart.resize(width);
     });
     observer.observe(canvas);
     return () => {
-      clearTimeout(hintTimer);
-      offRender();
-      offView();
-      offHint();
+      unfollow();
       observer.disconnect();
       guideRef.current.destroy();
       chart.destroy();
@@ -142,7 +131,7 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
     };
     // the controller is made once per chart (and per kind of chart: with or without handles); the effects below give it every new value
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draw, lib, schedule, hasHandles, player]);
+  }, [draw, lib, schedule, hasHandles, player, follow]);
 
   useEffect(() => {
     if (chartRef.current) chartRef.current.setData(data);
@@ -169,10 +158,6 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
     if (guideRef.current) guideRef.current.set(guide, language);
   }, [guide, language]);
 
-  // the buttons read the chart only when pressed: handlers, never called while rendering
-  const zoomIn = () => chartRef.current && chartRef.current.zoomBy(1.5);
-  const zoomOut = () => chartRef.current && chartRef.current.zoomBy(1 / 1.5);
-  const reset = () => chartRef.current && chartRef.current.resetView();
   const point = useCallback((parts) => chartRef.current && chartRef.current.setLight(parts), []);
   return (
     <figure className={`${wide ? 'hw1-figure hw1-figure-wide' : 'hw1-figure'} kit-figure${pending ? ' is-pending' : ''}`}>
@@ -180,14 +165,7 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
         <div className="kit-plot">
           <canvas ref={canvasRef} className="hw1-canvas" role="img" aria-label={title} aria-busy={pending || undefined} />
         </div>
-        {zoom.can && (
-          <div className={zoom.zoomed ? 'kit-tools is-zoomed' : 'kit-tools'} role="group" aria-label={labels.tools}>
-            <button type="button" onClick={zoomIn} aria-label={labels.zoomIn} title={labels.zoomIn}>+</button>
-            <button type="button" onClick={zoomOut} aria-label={labels.zoomOut} title={labels.zoomOut} disabled={!zoom.zoomed}>-</button>
-            <button type="button" onClick={reset} aria-label={labels.reset} title={labels.reset} disabled={!zoom.zoomed}>⤢</button>
-          </div>
-        )}
-        {hint && <p className="kit-hint" aria-live="polite">{labels.hint}</p>}
+        <ZoomTools zoom={zoom} chartRef={chartRef} labels={labels} />
         {pending && <p className="kit-busy" role="status">{labels.pending}</p>}
       </div>
       <div ref={guideHost} className="kit-guide" />

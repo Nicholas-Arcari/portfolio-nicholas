@@ -117,7 +117,7 @@ export function agent() {
   const MOST = { question: 62, step: 235, answer: 60, after: 340 };
   // in un campo di testo si scrive una frase vera, poi una parola, poi una lettera
   const writeIn = (field, text) => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
   const SENTENCES = ['The bridge is open tonight, bring the map and wait for the signal', 'hello', 'e'];
@@ -282,7 +282,7 @@ export function agent() {
       const g = guideOf(c);
       const ask = g && g.querySelector('.kit-ask');
       if (!ask) return { question: null };
-      const written = [...document.querySelectorAll('textarea[data-control]')].map((field) => [field, field.value]);
+      const written = [...document.querySelectorAll('textarea[data-control], input[type=text][data-control]')].map((field) => [field, field.value]);
       await until(() => drawn(c), 3000);
       const out = { question: ask.textContent.trim(), steps: 0, wrong: [], tasks: [], words: [] };
       const check = (text, what, most) => {
@@ -472,10 +472,17 @@ export function agent() {
       const c = named(name);
       return { ...box(c), zoomed: zoomed(c), tools: !!tools(c), tip: tip(c), hint: hint(c), hash: hash(c), value: c.getAttribute('aria-valuetext') || '' };
     },
-    // dove sono i pulsanti dello zoom di un grafico
-    buttons(name) {
+    // dove sono i pulsanti dello zoom di un grafico; sotto una mappa piu' alta della finestra si scorre
+    // fino a loro, come farebbe chi legge
+    async buttons(name) {
       const t = tools(named(name));
-      return t ? [...t.querySelectorAll('button')].map((b) => ({ ...box(b), disabled: b.disabled })) : [];
+      if (!t) return [];
+      const r = t.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight) {
+        center(t);
+        await frames(2);
+      }
+      return [...t.querySelectorAll('button')].map((b) => ({ ...box(b), disabled: b.disabled }));
     },
     // le parole di una sezione, senza quello che cambia da se' (l'etichetta sotto il puntatore, i
     // suggerimenti, i lettori delle animazioni) e senza i pulsanti (Play che diventa Pause non e' un

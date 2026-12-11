@@ -27,6 +27,9 @@ const placesOf = (step, stage) => listOf(typeof step.goal === 'function' ? step.
 
 const centre = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
 
+// whether a control has moved between two readings of the parameters
+const differ = (a, b) => Object.keys({ ...a, ...b }).some((key) => a[key] !== b[key]);
+
 // the place that the reader has found; the first one if the chart has other data since then
 const placeFound = (step, m, stage) => {
   const places = placesOf(step, stage);
@@ -71,6 +74,8 @@ export const KINDS = {
   find: {
     task: true,
     enter(step, m, stage) {
+      // what is to be found may lie outside a view that the reader enlarged: the chart comes back whole
+      if (!m.done && !step.closer && stage.chart.isZoomed()) stage.chart.resetView();
       return stage.chart.on('hit', (said) => {
         if (m.done || !said) return;
         const places = placesOf(step, stage);
@@ -228,9 +233,23 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
   let card = null;
   let marked = '';
   let before = null; // the view the reader had, { view }, while a step looks at the chart from closer
+  let shown = {}; // the parameters when the card was last written
 
   const params = (key) => paramsNear(host, key);
-  const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
+  // what the choices of the reader give, in a step that says how (own): worked out again only when a control has moved
+  const ownOf = (now) => {
+    const [s, m] = [steps[index], memory[index]];
+    if (!s || !s.own || !m) return null;
+    if (!m.from || differ(m.from, now)) {
+      m.from = now;
+      m.own = s.own(now);
+    }
+    return m.own;
+  };
+  const context = () => {
+    const now = params();
+    return { data: chart.getData(), params: now, own: ownOf(now), F: numbersIn(lang), lang };
+  };
   const say = (text) => inWords(text, context());
   const step = () => steps[index];
   const kind = () => KINDS[step().kind];
@@ -293,6 +312,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     }
     const s = step();
     const m = memory[index];
+    shown = params();
     const more = kind().view ? kind().view(s, m, stage) : {};
     const found = kind().found ? kind().found(s, m, stage) : null;
     const after = m.done ? [more.after, inWords(s.after, { ...context(), found })].filter(Boolean).join(' ') : null;
@@ -347,6 +367,8 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     if (kind().check) {
       const look = () => {
         if (!m.done && kind().check(step(), m, stage)) stage.done();
+        // the chart may know nothing of the control: the card and the marks follow it on their own
+        else if (step().own && differ(shown, params())) show();
       };
       look();
       timer = setInterval(look, LOOK_MS);

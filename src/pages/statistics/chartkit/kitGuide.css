@@ -5,7 +5,14 @@
  * grafico, e per i programmi scaricabili: la build lo aggiunge in fondo al
  * loro style.css. I colori vengono dalle variabili di chi lo ospita (prima
  * quelle del sito, poi quelle dei programmi), percio' segue i due temi da se'.
+ * In testa, il posto dei pulsanti dello zoom di un disegno che non ha niente di
+ * libero nell'angolo: una guida puo' chiedere di toccare proprio quello che c'e' li'.
  */
+.kit-figure .kit-tools.is-below {
+  top: auto;
+  bottom: 3px;
+}
+
 .kit-guide {
   --kit-accent: var(--accent-text, var(--accent, #d52349));
   --kit-muted: var(--text-muted, var(--muted, #666666));

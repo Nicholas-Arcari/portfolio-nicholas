@@ -75,6 +75,7 @@ export const HOMEWORKS = [
     global: 'Homework2',
     inner: ['../shared/canvas.js', '../shared/barCharts.js', 'wordlist.js'],
     ui: CHARTKIT,
+    guides: true,
     contents: 'The wallet pipeline (BIP-39, BIP-32, BIP-44, secp256k1, Keccak-256, EIP-55),\n * the official test vectors, statistics and command line (node homework2.js [options]).',
     description: 'Homework #1 - Exercise 2 - Statistics: from a wallet seed to an Ethereum address, with BIP-39, BIP-32, BIP-44, secp256k1, Keccak-256 and EIP-55.',
   },

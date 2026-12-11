@@ -6,9 +6,10 @@
 //   guide(domanda, look(...), light(...), find(...), so(...))
 //
 // Ogni testo e' [italiano, inglese], oppure una funzione (c) => [italiano,
-// inglese] quando contiene numeri: c e' { data, params, F, lang }, i dati del
-// grafico com'e' adesso, i parametri dei comandi della sezione, e le
-// funzioni che scrivono i numeri (kitNumbers.js). I numeri quindi non si
+// inglese] quando contiene numeri: c e' { data, params, own, F, lang }, i dati
+// del grafico com'e' adesso, i parametri dei comandi della sezione, che cosa
+// ne viene fuori (own, piu' sotto) e le funzioni che scrivono i numeri
+// (kitNumbers.js). I numeri quindi non si
 // scrivono mai a mano, e seguono i comandi. Vale anche per le parti da
 // accendere e per i segni. Quello che si legge spesso da un grafico e' in
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
@@ -17,7 +18,10 @@
 // quando la guida si apre, e se non serve non si vede. Un passo che parla di
 // un particolare ha `closer: (c) => ({ x, y })`, il pezzo degli assi da
 // guardare ([da, a], o null per tutto): il grafico ci si avvicina da solo, e
-// torna com'era quando i passi parlano d'altro.
+// torna com'era quando i passi parlano d'altro. Un passo `move` il cui
+// comando non cambia il grafico ha `own: (params) => ...`, che cosa viene
+// fuori dalle scelte di chi legge: i testi e i segni lo trovano in c.own, e
+// cosi' il grafico, che mostra tanti casi, fa vedere dove cade il suo.
 import { glue } from './kitGlue.js';
 
 /** A guide: the question the chart answers, and the steps. */

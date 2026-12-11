@@ -1971,6 +1971,7 @@ export const DEFAULT_PALETTE = {
   grid: '#eeeeee',
   bars: '#5c6bc0',
   reference: '#d52349',
+  highlight: '#d52349',
   heatNegative: '#3b6fd8',
   heatZero: '#f2f2f2',
   heatPositive: '#d52349',

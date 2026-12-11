@@ -112,13 +112,17 @@ function drawBars(canvas, data, colours) {
     ctx.setLineDash([5, 4]);
     ctx.lineWidth = 1.5;
     ctx.beginPath();
+    let pen = null; // the height of the piece just drawn
     for (let c = 0; c < columns; c++) {
       const ref = refs[start(c)] ?? 0;
       // a reference outside the heights of a zoomed view is left out
-      if (ref < yMin || ref > top) continue;
-      const y = margin.top + h - ((ref - yMin) / span) * h;
-      ctx.moveTo(margin.left + c * colW, y);
-      ctx.lineTo(margin.left + (c + 1) * colW, y);
+      const y = ref < yMin || ref > top ? null : margin.top + h - ((ref - yMin) / span) * h;
+      if (y !== null) {
+        // bars with the same reference have one line: piece by piece, over thin bars, its dashes would not show
+        if (y !== pen) ctx.moveTo(margin.left + c * colW, y);
+        ctx.lineTo(margin.left + (c + 1) * colW, y);
+      }
+      pen = y;
     }
     ctx.stroke();
     ctx.setLineDash([]);
@@ -132,7 +136,11 @@ function drawBars(canvas, data, colours) {
   if (labels) {
     ctx.textAlign = 'center';
     const barW = w / count;
-    for (const i of labelsUnder(ctx, labels.slice(first, last), barW, allLabels)) ctx.fillText(labels[first + i], margin.left + (i + 0.5) * barW, margin.top + h + 15);
+    for (const i of labelsUnder(ctx, labels.slice(first, last), barW, allLabels)) {
+      // a long label under the first or the last bar stays on the canvas
+      const half = ctx.measureText(labels[first + i]).width / 2 + 1;
+      ctx.fillText(labels[first + i], Math.min(width - half, Math.max(half, margin.left + (i + 0.5) * barW)), margin.top + h + 15);
+    }
   }
 }
 
@@ -176,6 +184,8 @@ export const BARS = Object.freeze({
 // ---------------------------------------------------------------------------
 
 const MAP_MARGIN = Object.freeze({ left: 34, right: 8, top: 18, bottom: 34 });
+/** The room for the buttons of the zoom next to the scale of the colours, in pixels. */
+const MAP_TOOLS = 110;
 
 const hexToRgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 const mix = (a, b, f) => {
@@ -191,7 +201,8 @@ const mix = (a, b, f) => {
  * them in two groups before the column `split`. `minCell`: the side of a
  * cell when the canvas is too narrow for all of them; `rowNumbers`: about
  * eight numbers along the rows. In the frame the rows are counted from the
- * bottom.
+ * bottom, and the buttons of the zoom stand below the map: in its corner they
+ * would cover some cells.
  */
 export function heatmap({ minCell = 2, rowNumbers = false } = {}) {
   const layout = (values, width) => {
@@ -262,7 +273,7 @@ export function heatmap({ minCell = 2, rowNumbers = false } = {}) {
     }
     // the scale of the colours
     const ly = margin.top + rows * cell + 12;
-    const lw = Math.min(200, width - margin.left - margin.right);
+    const lw = Math.min(200, width - margin.left - margin.right - MAP_TOOLS);
     for (let s = 0; s < lw; s++) {
       ctx.fillStyle = colour(((s / (lw - 1)) * 2 - 1) * range);
       ctx.fillRect(margin.left + s, ly, 1, 8);
@@ -281,7 +292,7 @@ export function heatmap({ minCell = 2, rowNumbers = false } = {}) {
     height: (data, width) => layout(data.values, width).height,
     frame(data, width) {
       const V = shown(data, width);
-      return { plot: { x: V.margin.left, y: V.margin.top, w: V.cols * V.cell, h: V.rows * V.cell }, x: { min: V.c0, max: V.c1, log: false }, y: { min: V.rows - V.r1, max: V.rows - V.r0, log: false }, zoom: 'xy' };
+      return { plot: { x: V.margin.left, y: V.margin.top, w: V.cols * V.cell, h: V.rows * V.cell }, x: { min: V.c0, max: V.c1, log: false }, y: { min: V.rows - V.r1, max: V.rows - V.r0, log: false }, zoom: 'xy', tools: 'below' };
     },
     view(data, { x, y }) {
       const rows = data.values.length;

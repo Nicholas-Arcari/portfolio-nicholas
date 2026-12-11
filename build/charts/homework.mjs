@@ -38,10 +38,13 @@ export const HOMEWORK = [
     zip: 'homework2',
     anchors: ['hw2-conclusion'],
     charts: 15,
+    guides: true,
     checks: 45,
     steps: [
       { type: 'box', title: 'le 2048 parole', label: '2048', from: [0.4, 0.05], to: [0.5, 0.9], tip: true },
       { type: 'wheel', title: 'la mappa SAC', label: 'SAC', at: [0.3, 0.3], tip: true },
+      { type: 'sketch', title: 'quanto cambia un\'impronta', section: 'hw2-stats-keccak', chart: 2 },
+      { type: 'sketch', title: 'quante lettere ha un indirizzo', section: 'hw2-stats-eip55', chart: 0 },
     ],
   },
   {

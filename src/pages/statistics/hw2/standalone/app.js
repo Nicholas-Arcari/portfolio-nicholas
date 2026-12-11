@@ -2,16 +2,20 @@
 // L'interfaccia del programma scaricabile, in JavaScript puro: niente React,
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
-// stessi calcoli (homework2.js). La build (build/homework-standalone.js) lo
-// unisce a view.js e texts.js in un unico app.js, uno script classico che si
-// apre anche da file:// con un doppio clic su index.html.
+// stessi calcoli (homework2.js); i pezzi di pagina e chi costruisce i grafici
+// sono quelli del kit (chartkit/kitPage.js). La build
+// (build/homework-standalone.js) lo unisce a view.js, guides.js e texts.js in
+// un unico app.js, uno script classico che si apre anche da file:// con un
+// doppio clic su index.html.
 //
 // Ogni testo entra nella pagina con textContent, mai come HTML: nemmeno
 // quello che si scrive nei campi puo' diventare markup.
 import * as hw from '../homework2.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW2_TEXTS, originalAssignment } from '../texts.js';
-import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { chartMaker, fill } from '../../chartkit/kitPage.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -25,6 +29,7 @@ const PALETTES = {
     grid: '#262626',
     bars: '#7986cb',
     reference: '#ff6b81',
+    highlight: '#ff6b81',
     heatNegative: '#5b8def',
     heatZero: '#1e1e1e',
     heatPositive: '#ff6b81',
@@ -91,25 +96,8 @@ function currentPipeline() {
 }
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi della pagina e i grafici
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => list.filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -125,28 +113,7 @@ const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad'
 /** A labelled value: the label above, the (long, hexadecimal) value below. */
 const value = (label, content, extra = '') => h('div', { class: `value ${extra}`.trim() }, h('span', { class: 'value-label', text: label }), h('code', null, content));
 
-// what the reader hid in the legends, by chart: the statistics are built again with a new sample
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
-
-/**
- * A chart (chartkit/kitDom.js), bars or heatmap: drawn by homework2.js,
- * with the label under the pointer, zoom (by whole bars, by rows and
- * columns) and, with `items`, its legend; `keep` remembers the hidden items
- * when the chart is built again.
- */
-function figure(caption, draw, data, wide = false, tip = null, { items = null, keep: hiddenItems = null } = {}) {
-  return kit.createFigure({ label: caption, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, keep: hiddenItems, wide });
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+const { figure } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 /** A table: column headers, then rows of cells, each { text | node, class?, head? } (head: a row header, th). */
 function table(className, headers, rows) {
@@ -277,6 +244,7 @@ function inputBlock() {
   const I = text.input;
   const f = state.fields;
   controls.mnemonic = h('textarea', {
+    'data-control': 'mnemonic',
     rows: 3,
     ...PRIVATE_FIELD,
     maxlength: view.MNEMONIC_MAX_LENGTH,
@@ -285,6 +253,7 @@ function inputBlock() {
   });
   controls.mnemonic.value = f.mnemonic;
   controls.passphrase = h('input', {
+    'data-control': 'passphrase',
     type: 'text',
     class: 'wide',
     ...PRIVATE_FIELD,
@@ -295,11 +264,14 @@ function inputBlock() {
   controls.passphrase.value = f.passphrase;
   controls.preset = h(
     'select',
-    { onchange: (e) => changePreset(e.target.value) },
+    { 'data-control': 'preset', onchange: (e) => changePreset(e.target.value) },
     view.PRESETS.map((p) => h('option', { value: p, text: I.presets[p] })),
   );
   controls.preset.value = f.preset;
   controls.index = h('input', {
+    'data-control': 'indexText',
+    'data-min': 0,
+    'data-max': view.INDEX_MAX,
     type: 'text',
     inputmode: 'numeric',
     ...PRIVATE_FIELD,
@@ -309,6 +281,7 @@ function inputBlock() {
   });
   controls.index.value = f.indexText;
   controls.path = h('input', {
+    'data-control': 'customPath',
     type: 'text',
     class: 'wide',
     ...PRIVATE_FIELD,
@@ -331,7 +304,7 @@ function inputBlock() {
         'div',
         { class: 'buttons' },
         h('button', { type: 'button', class: 'btn alt', text: I.useTest, onclick: () => changeFields({ mnemonic: hw.TEST_MNEMONIC }, true) }),
-        h('button', { type: 'button', class: 'btn alt', text: I.random(12), onclick: () => changeFields({ mnemonic: hw.generateMnemonic(12) }, true) }),
+        h('button', { type: 'button', 'data-control': 'phrase', class: 'btn alt', text: I.random(12), onclick: () => changeFields({ mnemonic: hw.generateMnemonic(12) }, true) }),
         h('button', { type: 'button', class: 'btn alt', text: I.random(24), onclick: () => changeFields({ mnemonic: hw.generateMnemonic(24) }, true) }),
       ),
       h('p', { class: 'note', text: I.randomNote }),
@@ -749,15 +722,15 @@ function updateStats() {
   const data = view.chartData(s, { decimal: F.decimal, axes: T.axes });
   const tips = view.chartTips(s, data, T.tips);
   // the legends of the bar charts: the bars and the dashed expectation
-  const bars = (name, key) => ({ items: view.barLegend(T.legends[key]), keep: keep(name) });
+  const bars = (key) => view.barLegend(T.legends[key]);
   const summary = view.testSummary(s);
   const smallest = summary.smallest;
   fill(
     regions.stats,
     titles[0],
     h('p', { text: T.bip39.intro }),
-    figure(T.bip39.wordsChart(s.bip39.words.test.N, s.samples.mnemonics), hw.drawBarChart, data.words, true, tips.words, bars('words', 'words')),
-    h('div', { class: 'charts' }, figure(T.bip39.nibbleChart(s.samples.mnemonics), hw.drawBarChart, data.nibble, false, tips.nibble, bars('nibble', 'nibble'))),
+    figure('bip39/words', T.bip39.wordsChart(s.bip39.words.test.N, s.samples.mnemonics), hw.drawBarChart, data.words, { tip: tips.words, items: bars('words') }),
+    h('div', { class: 'charts' }, figure('bip39/checksum', T.bip39.nibbleChart(s.samples.mnemonics), hw.drawBarChart, data.nibble, { wide: false, tip: tips.nibble, items: bars('nibble') })),
     tests('bip39', s),
     paras(T.bip39.explain(s)),
 
@@ -766,8 +739,8 @@ function updateStats() {
     h(
       'div',
       { class: 'charts' },
-      figure(T.seed.bitsChart(s.seed.bits.N), hw.drawBarChart, data.seedBits, false, tips.seedBits, bars('seedBits', 'bits')),
-      figure(T.seed.distanceChart(s.seed.avalanche, data.seedDistances), hw.drawBarChart, data.seedDistances, false, tips.seedDistances, bars('seedDistances', 'distances')),
+      figure('seed/bits', T.seed.bitsChart(s.seed.bits.N), hw.drawBarChart, data.seedBits, { wide: false, tip: tips.seedBits, items: bars('bits') }),
+      figure('seed/distances', T.seed.distanceChart(s.seed.avalanche, data.seedDistances), hw.drawBarChart, data.seedDistances, { wide: false, tip: tips.seedDistances, items: bars('distances') }),
     ),
     tests('seed', s),
     paras(T.seed.explain(s)),
@@ -777,10 +750,10 @@ function updateStats() {
     h(
       'div',
       { class: 'charts' },
-      figure(T.bip32.bitsChart(s.bip32.bits.N), hw.drawBarChart, data.keyBits, false, tips.keyBits, bars('keyBits', 'bits')),
-      figure(T.bip32.distanceChart(s.bip32.siblings, data.siblings), hw.drawBarChart, data.siblings, false, tips.siblings, bars('siblings', 'distances')),
+      figure('bip32/bits', T.bip32.bitsChart(s.bip32.bits.N), hw.drawBarChart, data.keyBits, { wide: false, tip: tips.keyBits, items: bars('bits') }),
+      figure('bip32/siblings', T.bip32.distanceChart(s.bip32.siblings, data.siblings), hw.drawBarChart, data.siblings, { wide: false, tip: tips.siblings, items: bars('distances') }),
     ),
-    figure(T.bip32.heatmap(s.bip32.correlation), hw.drawHeatmap, data.correlation, true, tips.correlation),
+    figure('bip32/correlation', T.bip32.heatmap(s.bip32.correlation), hw.drawHeatmap, data.correlation, { tip: tips.correlation }),
     tests('bip32', s),
     paras(T.bip32.explain(s)),
 
@@ -789,10 +762,10 @@ function updateStats() {
     h(
       'div',
       { class: 'charts' },
-      figure(T.secp.xChart(s.secp256k1.bitsX.N), hw.drawBarChart, data.xBits, false, tips.xBits, bars('xBits', 'bits')),
-      figure(T.secp.yChart(s.secp256k1.bitsY.N), hw.drawBarChart, data.yBits, false, tips.yBits, bars('yBits', 'bits')),
+      figure('secp256k1/x', T.secp.xChart(s.secp256k1.bitsX.N), hw.drawBarChart, data.xBits, { wide: false, tip: tips.xBits, items: bars('bits') }),
+      figure('secp256k1/y', T.secp.yChart(s.secp256k1.bitsY.N), hw.drawBarChart, data.yBits, { wide: false, tip: tips.yBits, items: bars('bits') }),
     ),
-    figure(T.secp.distanceChart(s.secp256k1.avalanche, data.pointDistances), hw.drawBarChart, data.pointDistances, false, tips.pointDistances, bars('pointDistances', 'distances')),
+    figure('secp256k1/distances', T.secp.distanceChart(s.secp256k1.avalanche, data.pointDistances), hw.drawBarChart, data.pointDistances, { wide: false, tip: tips.pointDistances, items: bars('distances') }),
     tests('secp256k1', s),
     h('p', { class: 'structure', text: T.secp.homomorphism(s.secp256k1.homomorphism) }),
     paras(T.secp.explain(s)),
@@ -802,17 +775,17 @@ function updateStats() {
     h(
       'div',
       { class: 'charts' },
-      figure(T.keccak.bitsChart(s.keccak.addressBits.N), hw.drawBarChart, data.addressBits, false, tips.addressBits, bars('addressBits', 'bits')),
-      figure(T.keccak.hexChart(s.keccak.firstHex.test.N), hw.drawBarChart, data.firstHex, false, tips.firstHex, bars('firstHex', 'firstHex')),
+      figure('keccak/bits', T.keccak.bitsChart(s.keccak.addressBits.N), hw.drawBarChart, data.addressBits, { wide: false, tip: tips.addressBits, items: bars('bits') }),
+      figure('keccak/first', T.keccak.hexChart(s.keccak.firstHex.test.N), hw.drawBarChart, data.firstHex, { wide: false, tip: tips.firstHex, items: bars('firstHex') }),
     ),
-    figure(T.keccak.distanceChart(s.keccak.avalanche, data.keccakDistances), hw.drawBarChart, data.keccakDistances, false, tips.keccakDistances, bars('keccakDistances', 'distances')),
-    figure(T.keccak.heatmap, hw.drawHeatmap, data.sac, true, tips.sac),
+    figure('keccak/distances', T.keccak.distanceChart(s.keccak.avalanche, data.keccakDistances), hw.drawBarChart, data.keccakDistances, { wide: false, tip: tips.keccakDistances, items: bars('distances') }),
+    figure('keccak/sac', T.keccak.heatmap, hw.drawHeatmap, data.sac, { tip: tips.sac }),
     tests('keccak', s),
     paras(T.keccak.explain(s)),
 
     titles[5],
     h('p', { text: T.eip55.intro }),
-    figure(T.eip55.lettersChart(s.eip55.letters.test.N), hw.drawBarChart, data.letters, false, tips.letters, bars('letters', 'letters')),
+    figure('eip55/letters', T.eip55.lettersChart(s.eip55.letters.test.N), hw.drawBarChart, data.letters, { wide: false, tip: tips.letters, items: bars('letters') }),
     tests('eip55', s),
     paras(T.eip55.explain(s)),
 

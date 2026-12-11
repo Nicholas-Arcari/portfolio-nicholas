@@ -356,6 +356,47 @@ export function checkTypedAddress(text, reference) {
   return { status: 'invalid', same, letters: r.letters, positions: wrongCasePositions(t, r.expected) };
 }
 
+// ---------------------------------------------------------------------------
+// The wallet of the reader on the charts (guides.js): they show many random
+// cases, and these functions say where the one of the fields falls. Each
+// takes the fields as they are on the page now, and gives null when they are
+// not valid.
+// ---------------------------------------------------------------------------
+
+/** Everything the fields lead to, from the sentence to the address. */
+export function walletOf(fields) {
+  const read = readInputs(fields);
+  if (!read.valid) return null;
+  const { mnemonic, passphrase, path } = appliedInput(read);
+  return hw.keysFromSeed(hw.mnemonicToSeed(mnemonic, passphrase), path);
+}
+
+/** The words of the sentence, by their place in the list, and the value of its checksum when it has the 4 bits of 12 words. */
+export function ownSentence({ mnemonic }) {
+  const { valid, indices, checksum } = hw.analyzeMnemonic(mnemonic);
+  return valid ? { indices, check: checksum.length === 4 ? Number.parseInt(checksum, 2) : null } : null;
+}
+
+/** How many bits of the seed change when the passphrase is added to the sentence; null without one. */
+export function passphraseEffect({ mnemonic, passphrase }) {
+  const { valid, sentence } = hw.analyzeMnemonic(mnemonic);
+  return valid && passphrase ? hw.hammingDistance(hw.mnemonicToSeed(sentence), hw.mnemonicToSeed(sentence, passphrase)) : null;
+}
+
+/** The chosen account: its index, how many bits of its key differ from the key of the next account, the first digit of its address and how many letters it has. */
+export function ownAccount(fields) {
+  const wallet = fields.preset === 'custom' ? null : walletOf(fields);
+  if (!wallet) return null;
+  const index = Number(fields.indexText);
+  const next = hw.keysFromSeed(wallet.seed, hw.pathFor(fields.preset, index + 1));
+  return {
+    index,
+    toNext: hw.hammingDistance(wallet.privateKey, next.privateKey),
+    first: wallet.address.bytes[0] >> 4,
+    letters: wallet.checksum.chars.filter((x) => x.letter).length,
+  };
+}
+
 /** The rows of verifyVectors, grouped in their order. */
 export function vectorGroups(rows) {
   const groups = [];
@@ -420,7 +461,7 @@ function distanceChart(d, decimal) {
     values[c] += d.counts[k];
     expected[c] += d.expected[k];
   }
-  return { values, expected, labels: indexLabels(classes, lo, width), decimal, width, lo, hi };
+  return { values, expected, labels: indexLabels(classes, lo, width), allLabels: true, decimal, width, lo, hi, pairs: d.N, bits: d.n };
 }
 
 /** Bit columns of the index-key heatmap, summed in blocks of this many key bits. */
@@ -448,6 +489,9 @@ function correlationBlocks(c, N) {
   });
 }
 
+/** How often n throws of a coin end with the two sides at least `apart` throws from each other. */
+export const coinsApart = (n, apart) => binomialExpected(n, 0.5, 1).reduce((s, p, k) => (Math.abs(n - 2 * k) >= apart ? s + p : s), 0);
+
 function binomialExpected(n, p, N) {
   const out = [];
   let prob = (1 - p) ** n;
@@ -461,13 +505,14 @@ function binomialExpected(n, p, N) {
 /**
  * The data of every chart of the statistical exploration. `decimal` is
  * the decimal separator of the labels; the axis names of the heatmaps come
- * from the texts.
+ * from the texts. What the drawing does not need (samples, pairs, bits,
+ * typos, pValue) is for the words of the guides.
  */
 export function chartData(s, { decimal = '.', axes = {} } = {}) {
-  const bits = (b) => ({ values: b.fractions, expected: 0.5, labels: indexLabels(b.bits), max: 1, decimal });
+  const bits = (b) => ({ values: b.fractions, expected: 0.5, labels: indexLabels(b.bits), max: 1, decimal, samples: b.N });
   return {
-    words: { values: s.bip39.words.counts, expected: s.bip39.words.test.N / 2048, labels: indexLabels(2048), decimal },
-    nibble: { values: s.bip39.checksumNibble.counts, expected: s.bip39.checksumNibble.test.N / 16, labels: indexLabels(16), decimal },
+    words: { values: s.bip39.words.counts, expected: s.bip39.words.test.N / 2048, labels: indexLabels(2048), decimal, samples: s.samples.mnemonics, pValue: s.bip39.words.test.pValue },
+    nibble: { values: s.bip39.checksumNibble.counts, expected: s.bip39.checksumNibble.test.N / 16, labels: indexLabels(16), allLabels: true, decimal, samples: s.samples.mnemonics, typos: s.bip39.wordTypos },
     seedBits: bits(s.seed.bits),
     seedDistances: distanceChart(s.seed.avalanche, decimal),
     keyBits: bits(s.bip32.bits),
@@ -477,10 +522,10 @@ export function chartData(s, { decimal = '.', axes = {} } = {}) {
     yBits: bits(s.secp256k1.bitsY),
     pointDistances: distanceChart(s.secp256k1.avalanche, decimal),
     addressBits: bits(s.keccak.addressBits),
-    firstHex: { values: s.keccak.firstHex.counts, expected: s.keccak.firstHex.test.N / 16, labels: '0123456789abcdef'.split(''), decimal },
+    firstHex: { values: s.keccak.firstHex.counts, expected: s.keccak.firstHex.test.N / 16, labels: '0123456789abcdef'.split(''), allLabels: true, decimal, samples: s.keccak.firstHex.test.N },
     keccakDistances: distanceChart(s.keccak.avalanche, decimal),
     sac: { values: s.keccak.avalanche.blocks, range: 4, rowLabel: axes.inputBits || '', colLabel: axes.outputBits || '', decimal },
-    letters: { values: s.eip55.letters.counts, expected: binomialExpected(40, 6 / 16, s.eip55.letters.test.N), labels: indexLabels(41), decimal },
+    letters: { values: s.eip55.letters.counts, expected: binomialExpected(40, 6 / 16, s.eip55.letters.test.N), labels: indexLabels(41), allLabels: true, decimal, samples: s.eip55.letters.test.N, typos: s.eip55.typos },
   };
 }
 
@@ -496,7 +541,7 @@ export const barLegend = (labels) => [
 
 /**
  * What the label over each chart of chartData says for the bar or the cell
- * under the pointer (hw.attachChartTooltip), from the same statistics and
+ * under the pointer (attachPointerLabel), from the same statistics and
  * chart data. P is the `tips` part of the texts. A bar may stand for
  * several values when the chart has more of them than pixels (the 2048
  * words): then the label gives the range.
