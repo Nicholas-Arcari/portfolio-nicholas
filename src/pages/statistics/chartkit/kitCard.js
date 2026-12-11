@@ -15,34 +15,68 @@ const say = (node, text) => {
   node.hidden = !next;
 };
 
-/** One control of the section (kitSpec) inside the card: it moves the parameters of the section, like the one above the charts. */
-function controlNode({ spec, read, change }) {
-  const turn = (value) => change(applyControl(spec, read(), value));
-  if (spec.kind === 'slider') {
+// a row of buttons, the pressed one being the value now
+const row = (label, buttons) => el('div', { class: 'kit-answers', role: label ? 'group' : null, 'aria-label': label || null }, buttons);
+const press = (text, onclick) => el('button', { type: 'button', class: 'kit-answer', text, onclick });
+
+/**
+ * A control of the page inside the card, by kind (kitSpec.js, and the plain
+ * ones of kitControls.js): it makes its node and gives, as node.update(now),
+ * what keeps it up to date. turn(value) changes the parameter.
+ */
+const CONTROLS = {
+  slider({ spec }, turn) {
     const id = `kit-c${(uid += 1)}`;
     const label = el('label', { for: id });
     const input = el('input', { id, type: 'range', min: 0, max: spec.values.length - 1, step: 1, oninput: (e) => turn(Number(e.target.value)) });
     const node = el('div', { class: 'kit-move' }, label, input);
-    node.update = (next) => {
-      const index = sliderIndex(next.spec, next.read());
-      const text = next.spec.label(next.spec.values[index]);
+    node.update = (now) => {
+      const index = sliderIndex(now.spec, now.read());
+      const text = now.spec.label(now.spec.values[index]);
       say(label, text);
       if (Number(input.value) !== index) input.value = String(index);
       input.setAttribute('aria-valuetext', text);
     };
     return node;
-  }
-  if (spec.kind === 'choice') {
-    const buttons = spec.options.map(([value, name]) => el('button', { type: 'button', class: 'kit-answer', text: name, onclick: () => turn(value) }));
-    const node = el('div', { class: 'kit-answers', role: 'group', 'aria-label': spec.label }, buttons);
-    node.update = (next) => buttons.forEach((b, i) => {
-      b.setAttribute('aria-pressed', String(next.read()[spec.key] === next.spec.options[i][0]));
-      say(b, next.spec.options[i][1]);
+  },
+  list({ spec }, turn) {
+    const id = `kit-c${(uid += 1)}`;
+    const select = el('select', { id, onchange: (e) => turn(spec.options[e.target.selectedIndex][0]) }, spec.options.map(([, name]) => el('option', { text: name })));
+    const node = el('div', { class: 'kit-move' }, el('label', { for: id, text: spec.label }), select);
+    node.update = (now) => {
+      select.selectedIndex = now.spec.options.findIndex(([value]) => value === now.read()[now.spec.key]);
+    };
+    return node;
+  },
+  choice({ spec }, turn) {
+    const buttons = spec.options.map(([value, name]) => press(name, () => turn(value)));
+    const node = row(spec.label, buttons);
+    node.update = (now) => buttons.forEach((b, i) => {
+      b.setAttribute('aria-pressed', String(now.read()[now.spec.key] === now.spec.options[i][0]));
+      say(b, now.spec.options[i][1]);
     });
     return node;
-  }
-  const node = el('div', { class: 'kit-answers' }, el('button', { type: 'button', class: 'kit-answer', text: spec.label, onclick: () => turn() }));
-  node.update = () => {};
+  },
+  toggle({ spec }, turn) {
+    let on = false;
+    const button = press(spec.label, () => turn(!on));
+    const node = row(null, button);
+    node.update = (now) => {
+      on = !!now.read()[now.spec.key];
+      button.setAttribute('aria-pressed', String(on));
+    };
+    return node;
+  },
+  action({ spec }, turn) {
+    const button = press(spec.label, () => turn());
+    const node = row(null, button);
+    node.update = (now) => say(button, now.spec.label);
+    return node;
+  },
+};
+function controlNode(control) {
+  const node = CONTROLS[control.spec.kind](control, (value) => control.change(applyControl(control.spec, control.read(), value)));
+  node.dataset.kind = control.spec.kind;
   return node;
 }
 

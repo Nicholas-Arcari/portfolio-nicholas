@@ -24,14 +24,12 @@ import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { ChartControls } from './chartkit/ChartControls';
 import { ChartFigure } from './chartkit/ChartFigure';
-import { useChartTools } from './chartkit/ChartTools';
-import { createSourceChart } from './chartkit/kitSource';
+import { SourceCanvas } from './chartkit/SourceCanvas';
 import { createModel } from './chartkit/kitSpec';
-import { zoomPan } from './chartkit/kitPlugins';
-import { ChartLegend } from './ChartLegend';
-import { hiddenParts, useHidden } from './legendState';
+import { hiddenParts, useHidden, useHiddenParts } from './legendState';
 import * as hw from './hw10/homework10';
 import * as view from './hw10/view';
+import { GUIDES } from './hw10/guides';
 import { HW10_TEXTS } from './hw10/texts';
 
 const DOWNLOADS = `${import.meta.env.BASE_URL}downloads/statistics/`;
@@ -51,6 +49,8 @@ const PALETTES = {
 
 const HEADINGS = ['h3', 'h4', 'h5'];
 const SECTION = 'hw1-section hw2 hw3 hw4 hw5 hw6';
+// un canvas che si usa anche dalla tastiera
+const EDITOR = { tabIndex: 0, role: 'application' };
 
 // Un titolo di sezione: id per l'indice, tabIndex -1 perche' l'indice ci
 // porti anche il focus della tastiera.
@@ -65,88 +65,35 @@ const TableTitle = ({ children }) => <p className="hw1-table-title"><strong>{chi
 
 // Un grafico interattivo (chartkit/ChartFigure.jsx), disegnato da homework10.js
 const Figure = ({ block, page, wide = true, shared = {} }) => (
-  <ChartFigure lib={hw} schedule={view.scheduleFrameJob} palette={page.palette} wide={wide} title={block.title} draw={block.draw} data={block.data} tip={block.tip} legend={block.legend} note={block.note} link={block.link} animation={block.animation} handles={block.handles} pending={block.pending} guide={block.guide} format={block.format} {...shared} />
+  <ChartFigure lib={hw} schedule={view.scheduleFrameJob} palette={page.palette} wide={wide} title={block.title} draw={block.draw} data={block.data} tip={block.tip} legend={block.legend} note={block.note} link={block.link} animation={block.animation} handles={block.handles} pending={block.pending} name={block.guide} {...shared} />
 );
-
-// Le parti nascoste dalla legenda di un editor, come lista che non cambia finche' non si preme un pulsante
-function useHiddenParts(legend) {
-  const [off, toggle] = useHidden();
-  const key = hiddenParts(legend, off).join(' ');
-  const parts = useMemo(() => (key ? key.split(' ') : []), [key]);
-  return [off, toggle, parts];
-}
 
 // Le maniglie da trascinare (attachHandlesEditor in homework10.js): il punto
 // dei conteggi attesi sulla mappa, le masse di una legge. I posti delle
 // maniglie stanno nel modello della sezione: quando cambiano da fuori (un
 // esempio pronto) l'editor li segue (view.followBlock).
 const Editor = ({ block, page }) => {
-  const canvasRef = useRef(null);
-  const editorRef = useRef(null);
-  const chartRef = useRef(null);
+  const source = useRef(null);
   const blockRef = useRef(block);
-  const { attach, tools, plugins, point } = useChartTools({ guide: block.guide, format: block.format });
-  const { palette, decimal } = page;
   const [off, toggle, hidden] = useHiddenParts(block.legend);
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    let chart = null;
-    const editor = hw.attachHandlesEditor(canvas, {
-      ...block.setup,
-      handles: block.handles,
-      params: block.params,
-      palette,
-      decimal,
-      hidden,
-      describe: (id, state) => blockRef.current.describe(id, state),
-      tip: (hit, state) => (blockRef.current.tip ? blockRef.current.tip(hit, state) : null),
-      onChange: (state) => blockRef.current.onChange(state),
-      requestDraw: () => chart && chart.redraw(),
-    });
-    editorRef.current = editor;
-    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [...plugins, zoomPan({ drag: false, panKeys: 'shift' })] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      editor.destroy();
-      editorRef.current = null;
-      chartRef.current = null;
-    };
-    // the editor is made once; the effects below give it every new value
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const create = (canvas, requestDraw) => hw.attachHandlesEditor(canvas, {
+    ...block.setup,
+    handles: block.handles,
+    params: block.params,
+    palette: page.palette,
+    decimal: page.decimal,
+    hidden,
+    describe: (id, state) => blockRef.current.describe(id, state),
+    tip: (hit, state) => (blockRef.current.tip ? blockRef.current.tip(hit, state) : null),
+    onChange: (state) => blockRef.current.onChange(state),
+    requestDraw,
+  });
   useEffect(() => {
     blockRef.current = block;
-    if (editorRef.current) view.followBlock(editorRef.current, block);
+    if (source.current) view.followBlock(source.current, block);
   }, [block]);
-  useEffect(() => {
-    if (editorRef.current) editorRef.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
-  useEffect(() => {
-    if (editorRef.current) editorRef.current.setDecimal(decimal);
-  }, [decimal]);
-  useEffect(() => {
-    if (editorRef.current) editorRef.current.setHidden(hidden);
-  }, [hidden]);
   return (
-    <>
-      <div className="kit-stage kit-source">
-        <div className="kit-plot">
-          <canvas ref={canvasRef} className={`hw1-canvas hw7-editor hw10-${block.name}`} tabIndex={0} role="application" aria-label={block.label} />
-        </div>
-        {tools}
-      </div>
-      <ChartLegend items={block.legend} palette={palette} hidden={off} onToggle={toggle} onPoint={point} />
-    </>
+    <SourceCanvas name={block.guide} lib={hw} create={create} sourceRef={source} follow={{ setDecimal: page.decimal, setHidden: hidden }} palette={page.palette} label={block.label} className={`hw1-canvas hw7-editor hw10-${block.name}`} attrs={EDITOR} legend={block.legend} hidden={off} onToggle={toggle} />
   );
 };
 
@@ -341,7 +288,7 @@ const Homework10 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-10" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-10" sidebar={sidebar} toc={toc} guides={GUIDES}>
       {view.GROUPS.map((group) => (
         <section key={group[0].id} className={view.isFar(group) ? `${SECTION} hw2-far` : SECTION}>
           {group.map((s) => (view.isTry(s) ? <div key={s.id} className="hw4-try">{show(s)}</div> : show(s)))}

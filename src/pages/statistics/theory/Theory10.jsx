@@ -4,7 +4,7 @@
 // dell'homework; quelle dei riquadri hanno gia' le loro righe.
 import React from 'react';
 import TheoryPage from '../TheoryPage';
-import { glue } from '../hw10/glue';
+import { glue } from '../chartkit/kitGlue';
 import THEORY from './homework10';
 
 const AS_WRITTEN = ['formula', 'id', 'time'];

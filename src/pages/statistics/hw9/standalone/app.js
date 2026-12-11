@@ -17,8 +17,11 @@
 // quello che si scrive nei campi puo' diventare markup.
 import * as hw from '../homework9.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW9_TEXTS, originalAssignment } from '../texts.js';
-import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { chartMaker, choices, fill, refresh, select, slider } from '../../chartkit/kitPage.js';
+import { createRun } from '../../chartkit/kitRuns.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -105,11 +108,13 @@ const regions = {};
 let facts = null;
 let labRows = null;
 let labFacts = null;
-// il processo scelto: la traiettoria e i risultati dei calcoli lunghi, con la chiave dei loro parametri
+// il processo scelto: la traiettoria e i calcoli lunghi, a fette di pochi millisecondi (chartkit/kitRuns.js)
 let path = null;
-const runs = { reps: { key: null, value: null, progress: null }, methods: { key: null, value: null, progress: null }, lilliefors: { key: null, value: null, progress: null } };
+const runs = { reps: createRun(), methods: createRun(), lilliefors: createRun() };
 // i flussi della 1.6
 let streams = null;
+// le ultime ripetizioni finite: il loro grafico resta mentre si calcolano le nuove
+let lastRepeats = null;
 // il dataset scelto e i suoi numeri: { key, points, q, names, label, two, degrees, exact }
 let data = null;
 // i calcoli lenti, fatti una volta dopo il primo disegno
@@ -123,24 +128,6 @@ const live = { process: null, frame: 0, figures: null };
 // ---------------------------------------------------------------------------
 // DOM: un aiutante minimo, i grafici e il loro ridisegno
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => (Array.isArray(list) ? list : [list]).filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -160,36 +147,8 @@ const list = (items) => h('ul', null, items.map((t) => h('li', { text: t })));
 const tryBox = (id, label, ...children) => h('div', { class: 'try' }, title(id, 2, label), children);
 const charts = (...figures) => h('div', { class: 'charts' }, figures);
 
-// what the reader hid in the legends of the charts that are built again (another choice, a slider)
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework9.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`),
- * zoom, and the player of an `animation`. `keep` is the set of hidden
- * items that outlives the chart.
- */
-function figure(label, draw, chartData, { wide = false, tip = null, items = null, note: noteText = null, link = null, table: tableId = null, keep: hiddenItems = null, animation = null, handles = null } = {}) {
-  return kit.createFigure({ label, draw, data: chartData, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note: noteText, link, table: tableId, keep: hiddenItems, wide, animation, handles });
-}
-
-/** Redraws a chart in place, with new data, label and tip, without replacing its canvas. */
-function refreshFigure(fig, label, chartData, tip) {
-  fig.kit.setData(chartData);
-  fig.kit.setTip(tip);
-  fig.kit.setLabel(label);
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  if (!region) return;
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+// i grafici dell'homework (chartkit/kitPage.js): ognuno ha un nome, 'sezione/grafico', con cui trova la sua guida (guides.js) e resta al suo posto quando la sua regione si ridisegna
+const { figure, source } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 /** A table: column headers, then rows of cells, each { text | node, class?, head? }, with the part of the chart a row belongs to (`part`: the legend hides it); `id` for a table tied to a chart. */
 function table(className, headers, rows, id = null) {
@@ -223,77 +182,7 @@ function discussion(className, headers, rows) {
   );
 }
 
-/** A choice among a few values: the pressed button is the active one. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => pick(key) }));
-  function pick(key) {
-    options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-    onChange(key);
-  }
-  return h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-}
-
-/** A slider on indices from 0 to max; label(text) changes its label. */
-function slider(id, label, max, value, onChange) {
-  const labelEl = h('label', { for: id, text: label });
-  const input = h('input', { id, type: 'range', min: 0, max, step: 1, value, 'aria-valuetext': label, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, labelEl, input),
-    input,
-    label(textLabel) {
-      labelEl.textContent = textLabel;
-      input.setAttribute('aria-valuetext', textLabel);
-    },
-  };
-}
-
-/** A choice from a long list (the streams of the laboratory, the variables of NSL-KDD). */
-function select(id, label, options, value, onChange) {
-  return h(
-    'div',
-    null,
-    h('label', { for: id, text: label }),
-    h('select', { id, onchange: (e) => onChange(e.target.value) }, options.map(([key, name]) => h('option', { value: key, text: name, selected: String(key) === String(value) }))),
-  );
-}
-
 const SECTION_CLASS = 'section';
-
-// ---------------------------------------------------------------------------
-// I calcoli lunghi, a fette di pochi millisecondi
-// ---------------------------------------------------------------------------
-
-/**
- * Runs a generator of the library a little at a time and keeps its result
- * in runs[name] with the key of its parameters: a run with the same key is
- * not done twice (a change of language keeps the results), a new key stops
- * the old run.
- */
-function runSteps(name, key, make, onChange) {
-  const run = runs[name];
-  if (run.key === key && (run.value || run.timer)) return;
-  clearTimeout(run.timer);
-  Object.assign(run, { key, value: null, progress: null, timer: 0 });
-  let steps = null;
-  const tick = () => {
-    if (run.key !== key) return;
-    if (!steps) steps = make();
-    const end = performance.now() + 12;
-    let step = steps.next();
-    while (!step.done && performance.now() < end) step = steps.next();
-    if (run.key !== key) return;
-    if (step.done) {
-      run.value = step.value;
-      run.progress = null;
-      run.timer = 0;
-    } else {
-      run.progress = step.value;
-      run.timer = setTimeout(tick, 0);
-    }
-    onChange();
-  };
-  run.timer = setTimeout(tick, 0);
-}
 
 // ---------------------------------------------------------------------------
 // 0. La consegna
@@ -343,15 +232,17 @@ function changeProcess() {
 function startProcessRuns() {
   const { lambda, T, R } = processNow();
   const key = processKey();
-  runSteps('reps', key, () => hw.replicationSteps({ lambda, T, R }), () => {
-    updateArrival();
-    if (runs.reps.value) {
-      updateCounts();
-      updateTests();
-      updateConclusion();
+  runs.reps.start(key, () => hw.replicationSteps({ lambda, T, R }), () => {
+    if (!runs.reps.value) {
+      if (regions.arrivalProgress) regions.arrivalProgress.textContent = arrivalProgress();
+      return;
     }
+    updateArrival();
+    updateCounts();
+    updateTests();
+    updateConclusion();
   });
-  runSteps('methods', key, () => view.methodRowSteps({ lambda, T, R }), () => {
+  runs.methods.start(key, () => view.methodRowSteps({ lambda, T, R }), () => {
     updateMethods();
     if (runs.methods.value) updateConclusion();
   });
@@ -381,7 +272,7 @@ function simulationControls() {
     set({ T: v });
   });
   const repsBox = h('div');
-  const repsChoices = () => choices(S.repetitionsLabel(hw.REPETITIONS[c.R]), hw.REPETITIONS.map((v, i) => [i, F.int(v)]), c.R, (v) => {
+  const repsChoices = () => choices('repetitions', S.repetitionsLabel(hw.REPETITIONS[c.R]), hw.REPETITIONS.map((v, i) => [i, F.int(v)]), c.R, (v) => {
     set({ R: v });
     repsBox.replaceChildren(repsChoices());
   });
@@ -390,7 +281,7 @@ function simulationControls() {
     lambda.el,
     horizon.el,
     repsBox,
-    choices(S.methodLabel, hw.METHODS.map((m) => [m, text.names.methods[m]]), c.method, (method) => set({ method })),
+    choices('method', S.methodLabel, hw.METHODS.map((m) => [m, text.names.methods[m]]), c.method, (method) => set({ method })),
     h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn alt', text: S.newPath, onclick: () => set({ draw: state.process.draw + 1 }) })),
   ];
 }
@@ -404,7 +295,7 @@ function updatePath() {
   const chartData = view.pathData(path.arrivals, lambda, T, { decimal: F.decimal, names });
   fill(
     regions.path,
-    charts(figure(S.pathTitle(lambda, T, N.methods[state.process.method]), hw.drawPlane, chartData, { wide: true, tip: view.tips.path(path.arrivals, text.tips), items: view.legends.path(text), keep: keep('path'), note: S.pathNote, animation: view.pathAnimation(path.arrivals, lambda, T, { decimal: F.decimal, names }) })),
+    charts(figure('simulation/path', S.pathTitle(lambda, T, N.methods[state.process.method]), hw.drawPlane, chartData, { wide: true, tip: view.tips.path(path.arrivals, text.tips), items: view.legends.path(text), note: S.pathNote, animation: view.pathAnimation(path.arrivals, lambda, T, { decimal: F.decimal, names }) })),
     caption(path.analysis ? S.readout(path, lambda, T) : S.tooFew(path.arrivals.length)),
   );
 }
@@ -446,9 +337,9 @@ function drawLive() {
   const { snap, charts: c } = liveCharts();
   const lambda = snap.lambda;
   const f = live.figures;
-  refreshFigure(f.path, T.pathTitle(lambda), c.path, view.tips.path(snap.arrivals, text.tips));
-  refreshFigure(f.gaps, T.gapsTitle(lambda), c.gapsChart, view.tips.bar(c.gapsChart, text.tips));
-  refreshFigure(f.counts, T.countsTitle(lambda), c.countsChart, view.tips.count(c.countsChart, (k) => hw.poissonPmf(k, c.mu), text.tips));
+  refresh(f.path, T.pathTitle(lambda), c.path, view.tips.path(snap.arrivals, text.tips));
+  refresh(f.gaps, T.gapsTitle(lambda), c.gapsChart, view.tips.bar(c.gapsChart, text.tips));
+  refresh(f.counts, T.countsTitle(lambda), c.countsChart, view.tips.count(c.countsChart, (k) => hw.poissonPmf(k, c.mu), text.tips));
   f.readout.replaceChildren(h('p', null, h('strong', { text: T.readout(snap, c) })));
   f.stopped.hidden = !live.process.full;
   f.stopped.textContent = live.process.full ? T.stopped(snap.arrivals.length) : '';
@@ -500,7 +391,7 @@ function tryLiveBlock() {
     fresh();
     drawLive();
   });
-  const play = h('button', { type: 'button', class: 'btn', 'aria-pressed': String(s.playing), text: s.playing ? T.pause : T.play, onclick: () => {
+  const play = h('button', { type: 'button', 'data-control': 'live-run', class: 'btn', 'aria-pressed': String(s.playing), text: s.playing ? T.pause : T.play, onclick: () => {
     s.playing = !s.playing;
     if (s.playing) playLive();
     else stopLive();
@@ -514,9 +405,9 @@ function tryLiveBlock() {
     drawLive();
   } });
   live.figures = {
-    path: figure(T.pathTitle(lambda), hw.drawPlane, c.path, { wide: true, tip: view.tips.path(snap.arrivals, text.tips), items: view.legends.path(text), keep: keep('live-path') }),
-    gaps: figure(T.gapsTitle(lambda), hw.drawHistogram, c.gapsChart, { tip: view.tips.bar(c.gapsChart, text.tips), items: view.legends.liveGaps(text), keep: keep('live-gaps') }),
-    counts: figure(T.countsTitle(lambda), hw.drawHistogram, c.countsChart, { tip: view.tips.count(c.countsChart, (k) => hw.poissonPmf(k, c.mu), text.tips), items: view.legends.liveCounts(text), keep: keep('live-counts') }),
+    path: figure('tryLive/path', T.pathTitle(lambda), hw.drawPlane, c.path, { wide: true, tip: view.tips.path(snap.arrivals, text.tips), items: view.legends.path(text) }),
+    gaps: figure('tryLive/gaps', T.gapsTitle(lambda), hw.drawHistogram, c.gapsChart, { tip: view.tips.bar(c.gapsChart, text.tips), items: view.legends.liveGaps(text) }),
+    counts: figure('tryLive/counts', T.countsTitle(lambda), hw.drawHistogram, c.countsChart, { tip: view.tips.count(c.countsChart, (k) => hw.poissonPmf(k, c.mu), text.tips), items: view.legends.liveCounts(text) }),
     readout: h('div', { class: 'caption line', 'aria-live': 'off' }, h('p', null, h('strong', { text: T.readout(snap, c) }))),
     stopped: h('p', { class: 'note', hidden: !live.process.full, text: live.process.full ? T.stopped(snap.arrivals.length) : '' }),
     play,
@@ -527,7 +418,7 @@ function tryLiveBlock() {
     text.sections.tryLive,
     paras(T.intro),
     lambdaSlider.el,
-    choices(T.speedLabel, view.LIVE_SPEEDS.map((v, i) => [i, `${F.int(v)}×`]), s.speed, (v) => {
+    choices('speed', T.speedLabel, view.LIVE_SPEEDS.map((v, i) => [i, `${F.int(v)}×`]), s.speed, (v) => {
       s.speed = v;
     }),
     h('p', { class: 'actions' }, play, restart),
@@ -563,10 +454,10 @@ function updateInterarrival() {
     regions.interarrival,
     head,
     charts(
-      figure(I.histTitle(lambda), hw.drawHistogram, hist, { tip: view.tips.bar(hist, text.tips), items: view.legends.gaps(text), keep: keep('gaps') }),
-      figure(I.ecdfTitle(lambda), hw.drawPlane, ecdf.data, { tip: view.tips.ecdf(ecdf.sorted, cdf, text.tips), items: view.legends.ecdf(text, '1 - e^(-λx)'), keep: keep('gaps-ecdf') }),
-      figure(I.qqTitle(lambda), hw.drawPlane, qq.data, { tip: view.tips.qq(qq, text.tips), items: view.legends.qq(text), keep: keep('gaps-qq') }),
-      path.memory && figure(I.memoryTitle(lambda), hw.drawLineChart, view.memoryData(path.memory, F.decimal), { tip: view.tips.memory(path.memory, F, text.tips), items: view.legends.memory(text, lambda, F), keep: keep('memory') }),
+      figure('interarrival/hist', I.histTitle(lambda), hw.drawHistogram, hist, { tip: view.tips.bar(hist, text.tips), items: view.legends.gaps(text) }),
+      figure('interarrival/ecdf', I.ecdfTitle(lambda), hw.drawPlane, ecdf.data, { tip: view.tips.ecdf(ecdf.sorted, cdf, text.tips), items: view.legends.ecdf(text, '1 - e^(-λx)') }),
+      figure('interarrival/qq', I.qqTitle(lambda), hw.drawPlane, qq.data, { tip: view.tips.qq(qq, text.tips), items: view.legends.qq(text) }),
+      path.memory && figure('interarrival/memory', I.memoryTitle(lambda), hw.drawLineChart, view.memoryData(path.memory, F.decimal), { tip: view.tips.memory(path.memory, F, text.tips), items: view.legends.memory(text, lambda, F) }),
     ),
     h('p', { text: I.memoryText }),
     subtitle(I.tableTitle),
@@ -580,50 +471,62 @@ function updateInterarrival() {
 // 1.4 I tempi di arrivo
 // ---------------------------------------------------------------------------
 
-function updateArrival() {
+const arrivalProgress = () => {
+  const { progress, key } = runs.reps;
+  return progress && key === processKey() ? text.simulation.running(progress.done, processNow().R) : text.ui.computing;
+};
+
+/** The charts of the last run that is over, with its own parameters: while another one is going on they stay on screen, marked as waiting. */
+function arrivalCharts(k) {
+  const last = runs.reps.last;
+  if (!last) return null;
   const A = text.arrival;
   const F = text.fmt;
   const N = text.names;
+  const { lambda, R } = last;
+  const times = last.times[hw.ORDERS.indexOf(k)];
+  const cdf = (t) => hw.gammaCdf(t, k, lambda);
+  const hist = view.orderHistogramData(times, k, lambda, F.decimal);
+  const ecdf = view.ecdfData(times, cdf, { decimal: F.decimal, names: { x: N.tk(k), y: N.ecdfY } });
+  const waiting = !repsFacts();
+  return charts(
+    figure('arrival/hist', A.histTitle(k, lambda, R), hw.drawHistogram, hist, { tip: view.tips.bar(hist, text.tips), items: view.legends.order(text, k), pending: waiting }),
+    figure('arrival/ecdf', A.ecdfTitle(k, lambda), hw.drawPlane, ecdf.data, { tip: view.tips.ecdf(ecdf.sorted, cdf, text.tips), items: view.legends.ecdf(text, `P(Gamma(${k}, λ) ≤ t)`), pending: waiting }),
+  );
+}
+
+function updateArrival() {
+  const A = text.arrival;
+  const F = text.fmt;
   const { lambda, R } = processNow();
   const k = state.k;
   const reps = repsFacts();
-  const head = [
+  const order = reps && reps.orders[hw.ORDERS.indexOf(k)];
+  regions.arrivalProgress = reps ? null : pending(arrivalProgress());
+  fill(
+    regions.arrival,
     theorem(A.theorem),
     paras(A.proofs),
     formulas(A.formulas),
     h('p', { text: A.intro(R) }),
-    choices(A.orderLabel, hw.ORDERS.map((v) => [v, `k = ${v}`]), k, (v) => {
+    choices('order', A.orderLabel, hw.ORDERS.map((v) => [v, `k = ${v}`]), k, (v) => {
       state.k = v;
       updateArrival();
       updateTests();
     }),
-  ];
-  if (!reps) {
-    const run = runs.reps;
-    fill(regions.arrival, head, pending(run.progress && run.key === processKey() ? text.simulation.running(run.progress.done, R) : text.ui.computing));
-    return;
-  }
-  const index = hw.ORDERS.indexOf(k);
-  const order = reps.orders[index];
-  const times = reps.reps.times[index];
-  const cdf = (t) => hw.gammaCdf(t, k, lambda);
-  const hist = view.orderHistogramData(times, k, lambda, F.decimal);
-  const ecdf = view.ecdfData(times, cdf, { decimal: F.decimal, names: { x: N.tk(k), y: N.ecdfY } });
-  fill(
-    regions.arrival,
-    head,
-    charts(
-      figure(A.histTitle(k, lambda, R), hw.drawHistogram, hist, { tip: view.tips.bar(hist, text.tips), items: view.legends.order(text, k), keep: keep('order') }),
-      figure(A.ecdfTitle(k, lambda), hw.drawPlane, ecdf.data, { tip: view.tips.ecdf(ecdf.sorted, cdf, text.tips), items: view.legends.ecdf(text, `P(Gamma(${k}, λ) ≤ t)`), keep: keep('order-ecdf') }),
-    ),
-    caption(A.result(order, lambda)),
-    subtitle(A.tableTitle(R)),
-    table(
-      'compact num wide-table',
-      ['k', 'mean', 'theoryMean', 'variance', 'theoryVariance', 'D', 'p'].map((c) => A.cols[c]),
-      reps.orders.map((o) => ({ class: o.k === k ? 'is-marked' : null, cells: [{ head: true, text: String(o.k) }, { text: F.num(o.mean, 4) }, { text: F.num(o.theoryMean, 4) }, { text: F.num(o.variance, 4) }, { text: F.num(o.theoryVariance, 4) }, { text: F.num(o.ks.D, 4) }, { text: F.p(o.ks.p, o.ks.log10p) }] })),
-    ),
-    h('p', { text: A.multiple(reps.orders) }),
+    arrivalCharts(k),
+    reps
+      ? [
+        caption(A.result(order, lambda)),
+        subtitle(A.tableTitle(R)),
+        table(
+          'compact num wide-table',
+          ['k', 'mean', 'theoryMean', 'variance', 'theoryVariance', 'D', 'p'].map((c) => A.cols[c]),
+          reps.orders.map((o) => ({ class: o.k === k ? 'is-marked' : null, cells: [{ head: true, text: String(o.k) }, { text: F.num(o.mean, 4) }, { text: F.num(o.theoryMean, 4) }, { text: F.num(o.variance, 4) }, { text: F.num(o.theoryVariance, 4) }, { text: F.num(o.ks.D, 4) }, { text: F.p(o.ks.p, o.ks.log10p) }] })),
+        ),
+        h('p', { text: A.multiple(reps.orders) }),
+      ]
+      : regions.arrivalProgress,
   );
 }
 
@@ -635,13 +538,15 @@ function updateCounts() {
   const C = text.counts;
   const F = text.fmt;
   const N = text.names;
-  const { lambda, T, R } = processNow();
-  const mu = lambda * T;
+  const { lambda, T } = processNow();
   const reps = repsFacts();
+  // the last repetitions that are over, with their own parameters
+  const last = runs.reps.last;
+  const mu = last ? last.lambda * last.T : 0;
   const shares = Float64Array.from(path.arrivals, (t) => t / T);
   const uniformCdf = (u) => Math.min(1, Math.max(0, u));
   const uniform = shares.length >= 3 ? view.ecdfData(shares, uniformCdf, { x0: 0, x1: 1, decimal: F.decimal, names: { x: N.share, y: N.ecdfY } }) : null;
-  const counts = reps ? view.countsData(reps.reps.counts, mu, F.decimal) : null;
+  const counts = last ? view.countsData(last.counts, mu, F.decimal) : null;
   fill(
     regions.counts,
     theorem(C.theorem),
@@ -651,8 +556,8 @@ function updateCounts() {
     formulas(C.formulas),
     h('p', { text: C.tests }),
     charts(
-      counts && figure(C.countsTitle(lambda, T, R), hw.drawHistogram, counts, { tip: view.tips.count(counts, (k) => hw.poissonPmf(k, mu), text.tips), items: view.legends.counts(text), keep: keep('counts') }),
-      uniform && figure(C.uniformTitle(path.arrivals.length, T), hw.drawPlane, uniform.data, { tip: view.tips.ecdf(uniform.sorted, uniformCdf, text.tips), items: view.legends.ecdf(text, 'F(u) = u'), keep: keep('uniform') }),
+      counts && figure('counts/hist', C.countsTitle(last.lambda, last.T, last.R), hw.drawHistogram, counts, { tip: view.tips.count(counts, (k) => hw.poissonPmf(k, mu), text.tips), items: view.legends.counts(text), pending: !reps }),
+      uniform && figure('counts/uniform', C.uniformTitle(path.arrivals.length, T), hw.drawPlane, uniform.data, { tip: view.tips.ecdf(uniform.sorted, uniformCdf, text.tips), items: view.legends.ecdf(text, 'F(u) = u') }),
     ),
     reps ? caption(C.result(reps, lambda, T)) : pending(text.ui.computing),
     path.uniform && h('p', { text: C.uniformResult(path.uniform) }),
@@ -678,10 +583,10 @@ function updateTryBuild() {
   fill(
     regions.tryBuild,
     charts(
-      figure(B.countsTitle(grid.n, p, grid.R), hw.drawHistogram, counts, { tip: view.tips.count(counts, (k) => hw.poissonPmf(k, grid.mu), text.tips), items: view.legends.gridCounts(text), keep: keep('grid-counts') }),
-      gaps && figure(B.gapsTitle(grid.dt), hw.drawPlane, gaps.data, { tip: view.tips.ecdf(gaps.sorted, cdf, text.tips), items: view.legends.ecdf(text, '1 - e^(-λx)'), keep: keep('grid-gaps') }),
+      figure('tryBuild/counts', B.countsTitle(grid.n, p, grid.R), hw.drawHistogram, counts, { tip: view.tips.count(counts, (k) => hw.poissonPmf(k, grid.mu), text.tips), items: view.legends.gridCounts(text) }),
+      gaps && figure('tryBuild/gaps', B.gapsTitle(grid.dt), hw.drawPlane, gaps.data, { tip: view.tips.ecdf(gaps.sorted, cdf, text.tips), items: view.legends.ecdf(text, '1 - e^(-λx)') }),
     ),
-    charts(figure(B.distancesTitle(lambda * T), hw.drawLineChart, view.distancesData(rows, F.decimal), { wide: true, tip: view.tips.distances(rows, text.tips), items: view.legends.distances(text), keep: keep('distances'), link: view.links.distances, table: view.LINKED_TABLES.distances })),
+    charts(figure('tryBuild/distances', B.distancesTitle(lambda * T), hw.drawLineChart, view.distancesData(rows, F.decimal), { wide: true, tip: view.tips.distances(rows, text.tips), items: view.legends.distances(text), link: view.links.distances, table: view.LINKED_TABLES.distances })),
     caption(B.readout(grid, hw.dispersionTest(grid.counts))),
     h(
       'details',
@@ -728,7 +633,8 @@ function updateSuperposition() {
   const { c, merged, thin, repeats } = streams;
   const sum = view.superData(merged, c.T, F.decimal, { x: N.time, y: N.count });
   const gaps = view.gapHistogramData(merged.gaps, merged.rate, F.decimal);
-  const scatter = repeats ? view.thinScatterData(repeats, F.decimal, { x: N.kept, y: N.rest }) : null;
+  const shown = repeats || lastRepeats;
+  const scatter = shown ? view.thinScatterData(shown, F.decimal, { x: N.kept, y: N.rest }) : null;
   const rowName = (k) => (typeof P.rows[k] === 'function' ? P.rows[k](repeats.R) : P.rows[k]);
   const every = thin.every;
   const rows = repeats
@@ -748,10 +654,10 @@ function updateSuperposition() {
     : [];
   fill(
     regions.superposition,
-    charts(figure(P.superTitle(c.benign, c.attack), hw.drawPlane, sum, { wide: true, tip: view.tips.super(merged, text.tips), items: view.legends.super(text), keep: keep('super') })),
+    charts(figure('superposition/sum', P.superTitle(c.benign, c.attack), hw.drawPlane, sum, { wide: true, tip: view.tips.super(merged, text.tips), items: view.legends.super(text) })),
     charts(
-      figure(P.mergedTitle(merged.rate), hw.drawHistogram, gaps, { tip: view.tips.bar(gaps, text.tips), items: view.legends.gaps(text), keep: keep('merged') }),
-      scatter && figure(P.thinTitle(c.p, repeats.R), hw.drawPlane, scatter.data, { tip: view.tips.thin(scatter, text.tips), items: view.legends.thin(text), keep: keep('thin') }),
+      figure('superposition/gaps', P.mergedTitle(merged.rate), hw.drawHistogram, gaps, { tip: view.tips.bar(gaps, text.tips), items: view.legends.gaps(text) }),
+      scatter && figure('superposition/thin', P.thinTitle(shown.p, shown.R), hw.drawPlane, scatter.data, { tip: view.tips.thin(scatter, text.tips), items: view.legends.thin(text), pending: !repeats }),
     ),
     repeats
       ? [
@@ -773,6 +679,7 @@ function changeStreams() {
     if (streams !== mine) return;
     const { c } = mine;
     mine.repeats = hw.streamRepeats({ benign: c.benign, attack: c.attack, p: c.p, T: c.T, R: c.R });
+    lastRepeats = mine.repeats;
     updateSuperposition();
     updateTests();
     updateConclusion();
@@ -797,7 +704,7 @@ function superpositionBlock() {
     set({ attack: v });
   });
   const pBox = h('div');
-  const pChoices = () => choices(P.pLabel(hw.THIN_PS[s.p]), hw.THIN_PS.map((v, i) => [i, F.plain(v)]), s.p, (v) => {
+  const pChoices = () => choices('thin', P.pLabel(hw.THIN_PS[s.p]), hw.THIN_PS.map((v, i) => [i, F.plain(v)]), s.p, (v) => {
     set({ p: v });
     pBox.replaceChildren(pChoices());
   });
@@ -835,10 +742,10 @@ function updateLabCharts() {
   fill(
     regions.labCharts,
     charts(
-      figure(L.histTitle(name), hw.drawHistogram, hist, { tip: view.tips.bar(hist, text.tips), items: view.legends.labHist(text), keep: keep('lab-hist') }),
-      figure(L.qqTitle(name), hw.drawPlane, qq.data, { tip: view.tips.qq(qq, text.tips), items: view.legends.qq(text), keep: keep('lab-qq') }),
+      figure('lab/hist', L.histTitle(name), hw.drawHistogram, hist, { tip: view.tips.bar(hist, text.tips), items: view.legends.labHist(text) }),
+      figure('lab/qq', L.qqTitle(name), hw.drawPlane, qq.data, { tip: view.tips.qq(qq, text.tips), items: view.legends.qq(text) }),
     ),
-    charts(figure(L.rateTitle(name), hw.drawHistogram, rate, { wide: true, tip: view.tips.labRate(rate, text.tips), items: view.legends.labRate(text), keep: keep('lab-rate') })),
+    charts(figure('lab/rate', L.rateTitle(name), hw.drawHistogram, rate, { wide: true, tip: view.tips.labRate(rate, text.tips), items: view.legends.labRate(text) })),
     caption(L.result(row, lill ? lill[state.lab] : null, name)),
   );
 }
@@ -944,19 +851,14 @@ function poissonSection() {
 // ---------------------------------------------------------------------------
 
 /**
- * Handles to drag on a plane (attachHandlesEditor of homework9.js) in the
- * box of the kit: `kind` names the canvas (vectors, young, balls, attack),
- * `setup` holds the handles, the scene, the rule and the step. Returns the
- * stage that goes into the page and the editor.
+ * Handles to drag on a plane (attachHandlesEditor of homework9.js), or points
+ * (attachPointsEditor), as charts of the kit with their legend: `kind` names
+ * the canvas for the style sheet, `options` holds the handles or the points,
+ * the rule and what happens when they move. Returns { source, stage, legend }:
+ * the source is the editor.
  */
-function handlesStage(kind, label, setup, { params, hidden, describe, tip = null, onChange }) {
-  const canvas = h('canvas', { class: `chart editor ${kind}`, tabindex: 0, role: 'application', 'aria-label': label });
-  let stageChart = null;
-  const editor = hw.attachHandlesEditor(canvas, { ...setup, params, palette: palette(), decimal: text.fmt.decimal, hidden, describe, tip, onChange, requestDraw: () => stageChart && stageChart.redraw() });
-  const { stage, chart } = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
-  stageChart = chart;
-  return { stage, editor };
-}
+const handlesBox = (name, kind, label, items, options) => source(name, { kind, label, items, make: (canvas, common) => hw.attachHandlesEditor(canvas, { ...options, ...common, decimal: text.fmt.decimal }) });
+const pointsBox = (name, kind, label, items, options) => source(name, { kind, label, items, make: (canvas, common) => hw.attachPointsEditor(canvas, { ...options, ...common, decimal: text.fmt.decimal }) });
 
 /** The handles of a box at the places the reader left them: the same ids and parts, the positions of `at`. */
 const placed = (handles, at) => handles.map((x) => ({ ...x, x: at[x.id][0], y: at[x.id][1] }));
@@ -975,32 +877,32 @@ function tryVectorsBlock() {
   const T = text.tryVectors;
   const F = text.fmt;
   const facts = () => hw.cauchySchwarz(state.vectors.x, state.vectors.y);
-  const items = view.legends.vectors(text);
-  const hidden = keep('vectors');
   const f0 = facts();
   const readout = caption(T.readout(f0, state.vectors.x, state.vectors.y));
-  const parabola = figure(T.parabolaTitle, hw.drawPlane, view.schwarzParabolaData(f0, F.decimal), { wide: true, tip: view.tips.schwarzParabola(f0, text.tips), items: view.legends.schwarzParabola(text), keep: keep('schwarz-parabola') });
-  const setup = { handles: placed(view.vectorsHandles(), state.vectors), scene: view.vectorsScene, constrain: view.vectorsConstrain, step: view.VECTORS_STEP };
-  const { stage, editor } = handlesStage('vectors', T.canvasLabel, setup, {
+  const parabola = figure('tryVectors/parabola', T.parabolaTitle, hw.drawPlane, view.schwarzParabolaData(f0, F.decimal), { wide: true, tip: view.tips.schwarzParabola(f0, text.tips), items: view.legends.schwarzParabola(text) });
+  const vectors = handlesBox('tryVectors/vectors', 'vectors', T.canvasLabel, view.legends.vectors(text), {
+    handles: placed(view.vectorsHandles(), state.vectors),
+    scene: view.vectorsScene,
+    constrain: view.vectorsConstrain,
+    step: view.VECTORS_STEP,
     params: { names: T.names },
-    hidden: kit.partsOf(items, hidden),
     describe: (id, st) => T.handle(id, st.at[id][0], st.at[id][1]),
     onChange: (st) => {
       state.vectors = { x: st.at.x, y: st.at.y };
       const f = facts();
       setCaption(readout, T.readout(f, state.vectors.x, state.vectors.y));
-      refreshFigure(parabola, T.parabolaTitle, view.schwarzParabolaData(f, F.decimal), view.tips.schwarzParabola(f, text.tips));
+      refresh(parabola, T.parabolaTitle, view.schwarzParabolaData(f, F.decimal), view.tips.schwarzParabola(f, text.tips));
     },
   });
   return tryBox(
     'hw9-try-vectors',
     text.sections.tryVectors,
     paras(T.intro),
-    stage,
-    kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette()),
+    vectors.stage,
+    vectors.legend,
     readout,
     charts(parabola),
-    actions(T.reset, () => editor.setAt({ x: view.VECTORS_START.x, y: view.VECTORS_START.y })),
+    actions(T.reset, () => vectors.source.setAt({ x: view.VECTORS_START.x, y: view.VECTORS_START.y })),
   );
 }
 
@@ -1021,7 +923,7 @@ function updateRLaw() {
   const n = hw.R_SIZES[state.rSize];
   const law = view.rLawFacts(n);
   const chartData = view.rLawData(law, F.decimal);
-  fill(regions.rLaw, charts(figure(N.chartTitle(n, law.R), hw.drawHistogram, chartData, { wide: true, tip: view.tips.bar(chartData, text.tips), items: view.legends.rLaw(text, n), keep: keep('r-law'), note: N.chartNote(law.R) })), caption(N.readout(law)));
+  fill(regions.rLaw, charts(figure('normalization/r', N.chartTitle(n, law.R), hw.drawHistogram, chartData, { wide: true, tip: view.tips.bar(chartData, text.tips), items: view.legends.rLaw(text, n), note: N.chartNote(law.R) })), caption(N.readout(law)));
 }
 
 function normalizationBlock() {
@@ -1043,7 +945,7 @@ function normalizationBlock() {
     h('p', { text: N.lawIntro }),
     formulas(N.lawFormulas),
     h('p', { text: N.lawWhy }),
-    choices(N.sizeLabel, hw.R_SIZES.map((v, i) => [i, String(v)]), state.rSize, (i) => {
+    choices('size', N.sizeLabel, hw.R_SIZES.map((v, i) => [i, String(v)]), state.rSize, (i) => {
       state.rSize = i;
       updateRLaw();
       updateTests();
@@ -1057,17 +959,12 @@ const trianglesStart = () => ({ xs: Float64Array.from(view.TRIANGLES_START.xs), 
 
 function tryTrianglesBlock() {
   const T = text.tryTriangles;
-  const F = text.fmt;
   if (!state.triangles) state.triangles = trianglesStart();
   const summary = () => T.summary(view.trianglesFacts(state.triangles.xs, state.triangles.ys, state.trianglesMode));
   const readout = caption(summary());
-  const canvas = h('canvas', { class: 'chart editor triangles', tabindex: 0, role: 'application', 'aria-label': T.canvasLabel });
-  let editorChart = null;
-  const editor = hw.attachPointsEditor(canvas, {
+  const triangles = pointsBox('tryTriangles/triangles', 'triangles', T.canvasLabel, view.legends.triangles(text), {
     xs: state.triangles.xs,
     ys: state.triangles.ys,
-    palette: palette(),
-    decimal: F.decimal,
     labels: { point: T.point, xName: 'X', yName: 'Y' },
     fits: ['line'],
     decorate: view.trianglesDecoration(state.trianglesMode),
@@ -1075,29 +972,23 @@ function tryTrianglesBlock() {
       state.triangles = { xs: pts.xs, ys: pts.ys };
       setCaption(readout, summary());
     },
-    requestDraw: () => editorChart && editorChart.redraw(),
   });
-  const { stage, chart } = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
-  editorChart = chart;
-  const items = view.legends.triangles(text);
-  const hidden = keep('triangles');
-  editor.setHidden(kit.partsOf(items, hidden));
   const reset = () => {
     state.triangles = trianglesStart();
-    editor.setPoints(state.triangles.xs, state.triangles.ys);
+    triangles.source.setPoints(state.triangles.xs, state.triangles.ys);
     setCaption(readout, summary());
   };
   return tryBox(
     'hw9-try-triangles',
     text.sections.tryTriangles,
     paras(T.intro),
-    choices(T.modeLabel, view.TRIANGLE_MODES.map((m) => [m, T.modes[m]]), state.trianglesMode, (m) => {
+    choices('mode', T.modeLabel, view.TRIANGLE_MODES.map((m) => [m, T.modes[m]]), state.trianglesMode, (m) => {
       state.trianglesMode = m;
-      editor.setDecorate(view.trianglesDecoration(m));
+      triangles.source.setDecorate(view.trianglesDecoration(m));
       setCaption(readout, summary());
     }),
-    stage,
-    kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette()),
+    triangles.stage,
+    triangles.legend,
     readout,
     actions(T.reset, reset),
   );
@@ -1124,10 +1015,10 @@ function holderBlock() {
     if (p0 === state.p0) return;
     state.p0 = p0;
     const next = ratioOf(p0);
-    refreshFigure(ratio, H.ratioTitle(p0), next.data, next.tip);
+    refresh(ratio, H.ratioTitle(p0), next.data, next.tip);
     ratio.kit.setHandles({ items: view.partnerHandles(p0, F), onChange: partner });
   };
-  ratio = figure(H.ratioTitle(state.p0), hw.drawLineChart, first.data, { wide: true, tip: first.tip, items: view.legends.holder(text), keep: keep('holder'), link: view.links.holder, handles: { items: view.partnerHandles(state.p0, F), onChange: partner } });
+  ratio = figure('holder/ratio', H.ratioTitle(state.p0), hw.drawLineChart, first.data, { wide: true, tip: first.tip, items: view.legends.holder(text), link: view.links.holder, handles: { items: view.partnerHandles(state.p0, F), onChange: partner } });
   return [
     h('p', { text: H.intro }),
     formulas(H.formulas),
@@ -1138,7 +1029,7 @@ function holderBlock() {
     h('p', { text: H.consequencesIntro }),
     formulas(H.consequences),
     h('p', { text: H.meansText(means) }),
-    charts(figure(H.meansTitle, hw.drawLineChart, view.powerMeanData(means, F.decimal), { wide: true, tip: view.tips.powerMeans(means, text.tips), items: view.legends.powerMeans(text), keep: keep('means'), table: MEANS_TABLE })),
+    charts(figure('holder/means', H.meansTitle, hw.drawLineChart, view.powerMeanData(means, F.decimal), { wide: true, tip: view.tips.powerMeans(means, text.tips), items: view.legends.powerMeans(text), table: MEANS_TABLE })),
     subtitle(H.meansTableTitle),
     table(
       'compact num wide-table whole',
@@ -1162,6 +1053,7 @@ function holderBlock() {
 function tryYoungBlock() {
   const T = text.tryYoung;
   const p = () => hw.HOLDER_PS[state.youngP];
+  const params = () => ({ p: p(), names: text.tryVectors.names });
   const ballsStart = view.ballsHandles(hw.HOLDER_PS[view.YOUNG_START.p]);
   if (!state.balls) state.balls = Object.fromEntries(ballsStart.map((x) => [x.id, [x.x, x.y]]));
   const youngText = () => T.youngReadout(hw.young(state.corner[0], state.corner[1], p()));
@@ -1173,22 +1065,24 @@ function tryYoungBlock() {
   };
   const youngCaption = caption(youngText());
   const ballsCaption = caption(ballsText());
-  const youngItems = view.legends.young(text);
-  const ballsItems = view.legends.balls(text);
-  const youngHidden = keep('young');
-  const ballsHidden = keep('balls');
-  const young = handlesStage('young', T.youngLabel, { handles: placed(view.youngHandles(), { corner: state.corner }), scene: view.youngScene, constrain: view.youngConstrain, step: 0.05 }, {
-    params: { p: p() },
-    hidden: kit.partsOf(youngItems, youngHidden),
+  const young = handlesBox('tryYoung/young', 'young', T.youngLabel, view.legends.young(text), {
+    handles: placed(view.youngHandles(), { corner: state.corner }),
+    scene: view.youngScene,
+    constrain: view.youngConstrain,
+    step: 0.05,
+    params: params(),
     describe: (id, st) => T.corner(st.at.corner[0], st.at.corner[1]),
     onChange: (st) => {
       state.corner = st.at.corner;
       setCaption(youngCaption, youngText());
     },
   });
-  const balls = handlesStage('balls', T.ballsLabel, { handles: placed(ballsStart, state.balls), scene: view.ballsScene, constrain: view.ballsConstrain, step: 0.05 }, {
-    params: { p: p() },
-    hidden: kit.partsOf(ballsItems, ballsHidden),
+  const balls = handlesBox('tryYoung/balls', 'balls', T.ballsLabel, view.legends.balls(text), {
+    handles: placed(ballsStart, state.balls),
+    scene: view.ballsScene,
+    constrain: view.ballsConstrain,
+    step: 0.05,
+    params: params(),
     describe: (id, st) => T.point(id, st.at[id]),
     onChange: (st) => {
       state.balls = { x: st.at.x, y: st.at.y };
@@ -1198,18 +1092,18 @@ function tryYoungBlock() {
   const exponent = slider('hw9-young-p', T.pLabel(p(), hw.conjugate(p())), hw.HOLDER_PS.length - 1, state.youngP, (i) => {
     state.youngP = i;
     exponent.label(T.pLabel(p(), hw.conjugate(p())));
-    young.editor.setParams({ p: p() });
-    balls.editor.setParams({ p: p() });
+    young.source.setParams(params());
+    balls.source.setParams(params());
     setCaption(youngCaption, youngText());
     setCaption(ballsCaption, ballsText());
   });
-  const pair = (stage, items, hidden, editor, label) => h('figure', { class: 'figure kit-figure' }, stage, kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette()), h('figcaption', { text: label }));
+  const boxed = ({ stage, legend }, label) => h('figure', { class: 'figure kit-figure' }, stage, legend, h('figcaption', { text: label }));
   return tryBox(
     'hw9-try-young',
     text.sections.tryYoung,
     paras(T.intro),
     exponent.el,
-    charts(pair(young.stage, youngItems, youngHidden, young.editor, T.youngTitle), pair(balls.stage, ballsItems, ballsHidden, balls.editor, T.ballsTitle)),
+    charts(boxed(young, T.youngTitle), boxed(balls, T.ballsTitle)),
     youngCaption,
     ballsCaption,
   );
@@ -1230,11 +1124,13 @@ function tryAttackBlock() {
   const score = (v) => plane.det.b + plane.det.w[0] * v[0] + plane.det.w[1] * v[1];
   const readoutText = () => T.readout(view.attackFacts(state.record, p(), eps()), curves.pair[state.attackP].shares[state.attackEps]);
   const readout = caption(readoutText());
-  const items = view.legends.attack(text);
-  const hidden = keep('attack');
-  const attack = handlesStage('attack', T.canvasLabel, { handles: placed(start, { record: state.record }), scene: view.attackScene, constrain: view.attackConstrain, step: 0.05, jump: true }, {
+  const attack = handlesBox('tryAttack/plane', 'attack', T.canvasLabel, view.legends.attack(text), {
+    handles: placed(start, { record: state.record }),
+    scene: view.attackScene,
+    constrain: view.attackConstrain,
+    step: 0.05,
+    jump: true,
     params: params(),
-    hidden: kit.partsOf(items, hidden),
     describe: (id, st) => T.handle(st.at.record, score(st.at.record)),
     tip: view.tips.attackPoint(text.tips),
     onChange: (st) => {
@@ -1260,7 +1156,7 @@ function tryAttackBlock() {
   let evasionFigure = null;
   let epsSlider = null;
   const changed = () => {
-    attack.editor.setParams(params());
+    attack.source.setParams(params());
     setCaption(readout, readoutText());
     updateTable();
   };
@@ -1277,25 +1173,25 @@ function tryAttackBlock() {
     if (i !== state.attackEps) setEps(i);
   }
   epsSlider = slider('hw9-attack-eps', T.epsLabel(eps()), hw.ATTACK_EPS.length - 1, state.attackEps, (i) => setEps(i));
-  evasionFigure = figure(T.chartTitle, hw.drawLineChart, view.evasionData(curves, F.decimal), { wide: true, tip: view.tips.evasion(curves, text.tips), items: view.legends.evasion(text), keep: keep('evasion'), handles: { items: view.epsHandles(eps(), F), onChange: onEps } });
+  evasionFigure = figure('tryAttack/evasion', T.chartTitle, hw.drawLineChart, view.evasionData(curves, F.decimal), { wide: true, tip: view.tips.evasion(curves, text.tips), items: view.legends.evasion(text), handles: { items: view.epsHandles(eps(), F), onChange: onEps } });
   updateTable();
   return tryBox(
     'hw9-try-attack',
     text.sections.tryAttack,
     paras(T.intro),
-    choices(T.pLabel, hw.ATTACK_PS.map((v, i) => [i, normName(v)]), state.attackP, (i) => {
+    choices('norm', T.pLabel, hw.ATTACK_PS.map((v, i) => [i, normName(v)]), state.attackP, (i) => {
       state.attackP = i;
       changed();
     }),
     epsSlider.el,
     attack.stage,
-    kit.legend(items, (parts) => attack.editor.setHidden(parts), hidden, palette()),
+    attack.legend,
     readout,
     charts(evasionFigure),
     subtitle(T.tableTitle),
     tableRegion,
     note(T.tableNote),
-    actions(T.reset, () => attack.editor.setAt({ record: [start[0].x, start[0].y] })),
+    actions(T.reset, () => attack.source.setAt({ record: [start[0].x, start[0].y] })),
   );
 }
 
@@ -1330,7 +1226,7 @@ function datasetControls() {
     if ('source' in patch) fill(regions.controls, datasetControls());
     changeDataset();
   };
-  const out = [choices(D.sourceLabel, hw.SOURCES.map((s) => [s, N.sources[s]]), c.source, (source) => set({ source }))];
+  const out = [choices('source', D.sourceLabel, hw.SOURCES.map((s) => [s, N.sources[s]]), c.source, (source) => set({ source }))];
   if (c.source === 'simulated') {
     const cs = slider('hw9-sim-c', D.cLabel(hw.CURVATURES[c.c]), hw.CURVATURES.length - 1, c.c, (v) => {
       cs.label(D.cLabel(hw.CURVATURES[v]));
@@ -1353,11 +1249,11 @@ function datasetControls() {
     const variables = (other) => hw.NSL_VARIABLES.filter((v) => v !== other).map((v) => [v, v]);
     out.push(
       h('div', { class: 'selects' }, select('hw9-nsl-x', D.xLabel, variables(c.y), c.x, (x) => set({ x, source: 'nslkdd' })), select('hw9-nsl-y', D.yLabel, variables(c.x), c.y, (y) => set({ y, source: 'nslkdd' }))),
-      choices(D.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((k) => [k, N.classes[k]])], c.cls, (cls) => set({ cls })),
-      choices(D.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), c.transform, (transform) => set({ transform })),
+      choices('class', D.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((k) => [k, N.classes[k]])], c.cls, (cls) => set({ cls })),
+      choices('transform', D.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), c.transform, (transform) => set({ transform })),
     );
   } else if (c.source === 'anscombe') {
-    out.push(choices(D.setLabel, [0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]]), c.set, (s) => set({ set: s })));
+    out.push(choices('set', D.setLabel, [0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]]), c.set, (s) => set({ set: s })));
   } else if (c.source === 'yours') out.push(note(D.yoursNote));
   return out;
 }
@@ -1400,7 +1296,7 @@ function datasetChart() {
   const { points, q, names } = data;
   if (!data.usable) return h('p', { text: D.constant(q.m.constantX ? names.x : names.y) });
   const chart = view.scatterData(points, q, names, { decimal: F.decimal });
-  return charts(figure(D.chartTitle(names), hw.drawPlane, chart.data, { wide: true, tip: view.tips.scatter(chart.groups, q, names, text.tips), items: view.legends.scatter(text), keep: keep('dataset'), note: chart.data.points[0].weights ? D.weightsNote : null }));
+  return charts(figure('dataset/scatter', D.chartTitle(names), hw.drawPlane, chart.data, { wide: true, tip: view.tips.scatter(chart.groups, q, names, text.tips), items: view.legends.scatter(text), note: chart.data.points[0].weights ? D.weightsNote : null }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1426,20 +1322,16 @@ function tryParabolaBlock() {
   const T = text.tryParabola;
   const F = text.fmt;
   if (state.draft === null) state.draft = { text: hw.formatPoints(state.yours.xs, state.yours.ys, F.decimal), header: false };
-  const canvas = h('canvas', { class: 'chart editor', tabindex: 0, role: 'application', 'aria-label': T.canvasLabel });
   const labels = { point: T.point, xName: state.yours.names ? state.yours.names.x : 'X', yName: state.yours.names ? state.yours.names.y : 'Y' };
   const shown = state.yours.xs.length <= hw.EDITOR_MAX ? state.yours : { xs: state.yours.xs.slice(0, hw.EDITOR_MAX), ys: state.yours.ys.slice(0, hw.EDITOR_MAX) };
-  let editorChart = null;
   const textarea = h('textarea', { id: 'hw9-points-input', rows: 8, ...PRIVATE_FIELD, 'aria-describedby': 'hw9-points-help' });
   textarea.value = state.draft.text;
   const help = h('p', { id: 'hw9-points-help', class: 'note', 'aria-live': 'polite' });
   const header = h('input', { type: 'checkbox' });
   header.checked = state.draft.header;
-  const editor = hw.attachPointsEditor(canvas, {
+  const points = pointsBox('tryParabola/points', '', T.canvasLabel, view.legends.editor(text), {
     xs: shown.xs,
     ys: shown.ys,
-    palette: palette(),
-    decimal: F.decimal,
     labels,
     onChange: (p) => {
       state.yours = { ...state.yours, xs: p.xs, ys: p.ys };
@@ -1451,14 +1343,8 @@ function tryParabolaBlock() {
       help.className = 'note';
       pointsChanged();
     },
-    requestDraw: () => editorChart && editorChart.redraw(),
   });
-  const { stage, chart } = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
-  editorChart = chart;
-  const items = view.legends.editor(text);
-  const hidden = keep('points');
-  editor.setHidden(kit.partsOf(items, hidden));
-  const legendEl = kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette());
+  const editor = points.source;
   const typed = () => {
     state.draft = { text: textarea.value.slice(0, 2000000), header: header.checked };
     const r = hw.parsePoints(state.draft.text, { header: state.draft.header });
@@ -1501,8 +1387,8 @@ function tryParabolaBlock() {
     'hw9-try-parabola',
     text.sections.tryParabola,
     paras(T.intro(facts)),
-    stage,
-    legendEl,
+    points.stage,
+    points.legend,
     regions.pointsSummary,
     h('div', { class: 'pairs-input' }, h('label', { for: 'hw9-points-input', text: T.textLabel }), textarea, h('label', { class: 'checkbox' }, header, T.headerLabel), help),
     h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn alt', text: T.reset, onclick: reset }), useButton),
@@ -1537,7 +1423,7 @@ function twoBlock() {
   const chart = view.twoParabolasData(points, two, names, F.decimal);
   const equation = (fit, a, b) => (fit && fit.identifiable ? `${b} = ${F.sig(fit.coef.a, 4)} ${F.signed(fit.coef.b, 4)} ${a} ${F.signed(fit.coef.c, 4)} ${a}²` : F.na);
   return [
-    charts(figure(W.chartTitle(names), hw.drawPlane, chart.data, { wide: true, tip: view.tips.scatter(chart.groups, two.yx, names, text.tips), items: view.legends.two(text), keep: keep('two') })),
+    charts(figure('two/parabolas', W.chartTitle(names), hw.drawPlane, chart.data, { wide: true, tip: view.tips.scatter(chart.groups, two.yx, names, text.tips), items: view.legends.two(text) })),
     subtitle(W.tableTitle),
     table('compact num', ['direction', 'line', 'parabola', 'coef'].map((c) => W.cols[c]), [
       { cells: [{ head: true, text: W.rows.yx }, { text: F.num(two.yx.r2, 6) }, { text: F.num(two.yx.R2, 6) }, { text: equation(two.yx, 'x', 'y') }] },
@@ -1562,7 +1448,7 @@ function determinationBlock() {
     ['oneMinus', (f) => F.num(1 - f.sse / f.sst, 6)],
   ];
   return [
-    charts(figure(D.chartTitle(names), hw.drawPlane, chart.data, { wide: true, tip: view.tips.residuals(chart, names, text.tips), items: view.legends.residuals(text), keep: keep('residuals'), note: D.chartNote })),
+    charts(figure('determination/residuals', D.chartTitle(names), hw.drawPlane, chart.data, { wide: true, tip: view.tips.residuals(chart, names, text.tips), items: view.legends.residuals(text), note: D.chartNote })),
     subtitle(D.tableTitle),
     table('compact num', ['part', 'line', 'parabola'].map((c) => D.cols[c]), [
       ...rows.map(([k, f]) => ({ cells: [{ head: true, text: D.rows[k] }, { text: cell(q.line, f) }, { text: cell(par, f) }] })),
@@ -1612,7 +1498,7 @@ function tryEqualityBlock() {
   const names = { x: 'x', y: 'y' };
   let curveKey = null;
   let curve = null;
-  const flatButton = h('button', { type: 'button', class: 'btn', 'aria-pressed': String(s.flat), text: s.flat ? T.flatOn : T.flatOff, onclick: () => {
+  const flatButton = h('button', { type: 'button', 'data-control': 'flat', class: 'btn', 'aria-pressed': String(s.flat), text: s.flat ? T.flatOn : T.flatOff, onclick: () => {
     s.flat = !s.flat;
     flatButton.textContent = s.flat ? T.flatOn : T.flatOff;
     flatButton.setAttribute('aria-pressed', String(s.flat));
@@ -1631,8 +1517,8 @@ function tryEqualityBlock() {
     fill(
       chartsBox,
       charts(
-        figure(T.scatterTitle(s.flat), hw.drawPlane, scatter.data, { tip: view.tips.scatter(scatter.groups, q, names, text.tips), items: view.legends.scatter(text), keep: keep('equality-scatter') }),
-        figure(T.curveTitle, hw.drawLineChart, view.equalityCurveData(curve, F.decimal), { tip: view.tips.equality(curve, text.tips), items: view.legends.equalityCurve(text), keep: keep('equality-curve') }),
+        figure('tryEquality/scatter', T.scatterTitle(s.flat), hw.drawPlane, scatter.data, { tip: view.tips.scatter(scatter.groups, q, names, text.tips), items: view.legends.scatter(text) }),
+        figure('tryEquality/curve', T.curveTitle, hw.drawLineChart, view.equalityCurveData(curve, F.decimal), { tip: view.tips.equality(curve, text.tips), items: view.legends.equalityCurve(text) }),
       ),
     );
     readout.replaceChildren(caption(T.readout(q, exactCheck)));
@@ -1673,7 +1559,8 @@ function updateInference() {
   }
   const rows = data.degrees;
   if (!rows) {
-    fill(regions.inference, pending(text.ui.computing));
+    // the charts of the dataset of before stay for the moment it takes to compute the new ones
+    if (!regions.inference.querySelector('figure')) fill(regions.inference, pending(text.ui.computing));
     return;
   }
   const { points, q, names } = data;
@@ -1683,8 +1570,8 @@ function updateInference() {
   fill(
     regions.inference,
     charts(
-      figure(I.degreesTitle(names), hw.drawLineChart, view.degreeData(rows, F.decimal), { tip: view.tips.degrees(rows, text.tips), items: view.legends.degrees(text), keep: keep('degrees'), link: view.links.degrees, table: view.LINKED_TABLES.degrees }),
-      figure(I.fitTitle(top), hw.drawPlane, fit.data, { tip: view.tips.fitPoint(fit.groups, names, text.tips), items: view.legends.degreeFit(text), keep: keep('degree-fit'), note: animation ? I.fitNote : null, animation }),
+      figure('inference/degrees', I.degreesTitle(names), hw.drawLineChart, view.degreeData(rows, F.decimal), { tip: view.tips.degrees(rows, text.tips), items: view.legends.degrees(text), link: view.links.degrees, table: view.LINKED_TABLES.degrees }),
+      figure('inference/fit', I.fitTitle(top), hw.drawPlane, fit.data, { tip: view.tips.fitPoint(fit.groups, names, text.tips), items: view.legends.degreeFit(text), note: animation ? I.fitNote : null, animation }),
     ),
     subtitle(I.tableTitle),
     table(
@@ -2133,7 +2020,7 @@ function boot() {
   labFacts = view.labFacts(labRows);
   render();
   // i p-value di Lilliefors a fette, una volta sola
-  runSteps('lilliefors', 'lab', () => view.labLillieforsSteps(), () => {
+  runs.lilliefors.start('lab', () => view.labLillieforsSteps(), () => {
     if (!runs.lilliefors.value) return;
     updateLabCharts();
     updateLabTable();

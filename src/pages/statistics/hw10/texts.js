@@ -7,8 +7,6 @@
 // una stringa e' un paragrafo, { bold } un enunciato, { formulas } righe di
 // formule.
 import * as hw from './homework10.js';
-import { glue } from './glue.js';
-import { GUIDES } from './guides.js';
 import { pParts } from './view.js';
 
 /** The assignment as the professor wrote it, in English. */
@@ -68,8 +66,6 @@ function formatters(decimal, thousands, na, times) {
       const { m, e } = pParts(p, log10p);
       return `${local(m.toFixed(2))} ${times} 10^${e}`;
     },
-    // the last touch to the words of the guides: short formulas stay on one line, as in the blocks of view.js
-    finish: glue,
   };
 }
 
@@ -127,7 +123,6 @@ const timesIt = (bound, exact) => (exact > 0 ? `${IT.num(bound / exact, 1)} volt
 
 const it = {
   fmt: IT,
-  guides: GUIDES,
   original: ORIGINAL,
   ui: {
     index: 'Indice',
@@ -979,7 +974,6 @@ const timesEn = (bound, exact) => (exact > 0 ? `${EN.num(bound / exact, 1)} time
 
 const en = {
   fmt: EN,
-  guides: GUIDES,
   original: ORIGINAL,
   ui: {
     index: 'Contents',

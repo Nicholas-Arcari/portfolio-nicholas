@@ -8,8 +8,11 @@
 // Ogni testo e' [italiano, inglese], oppure una funzione (c) => [italiano,
 // inglese] quando contiene numeri: c e' { data, params, F, lang }, i dati del
 // grafico com'e' adesso, i parametri dei comandi della sezione, e le
-// funzioni che scrivono i numeri. I numeri quindi non si scrivono mai a mano,
-// e seguono i comandi. Vale anche per le parti da accendere e per i segni.
+// funzioni che scrivono i numeri (kitNumbers.js). I numeri quindi non si
+// scrivono mai a mano, e seguono i comandi. Vale anche per le parti da
+// accendere e per i segni. Quello che si legge spesso da un grafico e' in
+// kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
+import { glue } from './kitGlue.js';
 
 /** A guide: the question the chart answers, and the steps. */
 export const guide = (ask, ...steps) => Object.freeze({ ask, steps: Object.freeze(steps.flat().filter(Boolean)) });
@@ -48,10 +51,10 @@ export const so = (text, more = {}) => tell(text, { so: true, ...more });
 /**
  * A place to find on the chart with the pointer or with a finger: 'max',
  * 'min', 'first', 'last' of a part (its family knows where), or a function
- * (c) => { x, y } or { index }. Once found, the label under the pointer goes in
- * the card, followed by `after`.
+ * (c) => { x, y } or { index }. Once found, what the label of the chart says
+ * there goes in the card, followed by `after`; with `quiet` only `after` does.
  */
-export const find = (goal, { part = null, text = null, after = null, ...more } = {}) => ({ kind: 'find', goal, part, text, after, ...more });
+export const find = (goal, { part = null, text = null, after = null, quiet = false, ...more } = {}) => ({ kind: 'find', goal, part, text, after, quiet, ...more });
 
 /** A question with a few answers, [text, whether it is right, why]; `hide`, the parts of the chart that would give it away. */
 export const pick = (text, answers, { hide = null, after = null, ...more } = {}) => ({ kind: 'pick', text, answers, hide, after, ...more });
@@ -63,18 +66,21 @@ export const sketch = (part, text, { given = 0, after = null, ...more } = {}) =>
  * Something to change: the control `key` of the section, which the card shows
  * too; `handle` is the line of the chart that does the same when dragged, and
  * beats meanwhile. Both may be functions of c. The step is done when
- * until(params, c) is true. Without a key the reader moves something on the
- * chart itself or presses a button of the page.
+ * until(params, c, start) is true, start being the parameters as they were
+ * when the step began. Without a key the reader moves something on the chart
+ * itself or presses a button of the page.
  */
 export const move = (key, until, text, { handle = null, after = null, ...more } = {}) => ({ kind: 'move', key, until, text, handle, after, ...more });
 
 /** The animation of the chart, to start and watch to its end. */
 export const watch = (text, { after = null, ...more } = {}) => ({ kind: 'watch', text, after, ...more });
 
-/** A text of a guide in the language of the page; null stays null. F.finish, if the homework has one, gives the words their last touch. */
+/** The end of a `move` step: the control is no longer where it was. */
+export const moved = (key) => (params, c, start) => params[key] !== start[key];
+
+/** A text of a guide in the language of the page, with its short formulas on one line; null stays null. */
 export function inWords(text, c) {
   const said = typeof text === 'function' ? text(c) : text;
   if (said === null || said === undefined) return null;
-  const words = Array.isArray(said) ? said[c.lang === 'it' ? 0 : 1] : String(said);
-  return c.F && c.F.finish ? c.F.finish(words) : words;
+  return glue(Array.isArray(said) ? said[c.lang === 'it' ? 0 : 1] : String(said));
 }

@@ -47,8 +47,9 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
 // il kit dei grafici interattivi, nell'ordine in cui i moduli dipendono l'uno dall'altro
 const CHARTKIT = [
   'kitView.js', 'kitEl.js', 'kitTracks.js', 'kitMorph.js', 'kitScreen.js', 'kitFamilies.js', 'kitPaint.js', 'kitGestures.js', 'kitChart.js',
-  'kitPlugins.js', 'kitMarks.js', 'kitSketch.js', 'kitPlayer.js', 'kitSpec.js', 'kitLabels.js', 'kitSteps.js', 'kitCard.js', 'kitGuide.js',
-  'kitPoint.js', 'kitReveal.js', 'kitSource.js', 'kitDom.js',
+  'kitPlugins.js', 'kitMarks.js', 'kitSketch.js', 'kitPlayer.js', 'kitSpec.js', 'kitLabels.js', 'kitNumbers.js', 'kitGlue.js', 'kitSteps.js',
+  'kitRead.js', 'kitRecipes.js', 'kitControls.js', 'kitCard.js', 'kitGuide.js', 'kitPoint.js', 'kitReveal.js', 'kitSource.js', 'kitDom.js', 'kitPage.js',
+  'kitRuns.js',
 ].map((file) => `../chartkit/${file}`);
 // il foglio di stile del kit, aggiunto in fondo allo style.css di ogni programma
 const CHARTKIT_CSS = '../chartkit/kitGuide.css';
@@ -161,6 +162,7 @@ export const HOMEWORKS = [
     global: 'Homework9',
     inner: ['../hw8/nslkdd.js', 'lab.js'],
     ui: CHARTKIT,
+    guides: true,
     contents: 'Data and computations: the connection arrivals of the laboratory of the thesis (Zeek conn.log of twenty benign hosts and of nmap -T4 and -T1),\n * 14 numerical columns of NSL-KDD (KDDTest+), Anscombe\'s quartet and Galton\'s heights; the Poisson process by exponential gaps, by a Poisson count\n * with uniform times and by a Bernoulli grid, its repetitions, superposition and thinning; Kolmogorov\'s exact law (Durbin\'s matrix), Lilliefors by\n * simulation, Ljung-Box, the index of dispersion and the chi-square fit; Cauchy-Schwarz, Lagrange and Cauchy-Binet in exact arithmetic, the law of r\n * under independence, Young, Hölder with its dual vectors, Minkowski and the power means, a linear detector and its worst l^p attacks; least squares polynomials by Householder QR on the centred x, orthogonal\n * polynomials, R^2 and r^2 with the partial correlation, the F test, exact rational checks with BigInt, condition numbers; xoshiro128** and\n * SplitMix64, charts with labels and toggling legends, the points to drag, and command line (node homework9.js [options]).',
     description: 'Homework #9 - Statistics: the Poisson process, simulated and tested, with the laws of its gaps and arrival times proved, on simulated and real arrivals; regression with a parabola, R^2 and when it equals r^2.',
   },
@@ -171,7 +173,7 @@ export const HOMEWORKS = [
     library: 'homework10.js',
     global: 'Homework10',
     inner: ['series.js'],
-    ui: [...CHARTKIT, 'glue.js'],
+    ui: CHARTKIT,
     guides: true,
     contents: 'Data and computations: two real daily series of 730 days (the sources that probed port 22 of the DShield sensors, the price of Ethereum); Brownian\n * motion as the limit of the random walk and of the Poisson process, geometric Brownian motion and the Ornstein-Uhlenbeck process with their exact\n * steps and laws, the strong error of Euler-Maruyama and Milstein in closed form, estimates and the Dickey-Fuller test with its simulated law;\n * the multinomial against independent Poisson counts, their exact total variation and the bounds of Le Cam, Barbour and Hall; Markov, Chebyshev,\n * Cantelli, Chernoff and Gauss on discrete and continuous laws, the thresholds of an alarm; Kolmogorov\'s exact law, Ljung-Box and the chi-square;\n * xoshiro128** and SplitMix64, charts with labels and toggling legends, the handles to drag, and command line (node homework10.js [options]).',
     description: 'Homework #10 - Statistics: geometric Brownian motion and the Ornstein-Uhlenbeck process, the Poisson law as the limit of the multinomial, Markov\'s and Chebyshev\'s inequalities.',
@@ -207,6 +209,10 @@ function modules(hw) {
 function moduleName(hw, specifier, file) {
   const name = modules(hw)[path.basename(specifier)];
   if (!name) throw new Error(`homework-standalone: ${file} importa ${specifier}, che il programma scaricabile non contiene`);
+  // i moduli dell'interfaccia si eseguono uno dopo l'altro: chi ne usa uno deve venire dopo di lui
+  const order = interfaceFiles(hw).map((f) => path.basename(f));
+  const at = order.indexOf(path.basename(file));
+  if (at >= 0 && order.indexOf(path.basename(specifier)) >= at) throw new Error(`homework-standalone: ${file} usa ${specifier}, che nel programma scaricabile viene dopo`);
   return name;
 }
 

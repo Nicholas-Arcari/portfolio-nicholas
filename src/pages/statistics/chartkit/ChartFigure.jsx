@@ -9,7 +9,7 @@
 //   handles    { items: [{ id, axis, value, ... }], onChange(id, value) }: le linee da trascinare
 //   pending    una simulazione e' in corso: il grafico mostra ancora i dati di prima
 //   off        le parti nascoste da una legenda fuori dal grafico (una legenda per un gruppo di grafici)
-//   guide      la domanda a cui il grafico risponde e i suoi passi (kitSteps.js), con format, le funzioni che scrivono i numeri
+//   name       'sezione/grafico': con questo nome il grafico trova la sua guida fra quelle dell'homework (guideContext.js)
 // I parametri non stanno qui ma nel modello della sezione (useModel), che li
 // condivide con le tabelle.
 //
@@ -23,6 +23,7 @@ import { ChartLegend } from '../ChartLegend';
 import { hiddenParts, useHidden } from '../legendState';
 import { createChart } from './kitChart';
 import { familyOf } from './kitFamilies';
+import { useGuide } from './guideContext';
 import { attachGuide } from './kitGuide';
 import { kitLabels } from './kitLabels';
 import { marks as marksPlugin } from './kitMarks';
@@ -49,8 +50,9 @@ const ChartPlayer = ({ id, state, player, labels }) => (
   </div>
 );
 
-export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wide = false, legend = null, note = null, link = null, hidden: shared = null, onToggle = null, lib, schedule = null, animation = null, handles = null, pending = false, off: offGiven = null, guide = null, format = null }) => {
+export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wide = false, legend = null, note = null, link = null, hidden: shared = null, onToggle = null, lib, schedule = null, animation = null, handles = null, pending = false, off: offGiven = null, name = null }) => {
   const { language } = useLanguage();
+  const guide = useGuide(name);
   const labels = kitLabels(language);
   const id = useId();
   const canvasRef = useRef(null);
@@ -161,8 +163,8 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
     if (handlesRef.current) handlesRef.current.setSpecs(handles ? handles.items : []);
   }, [handles]);
   useEffect(() => {
-    if (guideRef.current) guideRef.current.set(guide, { lang: language, format });
-  }, [guide, language, format]);
+    if (guideRef.current) guideRef.current.set(guide, language);
+  }, [guide, language]);
 
   // the buttons read the chart only when pressed: handlers, never called while rendering
   const zoomIn = () => chartRef.current && chartRef.current.zoomBy(1.5);

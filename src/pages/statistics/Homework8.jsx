@@ -27,6 +27,7 @@ import { ChartFigure } from './chartkit/ChartFigure';
 import { ChartLegend } from './ChartLegend';
 import { hiddenParts, useHidden } from './legendState';
 import { useChartTools } from './chartkit/ChartTools';
+import { useDeferred } from './chartkit/useRuns';
 import { createSourceChart } from './chartkit/kitSource';
 import { zoomPan } from './chartkit/kitPlugins';
 import * as hw from './hw8/homework8';
@@ -112,25 +113,6 @@ const Select = ({ id, label, options, value, onChange }) => (
     </select>
   </div>
 );
-
-// Un calcolo lento fatto dopo il primo disegno: la pagina compare subito, i numeri arrivano un attimo dopo
-function useDeferred(compute, deps) {
-  const [state, setState] = useState(null);
-  useEffect(() => {
-    let cancelled = false;
-    const id = setTimeout(() => {
-      const value = compute();
-      if (!cancelled) setState({ value });
-    }, 0);
-    return () => {
-      cancelled = true;
-      clearTimeout(id);
-    };
-    // the caller lists the inputs, as for useMemo
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return state ? state.value : null;
-}
 
 // --- 0. La consegna -------------------------------------------------------------------------------
 

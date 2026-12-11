@@ -839,7 +839,7 @@ export function ballsConstrain(id, x, y, state, magnet) {
  * for every y of the sphere of l^q, with equality at y*.
  */
 export function ballsScene(state, width) {
-  const p = state.params.p;
+  const { p, names = { x: '1', y: '2' } } = state.params;
   const q = hw.conjugate(p);
   const x = state.at.x;
   const y = state.at.y;
@@ -848,8 +848,8 @@ export function ballsScene(state, width) {
   const tangent = Math.abs(star[1]) >= Math.abs(star[0]) ? { a: 1 / star[1], b: -star[0] / star[1], along: 'x' } : { a: 1 / star[0], b: -star[1] / star[0], along: 'y' };
   return {
     ...axes,
-    xName: '1',
-    yName: '2',
+    xName: names.x,
+    yName: names.y,
     polygons: [
       { points: hw.unitSphere(p), color: 0, alpha: 0.1, stroke: 0, width: 2, part: 'ballP' },
       { points: hw.unitSphere(q), fill: false, stroke: 2, width: 1.8, dashed: true, part: 'ballQ' },

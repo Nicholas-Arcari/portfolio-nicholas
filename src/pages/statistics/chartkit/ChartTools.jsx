@@ -6,10 +6,11 @@
 // nell'effetto che crea il grafico (restituisce la funzione che lo stacca),
 // tools, da mettere nel riquadro kit-stage accanto al kit-plot, plugins, da
 // dare al grafico insieme ai suoi, e point(parti), che accende una parte del
-// grafico (le voci della legenda). La guida (kitSteps.js) e le funzioni che
-// scrivono i suoi numeri si passano a useChartTools.
+// grafico (le voci della legenda). Con il suo nome, 'sezione/grafico', la tela
+// trova la sua guida fra quelle dell'homework (guideContext.js).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../../../contexts/languageContext';
+import { useGuide } from './guideContext';
 import { attachGuide } from './kitGuide';
 import { kitLabels } from './kitLabels';
 import { marks as marksPlugin } from './kitMarks';
@@ -18,8 +19,9 @@ import './kitGuide.css';
 
 const HINT_MS = 2200;
 
-export function useChartTools({ guide = null, format = null } = {}) {
+export function useChartTools(name = null) {
   const { language } = useLanguage();
+  const guide = useGuide(name);
   const labels = kitLabels(language);
   const chartRef = useRef(null);
   const guideHost = useRef(null);
@@ -31,9 +33,9 @@ export function useChartTools({ guide = null, format = null } = {}) {
   const [hint, setHint] = useState(false);
 
   useEffect(() => {
-    words.current = [guide, { lang: language, format }];
+    words.current = [guide, language];
     if (guideRef.current) guideRef.current.set(...words.current);
-  }, [guide, language, format]);
+  }, [guide, language]);
 
   const attach = useCallback((chart) => {
     chartRef.current = chart;

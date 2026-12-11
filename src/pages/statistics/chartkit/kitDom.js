@@ -198,18 +198,21 @@ const sizes = typeof ResizeObserver === 'function'
 
 /**
  * An interactive chart for the programs. `options`:
+ *   name ('section/figure': the same chart, made again with other data, keeps its place: kitPage.js, fill)
  *   label, draw, data, palette, lang
  *   lib (the library of the homework), schedule (the queue of the first drawings)
  *   tip (describe(hit, hidden)), link, items (the legend), keep (the set of hidden items that outlives the chart),
  *   table (the id of the linked table: the legend hides its parts too), onHide(parts) (anything else the legend hides), note, wide
  *   animation ({ frames, at(t) -> data, ms }: the chart step by step, with the player)
  *   handles ({ items, onChange(id, value) }: the lines to drag), pending (a simulation is running)
- *   guide (kitSteps.js: the question the chart answers and its steps), format (what writes the numbers in it)
- * Returns the <figure>, with figure.kit = { chart, setData, setTip, setLabel,
- * setNote, relabel, setHidden, setAnimation, setHandles, setGuide, setPending, destroy }.
+ *   guide (kitSteps.js: the question the chart answers and its steps)
+ * Returns the <figure>, with figure.kit = { options, chart, setData, setTip,
+ * setLabel, setNote, setLegend, relabel, setHidden, setAnimation, setHandles,
+ * setGuide, setPending, take, destroy }.
  */
 export function createFigure(options) {
-  const { label, draw, palette, lib, schedule = null, lang = 'en', items = null, note = null, link = null, table = null, wide = true } = options;
+  const { label, draw, palette, lib, schedule = null, lang = 'en', note = null, link = null, wide = true } = options;
+  let { items = null, table = null, onHide = null } = options;
   const labels = kitLabels(lang);
   const id = `kit${(uid += 1)}`;
   const hidden = options.keep || new Set();
@@ -291,21 +294,21 @@ export function createFigure(options) {
 
   const guideHost = el('div', { class: 'kit-guide' });
   const guide = attachGuide(guideHost, { chart, marks, pencil, handles, player: animation ? player : null });
-  guide.set(options.guide || null, { lang, format: options.format || null });
+  guide.set(options.guide || null, lang);
 
-  const legendEl = items
-    ? legend(
-      items,
-      (parts) => {
-        chart.setHidden(parts);
-        if (table) hideParts(document.getElementById(table), parts);
-        if (options.onHide) options.onHide(parts);
-      },
-      hidden,
-      palette,
-      (parts) => chart.setLight(parts),
-    )
-    : null;
+  const makeLegend = () => legend(
+    items,
+    (parts) => {
+      chart.setHidden(parts);
+      if (table) hideParts(document.getElementById(table), parts);
+      if (onHide) onHide(parts);
+    },
+    hidden,
+    palette,
+    (parts) => chart.setLight(parts),
+  );
+  let legendEl = items ? makeLegend() : null;
+  const words = (list) => JSON.stringify((list || []).map(({ label: text, color, paletteKey, dashed, box, parts }) => [text, color, paletteKey, dashed, box, parts]));
   const figure = el(
     'figure',
     { class: `${wide ? 'figure wide' : 'figure'} kit-figure${options.pending ? ' is-pending' : ''}` },
@@ -317,6 +320,7 @@ export function createFigure(options) {
     caption,
   );
   figure.kit = {
+    options,
     chart,
     setData(next) {
       given = next;
@@ -338,6 +342,16 @@ export function createFigure(options) {
         if (next[i]) button.lastChild.textContent = next[i].label;
       });
     },
+    /** Another legend: new labels, or items that were not there. */
+    setLegend(next) {
+      if (words(next) === words(items)) return;
+      items = next;
+      const old = legendEl;
+      legendEl = items ? makeLegend() : null;
+      if (old) old.remove();
+      if (legendEl) noteEl.before(legendEl);
+      chart.setHidden(items ? partsOf(items, hidden) : []);
+    },
     setHidden: (parts) => chart.setHidden(parts),
     /** A new animation (the parameters changed): when stopped, the player goes to the end, where the chart is complete. */
     setAnimation(next) {
@@ -353,11 +367,31 @@ export function createFigure(options) {
       onHandle = next.onChange;
       handles.setSpecs(next.items);
     },
-    setGuide: (next, format) => guide.set(next || null, { format }),
+    setGuide: (next) => guide.set(next || null),
     setPending(on) {
       busy.hidden = !on;
       figure.classList.toggle('is-pending', !!on);
       canvas.setAttribute('aria-busy', on ? 'true' : 'false');
+    },
+    /** Becomes another figure of the same chart, just made and not on the page: its data, its words, its lines to drag. That one is released, and whoever holds it reaches this one. */
+    take(other) {
+      const next = other.kit.options;
+      other.kit.destroy();
+      other.kit = figure.kit;
+      figure.kit.options = next;
+      table = next.table || null;
+      onHide = next.onHide || null;
+      given = next.data;
+      chart.setDescribe(next.tip || null);
+      chart.setLink(next.link || null);
+      figure.kit.setLabel(next.label);
+      figure.kit.setNote(next.note);
+      figure.kit.setLegend(next.items || null);
+      figure.kit.setHandles(next.handles);
+      figure.kit.setAnimation(next.animation);
+      figure.kit.setPending(next.pending);
+      figure.kit.setGuide(next.guide);
+      if (table && hidden.size) requestAnimationFrame(() => hideParts(document.getElementById(table), partsOf(items, hidden)));
     },
     destroy() {
       clearTimeout(hintTimer);
@@ -378,12 +412,14 @@ const REPLACED_MS = 1500;
 let releasedAt = -Infinity;
 const replacing = () => Date.now() - releasedAt < REPLACED_MS;
 
-/** Releases the charts and the controls inside a region that is about to be replaced. */
+/** Releases the charts and the controls of a region that is about to be replaced: those inside it, and itself if it is one. */
 export function releaseFigures(region) {
-  const figures = region.querySelectorAll('figure.kit-figure');
+  if (region.nodeType !== Node.ELEMENT_NODE) return;
+  const within = (selector) => [...(region.matches(selector) ? [region] : []), ...region.querySelectorAll(selector)];
+  const figures = within('figure.kit-figure');
   if (figures.length) releasedAt = Date.now();
   for (const figure of figures) if (figure.kit) figure.kit.destroy();
-  for (const box of region.querySelectorAll('.kit-controls, .kit-stage')) if (box.kitRelease) box.kitRelease();
+  for (const box of within('.kit-controls, .kit-stage')) if (box.kitRelease) box.kitRelease();
 }
 
 /**
@@ -393,12 +429,12 @@ export function releaseFigures(region) {
  * follows its width. `options`: palette, lib (the library of the homework),
  * lang, plugins (zoomPan(zoom) by default), zoom (the options of that
  * zoomPan: { drag: false } leaves the mouse and one finger to the canvas,
- * panKeys: 'shift' moves the view with shift + arrows), schedule, guide and
- * format (as in createFigure). Returns { stage, chart }:
+ * panKeys: 'shift' moves the view with shift + arrows), schedule, guide (as
+ * in createFigure). Returns { stage, chart, guide }:
  * the stage takes the place of the canvas in the page, and carries
  * kitRelease (releaseFigures calls it).
  */
-export function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null, format = null }) {
+export function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null }) {
   const labels = kitLabels(lang);
   const plot = el('div', { class: 'kit-plot' }, canvas);
   const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
@@ -412,7 +448,7 @@ export function createSourceStage(canvas, source, { palette, lib, lang = 'en', p
   const pencil = sketchPlugin();
   const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: [pencil, ...(plugins || [zoomPan(zoom)]), marks], schedule });
   const guide = attachGuide(guideHost, { chart, marks, pencil });
-  guide.set(words, { lang, format });
+  guide.set(words, lang);
   zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
   zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
   reset.addEventListener('click', () => chart.resetView());

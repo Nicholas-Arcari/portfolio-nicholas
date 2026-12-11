@@ -16,6 +16,7 @@
 // Ogni testo entra nella pagina con textContent, mai come HTML.
 import * as hw from '../homework10.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW10_TEXTS } from '../texts.js';
 import * as kit from '../../chartkit/kitDom.js';
 
@@ -138,8 +139,7 @@ function makeFigure(block, page, { wide = true, table = null } = {}) {
     animation: block.animation || null,
     handles: block.handles || null,
     pending: !!block.pending,
-    guide: block.guide || null,
-    format: block.format || null,
+    guide: GUIDES[block.guide],
   });
   return {
     node,
@@ -220,7 +220,7 @@ function makeEditor(block, page) {
     onChange: (at) => now.onChange(at),
     requestDraw: () => chart && chart.redraw(),
   });
-  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' }, guide: block.guide || null, format: block.format || null });
+  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' }, guide: GUIDES[block.guide] });
   chart = source.chart;
   return {
     node: h('div', null, source.stage, kit.legend(block.legend, (parts) => editor.setHidden(parts), hidden, palette(), (parts) => chart.setLight(parts))),

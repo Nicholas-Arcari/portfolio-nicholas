@@ -174,6 +174,7 @@ export const HOMEWORK = [
     charts: 39,
     players: 2,
     checks: 84,
+    guides: true,
     steps: [
       { type: 'slider', title: '1.2, l\'intensità', section: 'hw9-simulation' },
       { type: 'slider', title: 'prova dal vivo, l\'intensità', section: 'hw9-try-live', chart: 0 },
@@ -189,6 +190,7 @@ export const HOMEWORK = [
       { type: 'handle', title: 'prova attacco, la linea di epsilon', section: 'hw9-try-attack', chart: 1 },
       { type: 'wheel', title: '2.1, NSL-KDD', section: 'hw9-dataset', chart: 0, tip: true },
       { type: 'slider', title: 'prova R² = r², la curvatura', section: 'hw9-try-equality' },
+      { type: 'sketch', title: 'prova R² = r², quanto spiega la parabola', section: 'hw9-try-equality', chart: 1 },
     ],
     // i punti da prendere sono dove li mette la pagina all'apertura: lo zoom si fa su uno di loro
     sources: [

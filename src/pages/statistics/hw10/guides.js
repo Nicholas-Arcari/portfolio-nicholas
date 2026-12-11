@@ -8,33 +8,22 @@
 // nessuno e' scritto a mano, e tutti seguono i cursori.
 import * as hw from './homework10.js';
 import { FAN, FAN_PATHS, lawsFor } from './view.js';
+import { crossings, highest, last, middleOf, valueAt, valuesOf } from '../chartkit/kitRead.js';
+import { HIGHEST_BAR, POWERS, THE_TIME } from '../chartkit/kitRecipes.js';
 import { find, gap, guide, level, light, look, move, pick, sketch, so, tell, watch } from '../chartkit/kitSteps.js';
 
 // ---------------------------------------------------------------------------
 // I numeri che le guide citano
 // ---------------------------------------------------------------------------
 
-/** The last number of a list that may have gaps. */
-const last = (list) => list.reduce((found, v) => (Number.isFinite(v) ? v : found), null);
-const valuesOf = (c, i) => c.data.series[i].values;
-/** The value of a line of the chart where the axis is worth x. */
-const valueAt = (c, i, x) => valuesOf(c, i)[c.data.x.indexOf(x)];
 /** A probability as a number out of 100, which needs no article before it. */
-const ofHundred = (c, v) => (v > 0 && v < 0.001 ? c.F.sig(100 * v, 2) : c.F.plain(Number((100 * v).toFixed(v < 0.0995 ? 1 : 0))));
+const ofHundred = (c, v) => c.F.hundred(v);
 /** By how much the last doubling of the steps divides an error. */
 const halved = (c, i) => valuesOf(c, i)[valuesOf(c, i).length - 2] / last(valuesOf(c, i));
 /** The middle of the highest bar of a histogram. */
-const peakOf = (c) => {
-  const top = c.data.bars.reduce((a, b) => (b.value > a.value ? b : a));
-  return (top.from + top.to) / 2;
-};
+const peakOf = (c) => middleOf(highest(c));
 /** The cell of the map with the largest probability. */
 const likeliest = (c) => c.data.cells.reduce((a, b) => (b[c.params.show] > a[c.params.show] ? b : a));
-/** How many times a path passes from one side to the other of a height. */
-const crossings = (list, y) => list.reduce((n, v, i) => n + (i > 0 && (v > y) !== (list[i - 1] > y) ? 1 : 0), 0);
-
-const THE_TIME = ['il tempo che passa', 'time goes by'];
-const POWERS = ['Ogni riga della griglia vale 10 volte quella sotto.', 'Every line of the grid is worth 10 times the one below.'];
 
 // ---------------------------------------------------------------------------
 // 1. I due processi
@@ -125,7 +114,7 @@ const gbmLaw = guide(
   ),
   find('max', {
     part: 'bars',
-    text: ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'],
+    text: HIGHEST_BAR,
     after: (c) => (peakOf(c) < c.data.marker
       ? ['Sono i prezzi più comuni, e stanno più in basso della media, che è la linea tratteggiata.', 'These are the most common prices, and they lie below the average, the dashed line.']
       : ['Sono i prezzi più comuni. Con oscillazioni così piccole stanno quasi sulla media, la linea tratteggiata.', 'These are the most common prices. With swings this small they are almost on the average, the dashed line.']),
@@ -166,7 +155,7 @@ const ouLaw = guide(
   ),
   find('max', {
     part: 'bars',
-    text: ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'],
+    text: HIGHEST_BAR,
     after: (c) => [`I valori più comuni stanno vicino alla media, ${c.F.num(c.data.marker, 0)}.`, `The most common values are near the average, ${c.F.num(c.data.marker, 0)}.`],
   }),
   light('curve', ['La curva della formula è simmetrica, la famosa campana: qui gli scarti in su e quelli in giù capitano allo stesso modo.', 'The curve from the formula is symmetric, the famous bell: here swings up and swings down happen equally often.']),
@@ -342,7 +331,7 @@ const powerChart = guide(
   so(['Abbastanza da vedere la linea andarsene e tornare parecchie volte. Guardare più spesso non basta.', 'Long enough to see the line leave and come back several times. Looking more often is not enough.']),
 );
 
-const middleOf = (c) => (Math.min(...valuesOf(c, 0)) + Math.max(...valuesOf(c, 0))) / 2;
+const halfway = (c) => (Math.min(...valuesOf(c, 0)) + Math.max(...valuesOf(c, 0))) / 2;
 const quizChart = guide(
   ['Questa linea ha una molla o va per conto suo?', 'Does this line have a spring, or does it wander?'],
   look(
@@ -350,9 +339,9 @@ const quizChart = guide(
     { x: THE_TIME, y: ['il valore', 'the value'] },
   ),
   tell((c) => [
-    `Un trucco: guardate la riga a metà altezza. Chi ha la molla la attraversa di continuo, chi non ce l'ha resta a lungo da una parte. Questa la attraversa ${c.F.int(crossings(valuesOf(c, 0), middleOf(c)))} volte.`,
-    `A trick: look at the line halfway up. With a spring the path crosses it all the time, without one it stays on one side for long. This one crosses it ${c.F.int(crossings(valuesOf(c, 0), middleOf(c)))} times.`,
-  ], { marks: (c) => [level(middleOf(c))] }),
+    `Un trucco: guardate la riga a metà altezza. Chi ha la molla la attraversa di continuo, chi non ce l'ha resta a lungo da una parte. Questa la attraversa ${c.F.int(crossings(valuesOf(c, 0), halfway(c)))} volte.`,
+    `A trick: look at the line halfway up. With a spring the path crosses it all the time, without one it stays on one side for long. This one crosses it ${c.F.int(crossings(valuesOf(c, 0), halfway(c)))} times.`,
+  ], { marks: (c) => [level(halfway(c))] }),
   move(null, (p) => !!p.guesses && hw.quizAnswer(p) !== null, ['Scegliete con i pulsanti sotto il grafico: Ornstein-Uhlenbeck è quello con la molla.', 'Choose with the buttons below the chart: Ornstein-Uhlenbeck is the one with the spring.'], {
     after: (c) => (hw.quizPath(c.params).truth === 'ou' ? ['La molla c\'era.', 'There was a spring.'] : ['Nessuna molla: andava per conto suo.', 'No spring: it was wandering.']),
   }),

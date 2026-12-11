@@ -12,7 +12,7 @@
 // qui, e compare uguale in tutti e due. I calcoli sono in homework10.js, le
 // parole in texts.js.
 import * as hw from './homework10.js';
-import { glue } from './glue.js';
+import { glue } from '../chartkit/kitGlue.js';
 
 // ---------------------------------------------------------------------------
 // 1. Le sezioni
@@ -960,10 +960,10 @@ export function alarmData(f, F) {
  *   controls   { model, list }                the controls of a model (kitSpec)
  *   buttons    { label, list: [{ label, pressed, run }] }, with or without the label
  *   charts     { list }                       figures side by side when there is room
- *   figure     { title, draw, data, tip, legend, link, note, animation, handles, pending, guide, format }
+ *   figure     { title, draw, data, tip, legend, link, note, animation, handles, pending, guide (the name of its guide) }
  *   linked     { figure, table }              a figure and the table its legend hides parts of
  *   table      { id, title, headers: [{ text, part }], rows: [{ part, cells: [{ text, head }] }], note }
- *   editor     { name, label, setup, handles, params, describe, tip, legend, onChange, guide, format }
+ *   editor     { name, label, setup, handles, params, describe, tip, legend, onChange, guide }
  *   caption    { text }                       the reading of the numbers on screen, announced when it changes
  *   check      { ok, text }                   a line with its outcome
  *   details    { summary, open, blocks }      blocks that open on request
@@ -1926,9 +1926,9 @@ const withKeys = (blocks) =>
     ...(b.type === 'charts' ? { list: withKeys(b.list) } : {}),
   }));
 
-/** Every chart of a section with its guide (guides.js, found by 'section/figure') and the functions that write the numbers in it. */
-const withGuides = (blocks, key, text) => {
-  const guided = (b) => (text.guides[`${key}/${b.key}`] ? { ...b, guide: text.guides[`${key}/${b.key}`], format: text.fmt } : b);
+/** Every chart of a section with the name of its guide: 'section/figure', as in guides.js. */
+const withGuides = (blocks, key) => {
+  const guided = (b) => ({ ...b, guide: `${key}/${b.key}` });
   const walk = (list) =>
     list.map((b) => {
       if (b.type === 'figure' || b.type === 'editor') return guided(b);
@@ -1942,7 +1942,7 @@ const withGuides = (blocks, key, text) => {
 /** The blocks of a section, given the states of its models in the order of `uses`. */
 export function blocksOf(section, states, { text, set }) {
   const byModel = Object.fromEntries(section.uses.map((key, i) => [key, states[i]]));
-  return withKeys(withGuides(PANELS[section.key]({ text, set, states: byModel }), section.key, text));
+  return withKeys(withGuides(PANELS[section.key]({ text, set, states: byModel }), section.key));
 }
 
 // ---------------------------------------------------------------------------

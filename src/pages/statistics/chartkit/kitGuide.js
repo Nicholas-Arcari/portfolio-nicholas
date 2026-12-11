@@ -7,7 +7,9 @@
 // tipo nuovo e' una voce in piu' nella tabella. Le parole vanno nella scheda
 // (kitCard.js), il resto lo fa il grafico (kitChart.js) con i suoi plugin.
 import { createCard } from './kitCard.js';
+import { controlNear, paramsNear } from './kitControls.js';
 import { kitLabels } from './kitLabels.js';
+import { numbersIn } from './kitNumbers.js';
 import { inWords } from './kitSteps.js';
 import { pixelAt } from './kitView.js';
 
@@ -19,16 +21,6 @@ const LOOK_MS = 150;
 
 /** How close, in pixels, the pointer must come to the place to find. */
 const NEAR = 10;
-
-/** The controls of the page that change the parameter `key` (or any, without a key): the nearest before the chart, as an object { list, params, onChange } that their adapter puts on the node. */
-function controlsNear(host, key) {
-  const boxes = [...document.querySelectorAll('.kit-controls')].filter((box) => box.kitControls && (!key || box.kitControls.list.some((control) => control.key === key)));
-  const before = boxes.filter((box) => box.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING);
-  const box = before.length ? before[before.length - 1] : boxes[0];
-  return box ? box.kitControls : null;
-}
-
-const specOf = (near, key) => near && near.list.find((control) => control.key === key);
 
 // the place a `find` step asks for: from its function, or from the family of the chart
 const placeOf = (step, stage) => (typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
@@ -62,14 +54,16 @@ export const KINDS = {
     task: true,
     enter(step, m, stage) {
       return stage.chart.on('hit', (said) => {
-        if (m.done || !said || !reached(said.hit, placeOf(step, stage), stage.chart)) return;
-        m.said = said.text;
+        const place = placeOf(step, stage);
+        if (m.done || !said || !reached(said.hit, place, stage.chart)) return;
+        // the words of the place itself: the pointer may be on the point next to it
+        m.said = (stage.chart.read(place) || said).text;
         stage.done();
       });
     },
     view: (step, m, { labels }) => ({
       text: labels.find[typeof step.goal === 'string' ? step.goal : 'place'],
-      after: m.said ? labels.read(m.said) : null,
+      after: m.said && !step.quiet ? labels.read(m.said) : null,
       actions: m.done ? [] : [{ id: 'show', label: labels.show }],
     }),
     act(id, value, step, m, stage) {
@@ -161,21 +155,17 @@ export const KINDS = {
 
   move: {
     task: true,
-    enter(step, m, { handles, context }) {
+    enter(step, m, { handles, context, params }) {
+      if (!m.start) m.start = params(given(step.key, context()));
       const handle = given(step.handle, context());
       if (!handles || !handle) return null;
       handles.call(handle);
       return () => handles.call(null);
     },
-    check(step, m, { controls, context }) {
-      const near = controls(given(step.key, context()));
-      return !!step.until(near ? near.params : {}, context());
-    },
-    view(step, m, { controls, context }) {
+    check: (step, m, { params, context }) => !!step.until(params(given(step.key, context())), context(), m.start),
+    view(step, m, { control, context }) {
       const key = given(step.key, context());
-      const spec = key && specOf(controls(key), key);
-      // the control is looked up again at every use: the page may have made it anew
-      return { control: spec ? { spec, read: () => controls(key).params, change: (next) => controls(key).onChange(next) } : null };
+      return { control: key ? control(key) : null };
     },
   },
 
@@ -195,14 +185,13 @@ export const KINDS = {
  * The guide of a chart, inside `host` (an empty node under it). The tools:
  * chart (kitChart.js), marks and pencil (its plugins kitMarks.js and
  * kitSketch.js), handles (the plugin of its lines to drag) and player, when
- * the chart has them. set(guide, { lang, format }) gives the guide (kitSteps.js;
- * null for none), the language and the functions that write the numbers:
- * called again, it changes them where they are. destroy() takes everything away.
+ * the chart has them. set(guide, lang) gives the guide (kitSteps.js; null for
+ * none) and the language of its words and numbers: called again, it changes
+ * them where they are. destroy() takes everything away.
  */
 export function attachGuide(host, { chart, marks, pencil, handles = null, player = null }) {
   let now = null; // the guide
   let lang = 'en';
-  let format = null;
   let open = false;
   let finished = false;
   let index = 0;
@@ -213,11 +202,8 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
   let card = null;
   let marked = '';
 
-  const controls = (key) => controlsNear(host, key);
-  const context = () => {
-    const near = controls();
-    return { data: chart.getData(), params: near ? near.params : {}, F: format, lang };
-  };
+  const params = (key) => paramsNear(host, key);
+  const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
   const say = (text) => inWords(text, context());
   const step = () => now.steps[index];
   const kind = () => KINDS[step().kind];
@@ -228,7 +214,9 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     pencil,
     handles,
     player,
-    controls,
+    params,
+    /** A control of the page: it is looked up at every use, because the page may have made it anew. */
+    control: (key) => controlNear(host, key),
     context,
     say,
     get labels() {
@@ -364,10 +352,9 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
   const off = chart.on('render', () => stage.refresh());
 
   return {
-    set(next, { lang: language = lang, format: f = format } = {}) {
+    set(next, language = lang) {
       const other = next !== now;
       lang = language;
-      format = f;
       if (!next) {
         stop();
         if (card) card.destroy();

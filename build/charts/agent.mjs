@@ -112,21 +112,44 @@ export function agent() {
   };
   // parole che in una guida non devono comparire: vengono da un numero che manca, o sono trattini lunghi
   const BROKEN = /undefined|NaN|\bnull\b|n\/a|n\/d|\[object|[\u2010-\u2015\u2212]/;
+  // quanti caratteri regge ogni testo prima che la scheda smetta di leggersi in un colpo d'occhio (quello
+  // che viene dopo un passo fatto puo' cominciare con le parole dell'etichetta del grafico)
+  const MOST = { question: 62, step: 235, answer: 60, after: 340 };
   // i modi di fare quello che un passo chiede, con eventi che vede solo la pagina
   const TASKS = {
-    // un comando dentro la scheda: si prova da un capo all'altro, finche' il passo e' soddisfatto
+    // un comando dentro la scheda: un cursore si prova ai due capi e poi valore per valore, un elenco e una
+    // fila di pulsanti voce per voce, finche' il passo e' soddisfatto
     async move(g) {
-      const input = g.querySelector('.kit-move input');
+      const node = g.querySelector('.kit-task [data-kind]');
+      const { kind } = node.dataset;
+      const done = (ms) => until(() => said(g, 'kit-after') || !node.isConnected, ms);
+      // un pulsante che avvia qualcosa: ci vuole il suo tempo, e se adesso dice un'altra cosa (pausa) la si ferma
+      if (kind === 'action') {
+        const button = node.querySelector('button');
+        const label = button.textContent;
+        button.click();
+        const ok = await done(60000);
+        if (button.isConnected && button.textContent !== label) button.click();
+        return !!ok;
+      }
+      const put = (input, event, change) => () => {
+        change(input);
+        input.dispatchEvent(new Event(event, { bubbles: true }));
+      };
+      const input = node.querySelector('input');
+      const list = node.querySelector('select');
+      const values = input ? Array.from({ length: Number(input.max) - Number(input.min) + 1 }, (_, i) => Number(input.min) + i) : [];
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       const tries = input
-        ? [input.max, input.min].map((v) => () => {
-          set.call(input, v);
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-        })
-        : [...g.querySelectorAll('.kit-task .kit-answer')].map((b) => () => b.click());
-      for (const go of tries) {
-        go();
-        if (await until(() => said(g, 'kit-after') || !seen(g.querySelector('.kit-task .kit-answer, .kit-move')), 1200)) return true;
+        ? [values[values.length - 1], ...values].map((v) => put(input, 'input', () => set.call(input, String(v))))
+        : list
+          ? [...list.options].map((o, i) => put(list, 'change', () => {
+            list.selectedIndex = i;
+          }))
+          : [...node.querySelectorAll('button')].map((b) => () => b.click());
+      for (let i = 0; i < tries.length; i++) {
+        tries[i]();
+        if (await done(i < 2 ? 1200 : 500)) return true;
       }
       return false;
     },
@@ -155,12 +178,15 @@ export function agent() {
       return !!(await until(() => said(g, 'kit-after'), 30000));
     },
     // un posto da trovare passando sopra il grafico, riga per riga, un fotogramma per punto (l'etichetta
-    // legge il puntatore una volta per fotogramma)
+    // legge il puntatore una volta per fotogramma): righe abbastanza fitte da non saltare un punto, in un
+    // ordine che le sparge; per una barra basta la prima, con il passo piu' corto
     async find(g, c) {
       const q = c.getBoundingClientRect();
-      for (const fy of [0.5, 0.2, 0.35, 0.65, 0.8, 0.12, 0.27, 0.42, 0.57, 0.72, 0.88]) {
-        for (let x = q.width * 0.04; x < q.width; x += 5) {
-          pointerOn(c, 'pointermove', q.left + x, q.top + q.height * fy);
+      const rows = Math.max(11, Math.ceil(q.height / 18));
+      const order = Array.from({ length: rows }, (_, k) => k).sort((a, b) => ((a * 0.618034) % 1) - ((b * 0.618034) % 1));
+      for (const [i, k] of order.entries()) {
+        for (let x = q.width * 0.04; x < q.width; x += i ? 10 : 5) {
+          pointerOn(c, 'pointermove', q.left + x, q.top + (q.height * (k + 0.5)) / rows);
           await frames(1);
           if (said(g, 'kit-after')) return true;
         }
@@ -170,9 +196,8 @@ export function agent() {
   };
   // che cosa chiede il passo che la scheda mostra: si capisce dai suoi comandi
   const taskOf = (g) => {
-    if (seen(g.querySelector('.kit-move'))) return 'move';
-    const answers = [...g.querySelectorAll('.kit-task .kit-answer')].filter(seen);
-    if (answers.length) return answers[0].hasAttribute('aria-pressed') ? 'move' : 'pick';
+    if (seen(g.querySelector('.kit-task [data-kind]'))) return 'move';
+    if ([...g.querySelectorAll('.kit-task .kit-answer')].some(seen)) return 'pick';
     const buttons = [...g.querySelectorAll('.kit-do .kit-step-button')].filter(seen);
     if (said(g, 'kit-note')) return 'sketch';
     if (!buttons.length) return g.querySelector('.kit-next').classList.contains('kit-main') ? null : 'page';
@@ -237,8 +262,9 @@ export function agent() {
       return { zoomable: true, zoomed: !!zoomedIn, hint: !!hinted, back: !!back };
     },
     // la guida del grafico i. Prima si legge da cima a fondo senza toccare niente: ogni passo ha le sue
-    // parole, e chiusa la scheda il grafico e' quello di prima. Poi si fa quello che ogni passo chiede.
-    // Un passo che si fa nella pagina (un pulsante, un punto da trascinare) lo provano le prove dell'homework
+    // parole, e chiusa la scheda il grafico e' quello di prima. Poi si fa quello che ogni passo chiede, e
+    // a ogni domanda si danno anche le altre risposte. Un passo che si fa nella pagina (un pulsante, un
+    // punto da trascinare) lo provano le prove dell'homework. `words`: tutto quello che la guida ha detto
     async guide(i) {
       const c = document.querySelector(`[data-chart="${i}"]`);
       center(c);
@@ -246,22 +272,28 @@ export function agent() {
       const ask = g && g.querySelector('.kit-ask');
       if (!ask) return { question: null };
       await until(() => drawn(c), 3000);
-      const out = { question: ask.textContent.trim(), steps: 0, wrong: [], tasks: [] };
-      const check = (text, what) => {
+      const out = { question: ask.textContent.trim(), steps: 0, wrong: [], tasks: [], words: [] };
+      const check = (text, what, most) => {
+        out.words.push(`${what}: ${text}`);
         if (!text || BROKEN.test(text)) out.wrong.push(`${what}: "${text}"`);
+        else if (text.length > most) out.wrong.push(`${what}: ${text.length} caratteri, al massimo ${most}`);
       };
-      check(out.question, 'domanda');
+      check(out.question, 'domanda', MOST.question);
       const next = () => g.querySelector('.kit-next');
+      const replies = () => [...g.querySelectorAll('.kit-task .kit-answer')];
+      const close = () => g.querySelector('.kit-close').click();
+      // le domande con le loro risposte: il passo e quante sono
+      const picks = [];
       const count = () => g.querySelectorAll('.kit-dots i').length;
       const before = await still(c);
       ask.click();
       out.steps = count();
       for (let k = 0; k < out.steps; k++) {
         await frames(3);
-        check(said(g, 'kit-words'), `passo ${k + 1}`);
+        check(said(g, 'kit-words'), `passo ${k + 1}`, MOST.step);
         if (k < out.steps - 1) next().click();
       }
-      g.querySelector('.kit-close').click();
+      close();
       await frames(2);
       if (g.querySelector('.kit-card')) out.wrong.push('la scheda non si chiude');
       if ((await still(c)) !== before) out.wrong.push('chiusa la scheda il grafico non e\' quello di prima');
@@ -271,14 +303,30 @@ export function agent() {
         const task = taskOf(g);
         if (task && TASKS[task]) {
           out.tasks.push(task);
+          if (task === 'pick') {
+            picks.push([k, replies().length]);
+            replies().forEach((b) => check(b.textContent.trim(), `passo ${k + 1}, risposta`, MOST.answer));
+          }
           if (!(await TASKS[task](g, c))) out.wrong.push(`passo ${k + 1}, ${task}: non si riesce a farlo`);
-          check(said(g, 'kit-after') || 'fatto', `passo ${k + 1}, dopo`);
+          check(said(g, 'kit-after') || 'fatto', `passo ${k + 1}, dopo`, MOST.after);
+          if (task === 'pick' && replies().filter((b) => b.classList.contains('is-right')).length !== 1) out.wrong.push(`passo ${k + 1}: le risposte giuste non sono una`);
         } else if (task) out.tasks.push(task);
         next().click();
       }
       await frames(2);
       if (g.querySelector('.kit-card')) out.wrong.push('dopo l\'ultimo passo la scheda resta aperta');
       else if (!ask.classList.contains('is-read')) out.wrong.push('la domanda non e\' segnata come letta');
+      for (const [k, n] of picks) {
+        for (let j = 1; j < n; j++) {
+          ask.click();
+          for (let s = 0; s < k; s++) next().click();
+          await frames(2);
+          replies()[j].click();
+          await until(() => said(g, 'kit-after'), 1500);
+          check(said(g, 'kit-after'), `passo ${k + 1}, dopo la risposta ${j + 1}`, MOST.after);
+          close();
+        }
+      }
       return out;
     },
     // il mouse sopra ogni voce della legenda del grafico i: il disegno cambia, e poi torna com'era

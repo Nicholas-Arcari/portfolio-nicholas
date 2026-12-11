@@ -1,7 +1,8 @@
-// src/pages/statistics/hw10/glue.js
-// Le formule corte dentro una frase restano su una riga sola. La usano i
-// blocchi di view.js, quindi la pagina e il programma scaricabile, e la pagina
-// di teoria (theory/Theory10.jsx).
+// src/pages/statistics/chartkit/kitGlue.js
+// Le formule corte dentro una frase restano su una riga sola. La usano le
+// parole delle guide (kitSteps.js), i blocchi dell'Homework #10 (hw10/view.js),
+// quindi la pagina e il programma scaricabile, e la sua pagina di teoria
+// (theory/Theory10.jsx).
 
 const FIRM_SPACE = String.fromCharCode(160);
 // after a hyphen, a bar or a slash a line may break even before a firm space: this joiner, which takes no room, says no

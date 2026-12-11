@@ -27,13 +27,14 @@ import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { ChartFigure } from './chartkit/ChartFigure';
-import { ChartLegend } from './ChartLegend';
-import { hiddenParts, useHidden } from './legendState';
-import { useChartTools } from './chartkit/ChartTools';
-import { createSourceChart } from './chartkit/kitSource';
-import { zoomPan } from './chartkit/kitPlugins';
+import { Choices, Select, Slider } from './chartkit/PageControls';
+import { PointsEditor } from './chartkit/PointsEditor';
+import { SourceCanvas } from './chartkit/SourceCanvas';
+import { useDeferred, useSteps } from './chartkit/useRuns';
+import { useHidden, useHiddenParts } from './legendState';
 import * as hw from './hw9/homework9';
 import * as view from './hw9/view';
+import { GUIDES } from './hw9/guides';
 import { HW9_TEXTS, originalAssignment } from './hw9/texts';
 
 const BASE = import.meta.env.BASE_URL;
@@ -57,6 +58,8 @@ const PALETTES = {
 const HEADINGS = ['h3', 'h4', 'h5'];
 const SECTION = 'hw1-section hw2 hw3 hw4 hw5 hw6';
 const EMPTY = new Float64Array(0);
+// un canvas che si usa anche dalla tastiera
+const EDITOR = { tabIndex: 0, role: 'application' };
 
 // I campi non devono passare per correttori o completamenti
 const FIELD = {
@@ -93,80 +96,6 @@ const List = ({ items }) => <ul>{items.map((t, i) => <li key={i}>{t}</li>)}</ul>
 // con l'etichetta sotto il puntatore, la legenda a pulsanti, la tabella
 // legata (link), lo zoom e, dove c'e', il riproduttore.
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
-
-// Una scelta fra pochi valori: il pulsante premuto e' quello attivo
-const Choices = ({ label, options, value, onChange }) => (
-  <div className="hw3-choices" role="group" aria-label={label}>
-    <span className="hw3-choices-label">{label}</span>
-    {options.map(([key, name]) => (
-      <button key={String(key)} type="button" className="button alt" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>
-    ))}
-  </div>
-);
-
-// Un cursore su indici interi da 0 a max
-const Slider = ({ id, label, valueText, max, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <input id={id} type="range" min={0} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-valuetext={valueText} />
-  </div>
-);
-
-// Una scelta da un elenco lungo (i flussi del laboratorio, le variabili di NSL-KDD)
-const Select = ({ id, label, options, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
-      {options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-    </select>
-  </div>
-);
-
-// Un calcolo lento fatto dopo il primo disegno: la pagina compare subito, i numeri arrivano un attimo dopo
-function useDeferred(compute, deps) {
-  const [state, setState] = useState(null);
-  useEffect(() => {
-    let cancelled = false;
-    const id = setTimeout(() => {
-      const value = compute();
-      if (!cancelled) setState({ value });
-    }, 0);
-    return () => {
-      cancelled = true;
-      clearTimeout(id);
-    };
-    // the caller lists the inputs, as for useMemo
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return state ? state.value : null;
-}
-
-// Un calcolo lungo fatto a fette di pochi millisecondi (un generatore della
-// libreria): ricomincia quando cambia la chiave dei suoi ingressi, e intanto
-// dice a che punto e'.
-function useSteps(make, key) {
-  const [state, setState] = useState({ key: null, value: null, progress: null });
-  useEffect(() => {
-    let timer = 0;
-    let steps = null;
-    const tick = () => {
-      if (!steps) steps = make();
-      const end = performance.now() + 12;
-      let step = steps.next();
-      while (!step.done && performance.now() < end) step = steps.next();
-      if (step.done) setState({ key, value: step.value, progress: null });
-      else {
-        setState({ key, value: null, progress: step.value });
-        timer = setTimeout(tick, 0);
-      }
-    };
-    timer = setTimeout(tick, 0);
-    return () => clearTimeout(timer);
-    // the caller gives the key of the inputs
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return state.key === key ? state : { key, value: null, progress: null };
-}
 
 // --- 0. La consegna -------------------------------------------------------------------------------
 
@@ -211,8 +140,8 @@ const ProcessControls = ({ choice, setChoice, text }) => {
     <>
       <Slider id="hw9-lambda" label={S.lambdaLabel(hw.RATES[choice.lambda])} valueText={F.plain(hw.RATES[choice.lambda])} max={hw.RATES.length - 1} value={choice.lambda} onChange={(lambda) => set({ lambda })} />
       <Slider id="hw9-horizon" label={S.horizonLabel(hw.HORIZONS[choice.T])} valueText={F.int(hw.HORIZONS[choice.T])} max={hw.HORIZONS.length - 1} value={choice.T} onChange={(T) => set({ T })} />
-      <Choices label={S.repetitionsLabel(hw.REPETITIONS[choice.R])} options={hw.REPETITIONS.map((v, i) => [i, F.int(v)])} value={choice.R} onChange={(R) => set({ R })} />
-      <Choices label={S.methodLabel} options={hw.METHODS.map((m) => [m, text.names.methods[m]])} value={choice.method} onChange={(method) => set({ method })} />
+      <Choices name="repetitions" label={S.repetitionsLabel(hw.REPETITIONS[choice.R])} options={hw.REPETITIONS.map((v, i) => [i, F.int(v)])} value={choice.R} onChange={(R) => set({ R })} />
+      <Choices name="method" label={S.methodLabel} options={hw.METHODS.map((m) => [m, text.names.methods[m]])} value={choice.method} onChange={(method) => set({ method })} />
       <p className="hw1-buttons">
         <button type="button" className="button alt" onClick={() => set({ draw: choice.draw + 1 })}>{S.newPath}</button>
       </p>
@@ -238,7 +167,7 @@ const Simulation = ({ choice, setChoice, process, path, methods, text, palette }
       <Paras list={S.algorithms} />
       <Formulas>{S.formulas}</Formulas>
       <div className="hw1-charts">
-        <Figure title={S.pathTitle(lambda, T, N.methods[choice.method])} draw={hw.drawPlane} data={data} palette={palette} tip={tip} wide legend={legend} note={S.pathNote} animation={animation} />
+        <Figure name="simulation/path" title={S.pathTitle(lambda, T, N.methods[choice.method])} draw={hw.drawPlane} data={data} palette={palette} tip={tip} wide legend={legend} note={S.pathNote} animation={animation} />
       </div>
       <Caption>{path.analysis ? S.readout(path, lambda, T) : S.tooFew(path.arrivals.length)}</Caption>
       <TableTitle>{S.methodsTitle(R)}</TableTitle>
@@ -338,17 +267,17 @@ const TryLive = ({ text, palette }) => {
       <Title id="hw9-try-live" level={2}>{text.sections.tryLive}</Title>
       <Paras list={T.intro} />
       <Slider id="hw9-live-lambda" label={T.lambdaLabel(lambda)} valueText={F.plain(lambda)} max={hw.RATES.length - 1} value={params.lambda} onChange={(v) => setParams((p) => ({ ...p, lambda: v }))} />
-      <Choices label={T.speedLabel} options={view.LIVE_SPEEDS.map((v, i) => [i, `${F.int(v)}×`])} value={params.speed} onChange={(v) => setParams((p) => ({ ...p, speed: v }))} />
+      <Choices name="speed" label={T.speedLabel} options={view.LIVE_SPEEDS.map((v, i) => [i, `${F.int(v)}×`])} value={params.speed} onChange={(v) => setParams((p) => ({ ...p, speed: v }))} />
       <p className="hw1-buttons">
-        <button type="button" className="button" onClick={() => setPlaying((v) => !v)} aria-pressed={playing} disabled={full}>{playing ? T.pause : T.play}</button>
+        <button type="button" data-control="live-run" className="button" onClick={() => setPlaying((v) => !v)} aria-pressed={playing} disabled={full}>{playing ? T.pause : T.play}</button>
         <button type="button" className="button alt" onClick={restart}>{T.restart}</button>
       </p>
       <div className="hw1-charts">
-        <Figure title={T.pathTitle(lambda)} draw={hw.drawPlane} data={charts.path} palette={palette} tip={pathTip} wide legend={pathLegend} />
+        <Figure name="tryLive/path" title={T.pathTitle(lambda)} draw={hw.drawPlane} data={charts.path} palette={palette} tip={pathTip} wide legend={pathLegend} />
       </div>
       <div className="hw1-charts">
-        <Figure title={T.gapsTitle(lambda)} draw={hw.drawHistogram} data={charts.gapsChart} palette={palette} tip={gapsTip} legend={gapsLegend} />
-        <Figure title={T.countsTitle(lambda)} draw={hw.drawHistogram} data={charts.countsChart} palette={palette} tip={countsTip} legend={countsLegend} />
+        <Figure name="tryLive/gaps" title={T.gapsTitle(lambda)} draw={hw.drawHistogram} data={charts.gapsChart} palette={palette} tip={gapsTip} legend={gapsLegend} />
+        <Figure name="tryLive/counts" title={T.countsTitle(lambda)} draw={hw.drawHistogram} data={charts.countsChart} palette={palette} tip={countsTip} legend={countsLegend} />
       </div>
       <div className="hw1-caption hw4-line" aria-live="off">
         <p><strong>{T.readout(current, charts)}</strong></p>
@@ -385,10 +314,10 @@ const Interarrival = ({ path, lambda, text, palette }) => {
       {a ? (
         <>
           <div className="hw1-charts">
-            <Figure title={I.histTitle(lambda)} draw={hw.drawHistogram} data={hist} palette={palette} tip={tips.hist} legend={legends.hist} />
-            <Figure title={I.ecdfTitle(lambda)} draw={hw.drawPlane} data={ecdf.data} palette={palette} tip={tips.ecdf} legend={legends.ecdf} />
-            <Figure title={I.qqTitle(lambda)} draw={hw.drawPlane} data={qq.data} palette={palette} tip={tips.qq} legend={legends.qq} />
-            {memory && <Figure title={I.memoryTitle(lambda)} draw={hw.drawLineChart} data={memory} palette={palette} tip={tips.memory} legend={legends.memory} />}
+            <Figure name="interarrival/hist" title={I.histTitle(lambda)} draw={hw.drawHistogram} data={hist} palette={palette} tip={tips.hist} legend={legends.hist} />
+            <Figure name="interarrival/ecdf" title={I.ecdfTitle(lambda)} draw={hw.drawPlane} data={ecdf.data} palette={palette} tip={tips.ecdf} legend={legends.ecdf} />
+            <Figure name="interarrival/qq" title={I.qqTitle(lambda)} draw={hw.drawPlane} data={qq.data} palette={palette} tip={tips.qq} legend={legends.qq} />
+            {memory && <Figure name="interarrival/memory" title={I.memoryTitle(lambda)} draw={hw.drawLineChart} data={memory} palette={palette} tip={tips.memory} legend={legends.memory} />}
           </div>
           <p>{I.memoryText}</p>
           <TableTitle>{I.tableTitle}</TableTitle>
@@ -416,13 +345,19 @@ const Interarrival = ({ path, lambda, text, palette }) => {
 
 // --- 1.4 I tempi di arrivo -------------------------------------------------------------------------------
 
+// `run` e' il calcolo in corso, `reps` i suoi numeri quando e' finito; i
+// grafici mostrano l'ultimo finito (run.last, con i suoi parametri) anche
+// mentre se ne calcola un altro.
 const Arrival = ({ process, reps, run, k, setK, text, palette }) => {
   const A = text.arrival;
   const F = text.fmt;
   const N = text.names;
-  const { lambda, R } = process;
+  const { R } = process;
+  const shown = run.last;
+  const lambda = shown ? shown.lambda : process.lambda;
+  const pending = !run.value;
   const order = reps ? reps.orders[hw.ORDERS.indexOf(k)] : null;
-  const times = reps ? reps.reps.times[hw.ORDERS.indexOf(k)] : null;
+  const times = shown ? shown.times[hw.ORDERS.indexOf(k)] : null;
   const hist = useMemo(() => (times ? view.orderHistogramData(times, k, lambda, F.decimal) : null), [times, k, lambda, F]);
   const cdf = useMemo(() => (t) => hw.gammaCdf(t, k, lambda), [k, lambda]);
   const ecdf = useMemo(() => (times ? view.ecdfData(times, cdf, { decimal: F.decimal, names: { x: N.tk(k), y: N.ecdfY } }) : null), [times, cdf, k, F, N]);
@@ -436,13 +371,15 @@ const Arrival = ({ process, reps, run, k, setK, text, palette }) => {
       <Paras list={A.proofs} />
       <Formulas>{A.formulas}</Formulas>
       <p>{A.intro(R)}</p>
-      <Choices label={A.orderLabel} options={hw.ORDERS.map((v) => [v, `k = ${v}`])} value={k} onChange={setK} />
+      <Choices name="order" label={A.orderLabel} options={hw.ORDERS.map((v) => [v, `k = ${v}`])} value={k} onChange={setK} />
+      {shown && (
+        <div className="hw1-charts">
+          <Figure name="arrival/hist" title={A.histTitle(k, lambda, shown.R)} draw={hw.drawHistogram} data={hist} palette={palette} tip={histTip} legend={histLegend} pending={pending} />
+          <Figure name="arrival/ecdf" title={A.ecdfTitle(k, lambda)} draw={hw.drawPlane} data={ecdf.data} palette={palette} tip={ecdfTip} legend={ecdfLegend} pending={pending} />
+        </div>
+      )}
       {reps ? (
         <>
-          <div className="hw1-charts">
-            <Figure title={A.histTitle(k, lambda, R)} draw={hw.drawHistogram} data={hist} palette={palette} tip={histTip} legend={histLegend} />
-            <Figure title={A.ecdfTitle(k, lambda)} draw={hw.drawPlane} data={ecdf.data} palette={palette} tip={ecdfTip} legend={ecdfLegend} />
-          </div>
           <Caption>{A.result(order, lambda)}</Caption>
           <TableTitle>{A.tableTitle(R)}</TableTitle>
           <div tabIndex={0} className="hw1-scroll">
@@ -476,13 +413,14 @@ const Arrival = ({ process, reps, run, k, setK, text, palette }) => {
 
 // --- 1.5 I conteggi ---------------------------------------------------------------------------------------
 
-const Counts = ({ process, path, reps, text, palette }) => {
+const Counts = ({ process, path, reps, run, text, palette }) => {
   const C = text.counts;
   const F = text.fmt;
   const N = text.names;
-  const { lambda, T, R } = process;
-  const mu = lambda * T;
-  const counts = useMemo(() => (reps ? view.countsData(reps.reps.counts, mu, F.decimal) : null), [reps, mu, F]);
+  const { lambda, T } = process;
+  const shown = run.last;
+  const mu = shown ? shown.lambda * shown.T : 0;
+  const counts = useMemo(() => (shown ? view.countsData(shown.counts, mu, F.decimal) : null), [shown, mu, F]);
   const shares = useMemo(() => Float64Array.from(path.arrivals, (t) => t / T), [path, T]);
   const uniformCdf = useMemo(() => (u) => Math.min(1, Math.max(0, u)), []);
   const uniform = useMemo(() => (shares.length >= 3 ? view.ecdfData(shares, uniformCdf, { x0: 0, x1: 1, decimal: F.decimal, names: { x: N.share, y: N.ecdfY } }) : null), [shares, uniformCdf, F, N]);
@@ -499,8 +437,8 @@ const Counts = ({ process, path, reps, text, palette }) => {
       <Formulas>{C.formulas}</Formulas>
       <p>{C.tests}</p>
       <div className="hw1-charts">
-        {counts && <Figure title={C.countsTitle(lambda, T, R)} draw={hw.drawHistogram} data={counts} palette={palette} tip={countsTip} legend={countsLegend} />}
-        {uniform && <Figure title={C.uniformTitle(path.arrivals.length, T)} draw={hw.drawPlane} data={uniform.data} palette={palette} tip={uniformTip} legend={uniformLegend} />}
+        {counts && <Figure name="counts/hist" title={C.countsTitle(shown.lambda, shown.T, shown.R)} draw={hw.drawHistogram} data={counts} palette={palette} tip={countsTip} legend={countsLegend} pending={!run.value} />}
+        {uniform && <Figure name="counts/uniform" title={C.uniformTitle(path.arrivals.length, T)} draw={hw.drawPlane} data={uniform.data} palette={palette} tip={uniformTip} legend={uniformLegend} />}
       </div>
       {reps ? <Caption>{C.result(reps, lambda, T)}</Caption> : <p className="hw1-note hw1-pending">{text.ui.computing}</p>}
       {path.uniform && <p>{C.uniformResult(path.uniform)}</p>}
@@ -536,11 +474,11 @@ const TryBuild = ({ process, text, palette }) => {
       <Formulas>{B.formulas}</Formulas>
       <Slider id="hw9-grid-p" label={B.pLabel(p, grid.dt)} valueText={F.plain(p)} max={hw.GRID_PS.length - 1} value={index} onChange={setIndex} />
       <div className="hw1-charts">
-        <Figure title={B.countsTitle(grid.n, p, grid.R)} draw={hw.drawHistogram} data={counts} palette={palette} tip={tips.counts} legend={legends.counts} />
-        {gaps && <Figure title={B.gapsTitle(grid.dt)} draw={hw.drawPlane} data={gaps.data} palette={palette} tip={tips.gaps} legend={legends.gaps} />}
+        <Figure name="tryBuild/counts" title={B.countsTitle(grid.n, p, grid.R)} draw={hw.drawHistogram} data={counts} palette={palette} tip={tips.counts} legend={legends.counts} />
+        {gaps && <Figure name="tryBuild/gaps" title={B.gapsTitle(grid.dt)} draw={hw.drawPlane} data={gaps.data} palette={palette} tip={tips.gaps} legend={legends.gaps} />}
       </div>
       <div className="hw1-charts">
-        <Figure title={B.distancesTitle(lambda * T)} draw={hw.drawLineChart} data={distances} palette={palette} tip={tips.distances} wide legend={legends.distances} link={view.links.distances} />
+        <Figure name="tryBuild/distances" title={B.distancesTitle(lambda * T)} draw={hw.drawLineChart} data={distances} palette={palette} tip={tips.distances} wide legend={legends.distances} link={view.links.distances} />
       </div>
       <Caption>{B.readout(grid, dispersion)}</Caption>
       <details className="hw2-details">
@@ -604,16 +542,16 @@ const Superposition = ({ choice, setChoice, merged, thin, repeats, text, palette
       <Formulas>{P.formulas}</Formulas>
       <Slider id="hw9-super-benign" label={P.benignLabel(c.benign)} valueText={F.plain(c.benign)} max={hw.SUPER_RATES.length - 1} value={choice.benign} onChange={(benign) => set({ benign })} />
       <Slider id="hw9-super-attack" label={P.attackLabel(c.attack)} valueText={F.plain(c.attack)} max={hw.SUPER_RATES.length - 1} value={choice.attack} onChange={(attack) => set({ attack })} />
-      <Choices label={P.pLabel(c.p)} options={hw.THIN_PS.map((v, i) => [i, F.plain(v)])} value={choice.p} onChange={(p) => set({ p })} />
+      <Choices name="thin" label={P.pLabel(c.p)} options={hw.THIN_PS.map((v, i) => [i, F.plain(v)])} value={choice.p} onChange={(p) => set({ p })} />
       <p className="hw1-buttons">
         <button type="button" className="button alt" onClick={() => set({ draw: choice.draw + 1 })}>{P.newDraw}</button>
       </p>
       <div className="hw1-charts">
-        <Figure title={P.superTitle(c.benign, c.attack)} draw={hw.drawPlane} data={sum} palette={palette} tip={tips.sum} wide legend={legends.sum} />
+        <Figure name="superposition/sum" title={P.superTitle(c.benign, c.attack)} draw={hw.drawPlane} data={sum} palette={palette} tip={tips.sum} wide legend={legends.sum} />
       </div>
       <div className="hw1-charts">
-        <Figure title={P.mergedTitle(merged.rate)} draw={hw.drawHistogram} data={gaps} palette={palette} tip={tips.gaps} legend={legends.gaps} />
-        {scatter && <Figure title={P.thinTitle(c.p, repeats.R)} draw={hw.drawPlane} data={scatter.data} palette={palette} tip={tips.thin} legend={legends.thin} />}
+        <Figure name="superposition/gaps" title={P.mergedTitle(merged.rate)} draw={hw.drawHistogram} data={gaps} palette={palette} tip={tips.gaps} legend={legends.gaps} />
+        {scatter && <Figure name="superposition/thin" title={P.thinTitle(repeats.p, repeats.R)} draw={hw.drawPlane} data={scatter.data} palette={palette} tip={tips.thin} legend={legends.thin} />}
       </div>
       {repeats ? (
         <>
@@ -666,11 +604,11 @@ const Lab = ({ rows, facts, lilliefors, text, palette }) => {
       <Paras list={L.intro} />
       <Select id="hw9-lab-stream" label={L.streamLabel} options={options} value={key} onChange={setKey} />
       <div className="hw1-charts">
-        <Figure title={L.histTitle(name)} draw={hw.drawHistogram} data={hist} palette={palette} tip={tips.hist} legend={legends.hist} />
-        <Figure title={L.qqTitle(name)} draw={hw.drawPlane} data={qq.data} palette={palette} tip={tips.qq} legend={legends.qq} />
+        <Figure name="lab/hist" title={L.histTitle(name)} draw={hw.drawHistogram} data={hist} palette={palette} tip={tips.hist} legend={legends.hist} />
+        <Figure name="lab/qq" title={L.qqTitle(name)} draw={hw.drawPlane} data={qq.data} palette={palette} tip={tips.qq} legend={legends.qq} />
       </div>
       <div className="hw1-charts">
-        <Figure title={L.rateTitle(name)} draw={hw.drawHistogram} data={rate} palette={palette} tip={tips.rate} wide legend={legends.rate} />
+        <Figure name="lab/rate" title={L.rateTitle(name)} draw={hw.drawHistogram} data={rate} palette={palette} tip={tips.rate} wide legend={legends.rate} />
       </div>
       <Caption>{L.result(row, lill ? lill[key] : null, name)}</Caption>
       <p>{L.estimated}</p>
@@ -720,77 +658,18 @@ const Lab = ({ rows, facts, lilliefors, text, palette }) => {
 // la tavolozza, i decimali, le parti nascoste e le parole. `place` riporta
 // le maniglie dove dice (il pulsante che torna all'inizio): ogni oggetto
 // nuovo e' una nuova richiesta.
-const HandlesEditor = ({ setup, params, onChange, palette, decimal, hidden, describe, tip = null, label, className, place = null }) => {
-  const ref = useRef(null);
-  const controls = useRef(null);
-  const chartRef = useRef(null);
-  const { attach, tools } = useChartTools();
+const HandlesEditor = ({ name, setup, params, onChange, palette, decimal, legend, describe, tip = null, label, className, place = null }) => {
+  const source = useRef(null);
   const change = useRef(onChange);
   useEffect(() => {
     change.current = onChange;
   }, [onChange]);
-  useEffect(() => {
-    const canvas = ref.current;
-    let chart = null;
-    const editor = hw.attachHandlesEditor(canvas, { ...setup, params, palette, decimal, hidden, describe, tip, onChange: (s) => change.current && change.current(s), requestDraw: () => chart && chart.redraw() });
-    controls.current = editor;
-    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false, panKeys: 'shift' })] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      editor.destroy();
-      controls.current = null;
-      chartRef.current = null;
-    };
-    // the editor is created once; the effects below pass it the new values
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEffect(() => {
-    if (controls.current) controls.current.setParams(params);
-  }, [params]);
-  useEffect(() => {
-    if (controls.current) controls.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
-  useEffect(() => {
-    if (controls.current) controls.current.setDecimal(decimal);
-  }, [decimal]);
-  useEffect(() => {
-    if (controls.current) controls.current.setHidden(hidden);
-  }, [hidden]);
-  useEffect(() => {
-    if (!controls.current) return;
-    controls.current.setDescribe(describe);
-    controls.current.setTip(tip);
-  }, [describe, tip]);
-  useEffect(() => {
-    if (controls.current && place) controls.current.setAt(place);
-  }, [place]);
+  const [off, toggle, hidden] = useHiddenParts(legend);
+  const create = (canvas, requestDraw) => hw.attachHandlesEditor(canvas, { ...setup, params, palette, decimal, hidden, describe, tip, onChange: (s) => change.current && change.current(s), requestDraw });
   return (
-    <div className="kit-stage kit-source">
-      <div className="kit-plot">
-        <canvas ref={ref} className={`hw1-canvas hw7-editor ${className}`} tabIndex={0} role="application" aria-label={label} />
-      </div>
-      {tools}
-    </div>
+    <SourceCanvas name={name} lib={hw} create={create} sourceRef={source} follow={{ setParams: params, setDecimal: decimal, setHidden: hidden, setDescribe: describe, setTip: tip, setAt: place || undefined }} palette={palette} label={label} className={`hw1-canvas hw7-editor ${className}`} attrs={EDITOR} legend={legend} hidden={off} onToggle={toggle} />
   );
 };
-
-/** The parts a legend hides, as a stable array: the same array until the reader presses a button. */
-function useHiddenParts(legend) {
-  const [off, toggle] = useHidden();
-  const key = hiddenParts(legend, off).join(' ');
-  const parts = useMemo(() => (key ? key.split(' ') : []), [key]);
-  return [off, toggle, parts];
-}
 
 // --- 1.8 Cauchy-Schwarz ---
 
@@ -818,7 +697,6 @@ const TryVectors = ({ text, palette }) => {
   const describe = useCallback((id, s) => T.handle(id, s.at[id][0], s.at[id][1]), [T]);
   const onChange = useCallback((s) => setAt({ x: s.at.x, y: s.at.y }), []);
   const legend = useMemo(() => view.legends.vectors(text), [text]);
-  const [off, toggle, hidden] = useHiddenParts(legend);
   const parabola = useMemo(() => view.schwarzParabolaData(f, F.decimal), [f, F]);
   const parabolaLegend = useMemo(() => view.legends.schwarzParabola(text), [text]);
   const parabolaTip = useMemo(() => view.tips.schwarzParabola(f, text.tips), [f, text]);
@@ -827,11 +705,10 @@ const TryVectors = ({ text, palette }) => {
     <div className="hw4-try">
       <Title id="hw9-try-vectors" level={2}>{text.sections.tryVectors}</Title>
       <Paras list={T.intro} />
-      <HandlesEditor setup={setup} params={params} onChange={onChange} palette={palette} decimal={F.decimal} hidden={hidden} describe={describe} label={T.canvasLabel} className="hw9-vectors" place={place} />
-      <ChartLegend items={legend} palette={palette} hidden={off} onToggle={toggle} />
+      <HandlesEditor name="tryVectors/vectors" setup={setup} params={params} onChange={onChange} palette={palette} decimal={F.decimal} legend={legend} describe={describe} label={T.canvasLabel} className="hw9-vectors" place={place} />
       <Caption>{T.readout(f, at.x, at.y)}</Caption>
       <div className="hw1-charts">
-        <Figure title={T.parabolaTitle} draw={hw.drawPlane} data={parabola} palette={palette} tip={parabolaTip} wide legend={parabolaLegend} />
+        <Figure name="tryVectors/parabola" title={T.parabolaTitle} draw={hw.drawPlane} data={parabola} palette={palette} tip={parabolaTip} wide legend={parabolaLegend} />
       </div>
       <p className="hw1-buttons">
         <button type="button" className="button alt" onClick={reset}>{T.reset}</button>
@@ -886,9 +763,9 @@ const Normalization = ({ facts, rSize, setRSize, text, palette }) => {
       <p>{N.lawIntro}</p>
       <Formulas>{N.lawFormulas}</Formulas>
       <p>{N.lawWhy}</p>
-      <Choices label={N.sizeLabel} options={hw.R_SIZES.map((v, i) => [i, String(v)])} value={rSize} onChange={setRSize} />
+      <Choices name="size" label={N.sizeLabel} options={hw.R_SIZES.map((v, i) => [i, String(v)])} value={rSize} onChange={setRSize} />
       <div className="hw1-charts">
-        <Figure title={N.chartTitle(n, law.R)} draw={hw.drawHistogram} data={data} palette={palette} tip={tip} wide legend={legend} note={N.chartNote(law.R)} />
+        <Figure name="normalization/r" title={N.chartTitle(n, law.R)} draw={hw.drawHistogram} data={data} palette={palette} tip={tip} wide legend={legend} note={N.chartNote(law.R)} />
       </div>
       <Caption>{N.readout(law)}</Caption>
       <p>{N.after(beyond(4), beyond(30))}</p>
@@ -907,15 +784,13 @@ const TryTriangles = ({ text, palette }) => {
   const facts = useMemo(() => view.trianglesFacts(points.xs, points.ys, mode), [points, mode]);
   const labels = useMemo(() => ({ point: T.point, xName: 'X', yName: 'Y' }), [T]);
   const legend = useMemo(() => view.legends.triangles(text), [text]);
-  const [off, toggle, hidden] = useHiddenParts(legend);
   const onChange = useCallback((p) => setPoints({ xs: p.xs, ys: p.ys }), []);
   return (
     <div className="hw4-try">
       <Title id="hw9-try-triangles" level={2}>{text.sections.tryTriangles}</Title>
       <Paras list={T.intro} />
-      <Choices label={T.modeLabel} options={view.TRIANGLE_MODES.map((m) => [m, T.modes[m]])} value={mode} onChange={setMode} />
-      <PointsEditor points={points} onChange={onChange} palette={palette} decimal={F.decimal} labels={labels} label={T.canvasLabel} hidden={hidden} fits={TRIANGLE_FITS} decorate={decorate} className="hw9-triangles" />
-      <ChartLegend items={legend} palette={palette} hidden={off} onToggle={toggle} />
+      <Choices name="mode" label={T.modeLabel} options={view.TRIANGLE_MODES.map((m) => [m, T.modes[m]])} value={mode} onChange={setMode} />
+      <PointsEditor name="tryTriangles/triangles" lib={hw} points={points} onChange={onChange} palette={palette} decimal={F.decimal} labels={labels} label={T.canvasLabel} legend={legend} more={TRIANGLES} decorate={decorate} className="hw9-triangles" />
       <Caption>{T.summary(facts)}</Caption>
       <p className="hw1-buttons">
         <button type="button" className="button alt" onClick={() => setPoints(trianglesStart())}>{T.reset}</button>
@@ -961,7 +836,7 @@ const Holder = ({ text, palette }) => {
       <Formulas>{H.consequences}</Formulas>
       <p>{H.meansText(means)}</p>
       <div className="hw1-charts">
-        <Figure title={H.meansTitle} draw={hw.drawLineChart} data={meansData} palette={palette} tip={meansTip} wide legend={meansLegend} hidden={meansOff} onToggle={meansToggle} />
+        <Figure name="holder/means" title={H.meansTitle} draw={hw.drawLineChart} data={meansData} palette={palette} tip={meansTip} wide legend={meansLegend} hidden={meansOff} onToggle={meansToggle} />
       </div>
       <TableTitle>{H.meansTableTitle}</TableTitle>
       <div tabIndex={0} className="hw1-scroll">
@@ -983,7 +858,7 @@ const Holder = ({ text, palette }) => {
       </div>
       <p>{H.ratioText(rows, view.PARTNER_START)}</p>
       <div className="hw1-charts">
-        <Figure title={H.ratioTitle(p0)} draw={hw.drawLineChart} data={ratioData} palette={palette} tip={ratioTip} wide legend={ratioLegend} link={view.links.holder} handles={handles} />
+        <Figure name="holder/ratio" title={H.ratioTitle(p0)} draw={hw.drawLineChart} data={ratioData} palette={palette} tip={ratioTip} wide legend={ratioLegend} link={view.links.holder} handles={handles} />
       </div>
       <TableTitle>{H.tableTitle}</TableTitle>
       <div tabIndex={0} className="hw1-scroll">
@@ -1016,7 +891,7 @@ const TryYoung = ({ text, palette }) => {
   const [pIndex, setPIndex] = useState(view.YOUNG_START.p);
   const p = hw.HOLDER_PS[pIndex];
   const q = hw.conjugate(p);
-  const params = useMemo(() => ({ p }), [p]);
+  const params = useMemo(() => ({ p, names: text.tryVectors.names }), [p, text]);
   const youngSetup = useMemo(() => ({ handles: view.youngHandles(), scene: view.youngScene, constrain: view.youngConstrain, step: 0.05 }), []);
   const ballsSetup = useMemo(() => ({ handles: view.ballsHandles(hw.HOLDER_PS[view.YOUNG_START.p]), scene: view.ballsScene, constrain: view.ballsConstrain, step: 0.05 }), []);
   const [corner, setCorner] = useState([view.YOUNG_START.a, view.YOUNG_START.b]);
@@ -1030,8 +905,6 @@ const TryYoung = ({ text, palette }) => {
   const describeBalls = useCallback((id, s) => T.point(id, s.at[id]), [T]);
   const youngLegend = useMemo(() => view.legends.young(text), [text]);
   const ballsLegend = useMemo(() => view.legends.balls(text), [text]);
-  const [youngOff, youngToggle, youngHidden] = useHiddenParts(youngLegend);
-  const [ballsOff, ballsToggle, ballsHidden] = useHiddenParts(ballsLegend);
   const star = hw.dualVector(balls.x, p);
   const dot = balls.x[0] * balls.y[0] + balls.x[1] * balls.y[1];
   const equal = Math.hypot(balls.y[0] - star[0], balls.y[1] - star[1]) < 1e-9;
@@ -1042,13 +915,11 @@ const TryYoung = ({ text, palette }) => {
       <Slider id="hw9-young-p" label={T.pLabel(p, q)} valueText={T.pLabel(p, q)} max={hw.HOLDER_PS.length - 1} value={pIndex} onChange={setPIndex} />
       <div className="hw1-charts">
         <figure className="hw1-figure kit-figure">
-          <HandlesEditor setup={youngSetup} params={params} onChange={onYoung} palette={palette} decimal={F.decimal} hidden={youngHidden} describe={describeYoung} label={T.youngLabel} className="hw9-young" />
-          <ChartLegend items={youngLegend} palette={palette} hidden={youngOff} onToggle={youngToggle} />
+          <HandlesEditor name="tryYoung/young" setup={youngSetup} params={params} onChange={onYoung} palette={palette} decimal={F.decimal} legend={youngLegend} describe={describeYoung} label={T.youngLabel} className="hw9-young" />
           <figcaption>{T.youngTitle}</figcaption>
         </figure>
         <figure className="hw1-figure kit-figure">
-          <HandlesEditor setup={ballsSetup} params={params} onChange={onBalls} palette={palette} decimal={F.decimal} hidden={ballsHidden} describe={describeBalls} label={T.ballsLabel} className="hw9-balls" />
-          <ChartLegend items={ballsLegend} palette={palette} hidden={ballsOff} onToggle={ballsToggle} />
+          <HandlesEditor name="tryYoung/balls" setup={ballsSetup} params={params} onChange={onBalls} palette={palette} decimal={F.decimal} legend={ballsLegend} describe={describeBalls} label={T.ballsLabel} className="hw9-balls" />
           <figcaption>{T.ballsTitle}</figcaption>
         </figure>
       </div>
@@ -1078,7 +949,6 @@ const TryAttack = ({ text, palette }) => {
   const describe = useCallback((id, s) => T.handle(s.at.record, score(s.at.record)), [T, score]);
   const tip = useMemo(() => view.tips.attackPoint(text.tips), [text]);
   const legend = useMemo(() => view.legends.attack(text), [text]);
-  const [off, toggle, hidden] = useHiddenParts(legend);
   const data = useMemo(() => view.evasionData(curves, F.decimal), [curves, F]);
   const evasionLegend = useMemo(() => view.legends.evasion(text), [text]);
   const evasionTip = useMemo(() => view.tips.evasion(curves, text.tips), [curves, text]);
@@ -1098,13 +968,12 @@ const TryAttack = ({ text, palette }) => {
     <div className="hw4-try">
       <Title id="hw9-try-attack" level={2}>{text.sections.tryAttack}</Title>
       <Paras list={T.intro} />
-      <Choices label={T.pLabel} options={hw.ATTACK_PS.map((v, i) => [i, normName(v)])} value={pIndex} onChange={setPIndex} />
+      <Choices name="norm" label={T.pLabel} options={hw.ATTACK_PS.map((v, i) => [i, normName(v)])} value={pIndex} onChange={setPIndex} />
       <Slider id="hw9-attack-eps" label={T.epsLabel(eps)} valueText={F.num(eps, 2)} max={hw.ATTACK_EPS.length - 1} value={epsIndex} onChange={setEpsIndex} />
-      <HandlesEditor setup={setup} params={params} onChange={onChange} palette={palette} decimal={F.decimal} hidden={hidden} describe={describe} tip={tip} label={T.canvasLabel} className="hw9-attack" place={place} />
-      <ChartLegend items={legend} palette={palette} hidden={off} onToggle={toggle} />
+      <HandlesEditor name="tryAttack/plane" setup={setup} params={params} onChange={onChange} palette={palette} decimal={F.decimal} legend={legend} describe={describe} tip={tip} label={T.canvasLabel} className="hw9-attack" place={place} />
       <Caption>{T.readout(facts, share)}</Caption>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={evasionTip} wide legend={evasionLegend} handles={handles} />
+        <Figure name="tryAttack/evasion" title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={evasionTip} wide legend={evasionLegend} handles={handles} />
       </div>
       <TableTitle>{T.tableTitle}</TableTitle>
       <div tabIndex={0} className="hw1-scroll">
@@ -1154,7 +1023,7 @@ const DatasetControls = ({ choice, setChoice, text }) => {
   const variables = hw.NSL_VARIABLES.map((v) => [v, v]);
   return (
     <>
-      <Choices label={D.sourceLabel} options={hw.SOURCES.map((s) => [s, N.sources[s]])} value={choice.source} onChange={(source) => set({ source })} />
+      <Choices name="source" label={D.sourceLabel} options={hw.SOURCES.map((s) => [s, N.sources[s]])} value={choice.source} onChange={(source) => set({ source })} />
       {choice.source === 'simulated' && (
         <>
           <Slider id="hw9-sim-c" label={D.cLabel(hw.CURVATURES[choice.c])} valueText={F.num(hw.CURVATURES[choice.c], 1)} max={hw.CURVATURES.length - 1} value={choice.c} onChange={(c) => set({ c })} />
@@ -1172,11 +1041,11 @@ const DatasetControls = ({ choice, setChoice, text }) => {
             <Select id="hw9-nsl-x" label={D.xLabel} options={variables.filter(([v]) => v !== choice.y)} value={choice.x} onChange={(x) => set({ x })} />
             <Select id="hw9-nsl-y" label={D.yLabel} options={variables.filter(([v]) => v !== choice.x)} value={choice.y} onChange={(y) => set({ y })} />
           </div>
-          <Choices label={D.classLabel} options={[['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])]} value={choice.cls} onChange={(cls) => set({ cls })} />
-          <Choices label={D.transformLabel} options={hw.TRANSFORMS.map((t) => [t, N.transforms[t]])} value={choice.transform} onChange={(transform) => set({ transform })} />
+          <Choices name="class" label={D.classLabel} options={[['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])]} value={choice.cls} onChange={(cls) => set({ cls })} />
+          <Choices name="transform" label={D.transformLabel} options={hw.TRANSFORMS.map((t) => [t, N.transforms[t]])} value={choice.transform} onChange={(transform) => set({ transform })} />
         </>
       )}
-      {choice.source === 'anscombe' && <Choices label={D.setLabel} options={[0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]])} value={choice.set} onChange={(s) => set({ set: s })} />}
+      {choice.source === 'anscombe' && <Choices name="set" label={D.setLabel} options={[0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]])} value={choice.set} onChange={(s) => set({ set: s })} />}
       {choice.source === 'yours' && <p className="hw1-note">{D.yoursNote}</p>}
     </>
   );
@@ -1243,7 +1112,7 @@ const Dataset = ({ choice, setChoice, points, q, names, label, facts, text, pale
       <DatasetStats points={points} q={q} label={label} text={text} />
       {chart ? (
         <div className="hw1-charts">
-          <Figure title={D.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} note={chart.data.points[0].weights ? D.weightsNote : null} />
+          <Figure name="dataset/scatter" title={D.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} note={chart.data.points[0].weights ? D.weightsNote : null} />
         </div>
       ) : (
         <p>{D.constant(q.m.constantX ? names.x : names.y)}</p>
@@ -1255,78 +1124,8 @@ const Dataset = ({ choice, setChoice, points, q, names, label, facts, text, pale
 
 // --- Prova: la parabola da trascinare ---------------------------------------------------------------------
 
-// I punti da trascinare (attachPointsEditor in homework9.js, che disegna la
-// retta e la parabola): il canvas resta lo stesso, cambiano i punti, la
-// tavolozza, i decimali e i nomi.
-// the triangles of 1.9 are drawn with the line only
-const TRIANGLE_FITS = ['line'];
-
-const PointsEditor = ({ points, onChange, palette, decimal, labels, label, hidden, fits = null, decorate = null, className = '' }) => {
-  const ref = useRef(null);
-  const controls = useRef(null);
-  const chartRef = useRef(null);
-  const { attach, tools } = useChartTools();
-  const change = useRef(onChange);
-  useEffect(() => {
-    change.current = onChange;
-  }, [onChange]);
-  useEffect(() => {
-    const canvas = ref.current;
-    let chart = null;
-    const editor = hw.attachPointsEditor(canvas, { xs: points.xs, ys: points.ys, onChange: (p) => change.current(p), palette, decimal, labels, hidden, ...(fits ? { fits } : {}), decorate, requestDraw: () => chart && chart.redraw() });
-    controls.current = editor;
-    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false, panKeys: 'shift' })] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      editor.destroy();
-      controls.current = null;
-      chartRef.current = null;
-    };
-    // the editor is created once; the effects below pass it the new values
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  // points typed or pasted (not those the editor itself sent): the editor takes them and fits its axes
-  useEffect(() => {
-    const c = controls.current;
-    if (!c) return;
-    const now = c.points();
-    const same = now.xs.length === points.xs.length && now.xs.every((v, i) => v === points.xs[i] && now.ys[i] === points.ys[i]);
-    if (!same) c.setPoints(points.xs, points.ys);
-  }, [points]);
-  useEffect(() => {
-    if (controls.current) controls.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
-  useEffect(() => {
-    if (controls.current) controls.current.setDecimal(decimal);
-  }, [decimal]);
-  useEffect(() => {
-    if (controls.current) controls.current.setLabels(labels);
-  }, [labels]);
-  useEffect(() => {
-    if (controls.current) controls.current.setHidden(hidden);
-  }, [hidden]);
-  useEffect(() => {
-    if (controls.current) controls.current.setDecorate(decorate);
-  }, [decorate]);
-  return (
-    <div className="kit-stage kit-source">
-      <div className="kit-plot">
-        <canvas ref={ref} className={`hw1-canvas hw7-editor${className ? ` ${className}` : ''}`} tabIndex={0} role="application" aria-label={label} />
-      </div>
-      {tools}
-    </div>
-  );
-};
+// i triangoli della 1.9 si disegnano con la sola retta
+const TRIANGLES = Object.freeze({ fits: ['line'] });
 
 const TryParabola = ({ yours, setYours, inUse, onUse, facts, text, palette }) => {
   const T = text.tryParabola;
@@ -1337,9 +1136,6 @@ const TryParabola = ({ yours, setYours, inUse, onUse, facts, text, palette }) =>
   const labels = useMemo(() => ({ point: T.point, xName: yours.names ? yours.names.x : 'X', yName: yours.names ? yours.names.y : 'Y' }), [T, yours.names]);
   const editorPoints = useMemo(() => (yours.xs.length <= hw.EDITOR_MAX ? yours : { xs: yours.xs.slice(0, hw.EDITOR_MAX), ys: yours.ys.slice(0, hw.EDITOR_MAX) }), [yours]);
   const legend = useMemo(() => view.legends.editor(text), [text]);
-  const [off, toggle] = useHidden();
-  const offKey = hiddenParts(legend, off).join(' ');
-  const hidden = useMemo(() => (offKey ? offKey.split(' ') : []), [offKey]);
   // il testo segue i punti trascinati nel grafico
   const fromEditor = (p) => {
     setYours((y) => ({ ...y, xs: p.xs, ys: p.ys }));
@@ -1364,8 +1160,7 @@ const TryParabola = ({ yours, setYours, inUse, onUse, facts, text, palette }) =>
     <div className="hw4-try">
       <Title id="hw9-try-parabola" level={2}>{text.sections.tryParabola}</Title>
       <Paras list={T.intro(facts)} />
-      <PointsEditor points={editorPoints} onChange={fromEditor} palette={palette} decimal={F.decimal} labels={labels} label={T.canvasLabel} hidden={hidden} />
-      <ChartLegend items={legend} palette={palette} hidden={off} onToggle={toggle} />
+      <PointsEditor name="tryParabola/points" lib={hw} points={editorPoints} onChange={fromEditor} palette={palette} decimal={F.decimal} labels={labels} label={T.canvasLabel} legend={legend} />
       {yours.xs.length > hw.EDITOR_MAX && <p className="hw1-note">{errors.editor(yours.xs.length)}</p>}
       <Caption>{q.m.r === null ? errors.constant : T.summary(q)}</Caption>
       <div className="hw6-pairs">
@@ -1448,7 +1243,7 @@ const TwoParabolas = ({ points, two, names, text, palette }) => {
       <Formulas>{W.formulas}</Formulas>
       <p>{W.after}</p>
       <div className="hw1-charts">
-        <Figure title={W.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="two/parabolas" title={W.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <TableTitle>{W.tableTitle}</TableTitle>
       <div tabIndex={0} className="hw1-scroll">
@@ -1491,7 +1286,7 @@ const Determination = ({ points, q, names, facts, text, palette }) => {
       <TableTitle>{D.differencesTitle}</TableTitle>
       <List items={D.differences} />
       <div className="hw1-charts">
-        <Figure title={D.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} note={D.chartNote} />
+        <Figure name="determination/residuals" title={D.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} note={D.chartNote} />
       </div>
       <TableTitle>{D.tableTitle}</TableTitle>
       <div tabIndex={0} className="hw1-scroll">
@@ -1587,11 +1382,11 @@ const TryEquality = ({ text, palette }) => {
       <Slider id="hw9-eq-shift" label={T.shiftLabel(hw.SHIFTS[choice.shift])} valueText={F.num(hw.SHIFTS[choice.shift], 2)} max={hw.SHIFTS.length - 1} value={choice.shift} onChange={(v) => set({ shift: v })} />
       <Slider id="hw9-eq-n" label={T.nLabel(hw.SIM_SIZES[choice.n])} valueText={F.int(hw.SIM_SIZES[choice.n])} max={hw.SIM_SIZES.length - 1} value={choice.n} onChange={(v) => set({ n: v })} />
       <p className="hw1-buttons">
-        <button type="button" className="button" onClick={() => set({ flat: !choice.flat })} aria-pressed={choice.flat}>{choice.flat ? T.flatOn : T.flatOff}</button>
+        <button type="button" data-control="flat" className="button" onClick={() => set({ flat: !choice.flat })} aria-pressed={choice.flat}>{choice.flat ? T.flatOn : T.flatOff}</button>
       </p>
       <div className="hw1-charts">
-        <Figure title={T.scatterTitle(choice.flat)} draw={hw.drawPlane} data={scatter.data} palette={palette} tip={tips.scatter} legend={legends.scatter} />
-        <Figure title={T.curveTitle} draw={hw.drawLineChart} data={curveData} palette={palette} tip={tips.curve} legend={legends.curve} />
+        <Figure name="tryEquality/scatter" title={T.scatterTitle(choice.flat)} draw={hw.drawPlane} data={scatter.data} palette={palette} tip={tips.scatter} legend={legends.scatter} />
+        <Figure name="tryEquality/curve" title={T.curveTitle} draw={hw.drawLineChart} data={curveData} palette={palette} tip={tips.curve} legend={legends.curve} />
       </div>
       <Caption>{T.readout(q, exact)}</Caption>
     </div>
@@ -1616,8 +1411,8 @@ const Inference = ({ points, q, names, rows, text, palette }) => {
       {rows && fit ? (
         <>
           <div className="hw1-charts">
-            <Figure title={I.degreesTitle(names)} draw={hw.drawLineChart} data={degrees} palette={palette} tip={tips.degrees} legend={legends.degrees} link={view.links.degrees} />
-            <Figure title={I.fitTitle(top)} draw={hw.drawPlane} data={fit.data} palette={palette} tip={tips.fit} legend={legends.fit} note={animation ? I.fitNote : null} animation={animation} />
+            <Figure name="inference/degrees" title={I.degreesTitle(names)} draw={hw.drawLineChart} data={degrees} palette={palette} tip={tips.degrees} legend={legends.degrees} link={view.links.degrees} />
+            <Figure name="inference/fit" title={I.fitTitle(top)} draw={hw.drawPlane} data={fit.data} palette={palette} tip={tips.fit} legend={legends.fit} note={animation ? I.fitNote : null} animation={animation} />
           </div>
           <TableTitle>{I.tableTitle}</TableTitle>
           <div tabIndex={0} className="hw1-scroll">
@@ -1930,7 +1725,7 @@ const Homework9 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-9" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-9" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* 1. Il processo di Poisson */}
@@ -1952,7 +1747,7 @@ const Homework9 = () => {
         <Arrival process={process} reps={reps} run={repsRun} k={k} setK={setK} text={text} palette={palette} />
 
         <Title id="hw9-counts" level={1}>{S.counts}</Title>
-        <Counts process={process} path={path} reps={reps} text={text} palette={palette} />
+        <Counts process={process} path={path} reps={reps} run={repsRun} text={text} palette={palette} />
         <TryBuild process={process} text={text} palette={palette} />
 
         <Title id="hw9-superposition" level={1}>{S.superposition}</Title>

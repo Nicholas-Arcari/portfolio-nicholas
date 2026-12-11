@@ -4,7 +4,9 @@
 // ne ha: `dates: false`), descrizione, e in fondo il
 // ritorno all'elenco e all'inizio della pagina. Il contenuto vero sta nel
 // file del singolo homework (Homework1.jsx, Homework2.jsx, ...), passato
-// come figlio; finche' manca, la pagina dice che e' in preparazione.
+// come figlio; finche' manca, la pagina dice che e' in preparazione. Le
+// guide dei grafici (hwN/guides.js) si danno qui, una volta sola: ogni
+// grafico trova la sua dal nome (chartkit/guideContext.js).
 import React, { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../../contexts/languageContext';
@@ -12,10 +14,11 @@ import { STATISTICS_HOMEWORK } from '../../config/homework';
 import { formatRomeDateTime } from '../../utils/romeDate';
 import StatisticsLayout from './StatisticsLayout';
 import HomeworkIndex from './HomeworkIndex';
+import { GuideContext } from './chartkit/guideContext';
 import '../../i18n/statistics';
 
 // `toc`: { sections: [{ id, title, level }], labels: { button, title, close } }
-const HomeworkShell = ({ slug, sidebar = null, toc = null, children }) => {
+const HomeworkShell = ({ slug, sidebar = null, toc = null, guides = null, children }) => {
   const { t, language } = useLanguage();
   const hw = STATISTICS_HOMEWORK.find((h) => h.slug === slug);
   const description = hw.description[language];
@@ -45,7 +48,7 @@ const HomeworkShell = ({ slug, sidebar = null, toc = null, children }) => {
         )}
         {description && <p>{description}</p>}
 
-        {children || (
+        {children ? <GuideContext.Provider value={guides}>{children}</GuideContext.Provider> : (
           <p className="empty-note">
             {t('statistics.homeworkWip')}
           </p>
