@@ -613,11 +613,14 @@ const density = () => (typeof window !== 'undefined' && window.devicePixelRatio)
 
 /**
  * The painter of one chart. paint(canvas, scene) draws a frame; the scene is
- *   data, width, palette, frame   the chart as it must look, and where its plot lies (null: no axes)
+ *   data, width, palette, frame   the chart as it must look, and where its plot lies (null: no axes); a drawing whose parts
+ *                                 lie outside the plot too says where with frame.area, and the light reaches them there
  *   bare                          the same data without the names of the axes: what is drawn over those axes
  *   stamp                         a number that changes whenever the chart does: the pictures already made are used again until then
  *   parts, hidden                 the parts of the chart, and those the legend hides
- *   enter { k, how }, veil { parts, seen }, light { parts, k }, fade   the effects (k, seen, fade from 0 to 1)
+ *   enter { k, how }, veil { parts, begun, seen, lifted }, light { parts, k }, fade   the effects (k, seen, lifted, fade from 0 to 1):
+ *                                 of the parts under the veil, those in `begun` are there up to the share `seen` of the plot, the
+ *                                 others only as far as the veil is lifted
  * keep(canvas) remembers what is on the canvas now, for the next fade.
  */
 function createPainter(draw) {
@@ -705,14 +708,17 @@ function createPainter(draw) {
         ctx.fillRect(plot.x + plot.w * enter.k + 1, plot.y + 1, Math.max(0, plot.w * (1 - enter.k) - 2), plot.h - 2);
       }
       if (lit.length) {
+        const area = (frame && frame.area) || plot;
         const rest = [...hidden, ...veiled, ...lit];
-        over(ctx, picture('rest', key(rest), marks(rest), clear(palette)), width, plot, (c) => {
+        over(ctx, picture('rest', key(rest), marks(rest), clear(palette)), width, area, (c) => {
           c.globalAlpha = 1 - DIM * light.k;
         });
         const others = [...hidden, ...veiled, ...parts.filter((part) => !lit.includes(part))];
-        over(ctx, picture('lit', key(others), marks(others), clear(palette)), width, plot);
+        over(ctx, picture('lit', key(others), marks(others), clear(palette)), width, area);
       }
-      if (veiled.length && veil.seen > 0) over(ctx, picture('whole', key(hidden), show(hidden), palette), width, { ...plot, w: plot.w * veil.seen });
+      const unseen = veiled.filter((part) => !veil.begun.includes(part));
+      if (veiled.length && veil.seen > 0) over(ctx, picture('begun', key([...hidden, ...unseen]), show([...hidden, ...unseen]), palette), width, { ...plot, w: plot.w * veil.seen });
+      if (unseen.length && veil.lifted > 0) over(ctx, picture('whole', key(hidden), show(hidden), palette), width, { ...plot, w: plot.w * veil.lifted });
       if (old && fade < 1) {
         ctx.save();
         ctx.globalAlpha = 1 - fade;
@@ -983,8 +989,9 @@ function createChart(canvas, deps) {
   // the parts lit by the legend under the pointer, or else by the guide, and how strongly
   const lights = { legend: null, guide: null };
   const light = { parts: [], from: 0, to: 0 };
-  // the parts that the reader has still to guess, and how much of them is there
-  let veil = { parts: [], from: 0, to: 0 };
+  // the parts that the reader has still to guess, how much of them is there, and which ones have a beginning to go on from
+  const NO_VEIL = Object.freeze({ parts: [], begun: [], from: 0, to: 0 });
+  let veil = NO_VEIL;
   // a chart off the screen waits, with its axes only, and enters when it comes into view
   let onScreen = true;
   let waiting = false;
@@ -1005,7 +1012,8 @@ function createChart(canvas, deps) {
 
   const emit = (name, payload) => (listeners[name] || []).forEach((fn) => fn(payload));
   const strength = () => light.from + (light.to - light.from) * tracks.at('light');
-  const seen = () => veil.from + (veil.to - veil.from) * tracks.at('veil');
+  const lifted = () => (veil.to === 1 ? tracks.at('veil') : 0);
+  const seen = () => veil.from + (veil.to - veil.from) * lifted();
   // a part that is lit is there, also when the legend hides it
   const hiddenNow = () => (light.to ? hidden.filter((part) => !light.parts.includes(part)) : hidden);
   const unread = () => [...hiddenNow(), ...(seen() < 1 ? veil.parts : [])];
@@ -1070,12 +1078,12 @@ function createChart(canvas, deps) {
       parts: family.parts(picture),
       hidden: picture.hidden || [],
       enter: { k: waiting ? 0 : tracks.at('enter'), how: family.enter },
-      veil: { parts: veil.parts, seen: seen() },
+      veil: { parts: veil.parts, begun: veil.begun, seen: seen(), lifted: lifted() },
       light: { parts: light.parts, k: strength() },
       fade: tracks.at('fade'),
     });
     if (quiet) cost = cost ? cost * 0.7 + (clock() - now) * 0.3 : clock() - now;
-    if (!tracks.on('veil') && veil.to === 1) veil = { parts: [], from: 0, to: 0 };
+    if (!tracks.on('veil') && veil.to === 1) veil = NO_VEIL;
     if (!tracks.on('light') && !light.to) light.parts = [];
     if (!waiting && !tracks.on('enter')) canvas.classList.remove('is-entering');
     canvas.tabIndex = frame ? 0 : -1;
@@ -1196,15 +1204,15 @@ function createChart(canvas, deps) {
       lights[who] = parts && parts.length ? parts : null;
       relight();
     },
-    /** Hides some parts that the reader has still to guess; `share` of the plot, from the left, shows them already. */
-    setVeil(parts, share = 0) {
+    /** Hides some parts that the reader has still to guess; `share` of the plot, from the left, shows already those of `begun`. */
+    setVeil(parts, share = 0, begun = parts) {
       if (!parts.length && !veil.parts.length) return;
       if (mayMove()) {
         painter.keep(canvas);
         move('fade');
       }
       tracks.stop('veil');
-      veil = { parts, from: share, to: share };
+      veil = { parts, begun, from: share, to: share };
       redraw();
     },
     /** Shows the hidden parts, from left to right. */
@@ -1539,7 +1547,8 @@ function zoomPan({ drag = true, panKeys = 'arrows' } = {}) {
  * the axes. onChange(id, value) receives the new value while dragging; the
  * line itself moves when the spec gives the new value back (setSpecs).
  * call(id) makes the knob of a line beat, to say "take me" (null: no more);
- * onTop() says whether the knob of a vertical line stands along the top edge.
+ * knobs() says along which edges of the plot the knobs of the vertical lines
+ * stand, { top, bottom }.
  */
 function handles({ onChange, onEnd = null }) {
   let chart = null;
@@ -1560,6 +1569,8 @@ function handles({ onChange, onEnd = null }) {
     const inside = spec.axis === 'x' ? at >= f.plot.x - 1 && at <= f.plot.x + f.plot.w + 1 : at >= f.plot.y - 1 && at <= f.plot.y + f.plot.h + 1;
     return inside ? at : null;
   };
+  // the knob of a vertical line stands at its top, above the bars, or at its bottom when the line runs under the zoom buttons
+  const isLow = (f, spec, at) => spec.axis === 'x' && at > f.plot.x + f.plot.w - 96;
   const near = (p) => {
     const f = chart && chart.getFrame();
     if (!f || !inPlot(f, p.x, p.y, 8)) return null;
@@ -1602,7 +1613,11 @@ function handles({ onChange, onEnd = null }) {
       specs = next || [];
       if (chart) chart.requestOverlay();
     },
-    onTop: () => specs.some((spec) => spec.axis === 'x'),
+    knobs() {
+      const f = chart && chart.getFrame();
+      const low = f ? specs.filter((spec) => spec.axis === 'x' && where(f, spec) !== null).map((spec) => isLow(f, spec, where(f, spec))) : [];
+      return { top: low.includes(false), bottom: low.includes(true) };
+    },
     call(id) {
       called = id === null || id === undefined ? null : { id, since: clock() };
       cancelAnimationFrame(calling);
@@ -1656,9 +1671,8 @@ function handles({ onChange, onEnd = null }) {
         }
         ctx.stroke();
         // the knob to grab, with the label beside it: at the left of a horizontal line, away from
-        // the zoom buttons in the top right corner, and at the top of a vertical one, above the bars
-        // (at its bottom when the line runs under the zoom buttons)
-        const low = spec.axis === 'x' && at > f.plot.x + f.plot.w - 96;
+        // the zoom buttons in the top right corner, and at the top or at the bottom of a vertical one
+        const low = isLow(f, spec, at);
         const kx = spec.axis === 'x' ? at : f.plot.x + 9;
         let ky = at;
         if (spec.axis === 'x') ky = low ? f.plot.y + f.plot.h - 9 : f.plot.y + 9;
@@ -2592,6 +2606,13 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
   };
   /** As it is, without digits that say nothing. */
   const plain = (v) => (missing(v) || !Number.isFinite(v) ? num(v) : local(String(Number(v.toPrecision(12)))));
+  /** Roughly: two digits that count, or as many as asked, and no zeros at the end: "1", "0.57", "12,000". */
+  const about = (v, digits = 2) => {
+    if (missing(v) || !Number.isFinite(v)) return num(v);
+    const round = Number(v.toPrecision(digits));
+    const counting = round.toExponential().split('e')[0].replace(/[-.]/g, '').length;
+    return sig(round, counting);
+  };
   /** A share as a number out of 100, which needs no article before it. */
   const hundred = (v) => {
     if (missing(v)) return na;
@@ -2604,6 +2625,7 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
     sig,
     sig3: (v) => sig(v, 3),
     plain,
+    about,
     hundred,
     /** How many times as much: "1.4", "6", "25". */
     fold: (v) => plain(Number(v.toFixed(v < 10 ? 1 : 0))),
@@ -2621,7 +2643,7 @@ const NUMBERS = Object.freeze({
   en: numbers({ decimal: '.', thousands: ',', na: 'n/a', times: '×', outOf: (n) => `${n} times out of 100`, one: (n) => `1 time in ${n}`, always: 'almost always', never: 'less than 1 time in a million' }),
 });
 
-/** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, hundred, fold, often. */
+/** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, about(v, digits), hundred, fold, often. */
 const numbersIn = (lang) => NUMBERS[lang === 'it' ? 'it' : 'en'];
 
 return { numbersIn };
@@ -2695,7 +2717,10 @@ var kitSteps$ = (function () {
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
 //
 // Un passo che serve solo qualche volta ha `when: (c) => ...`: si decide
-// quando la guida si apre, e se non serve non si vede.
+// quando la guida si apre, e se non serve non si vede. Un passo che parla di
+// un particolare ha `closer: (c) => ({ x, y })`, il pezzo degli assi da
+// guardare ([da, a], o null per tutto): il grafico ci si avvicina da solo, e
+// torna com'era quando i passi parlano d'altro.
 const { glue } = kitGlue$;
 
 /** A guide: the question the chart answers, and the steps. */
@@ -2830,6 +2855,14 @@ function heightAt(points, x) {
   return x1 > x0 ? y0 + ((x - x0) / (x1 - x0)) * (y1 - y0) : y1;
 }
 
+// ---- i percorsi di un'animazione (shared/pathsAnimation.js)
+
+/** The piece of the axes where the paths are after k steps, for a step that comes closer: their mean, with some room above and below. Up close the band and the bars at the side have a shape. */
+function aroundPaths(c, k) {
+  const { mean, sd } = c.data.theory(Math.max(2, Math.round(k)));
+  return { x: null, y: [mean - 3.2 * sd, mean + 3.2 * sd] };
+}
+
 // ---- i piani
 
 const LAYERS = ['points', 'curves', 'lines', 'segments', 'polygons', 'arrows', 'markers', 'cells'];
@@ -2888,7 +2921,7 @@ const lastInside = (c, part = 'points') => {
   return best;
 };
 
-return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, middleShare, heightAt, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
+return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, middleShare, heightAt, aroundPaths, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
 })();
 
 var kitRecipes$ = (function () {
@@ -3512,11 +3545,12 @@ const KINDS = {
     enter(step, m, stage) {
       if (m.done) return null;
       const { chart, pencil, labels } = stage;
-      const hide = [...new Set([...listOf(step.part), ...listOf(step.hide)])];
+      const own = listOf(step.part);
+      const hide = [...new Set([...own, ...listOf(step.hide)])];
       chart.resetView();
-      chart.setVeil(hide, step.given);
+      chart.setVeil(hide, step.given, own);
       // the pencil needs to know where the axes are, so it starts with the first drawing of the chart as it is now
-      const start = () => pencil.start({ points: chart.family.trace(chart.getData(), listOf(step.part)[0]), given: step.given, hint: labels.here, onChange: stage.refresh });
+      const start = () => pencil.start({ points: chart.family.trace(chart.getData(), own[0]), given: step.given, hint: labels.here, onChange: stage.refresh });
       let off = chart.on('render', () => {
         if (chart.isMoving() || !start()) return;
         off();
@@ -3604,6 +3638,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   let waiting = 0; // a refresh asked for
   let card = null;
   let marked = '';
+  let before = null; // the view the reader had, { view }, while a step looks at the chart from closer
 
   const params = (key) => paramsNear(host, key);
   const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
@@ -3651,7 +3686,8 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     const own = kind().marks ? kind().marks(s, memory[index], stage) : [];
     // the edges of the plot where something is written already
     const names = chart.family.names(c.data);
-    const busy = { x: names.x, y: names.y || (!!handles && handles.onTop()) };
+    const knobs = handles ? handles.knobs() : { top: false, bottom: false };
+    const busy = { x: names.x || knobs.bottom, y: names.y || knobs.top };
     const list = [...listOf(given(s.marks, c)), ...own].map((m) => ({ ...m, busy: busy[m.axis], text: inWords(m.text, c) }));
     // marks that only follow the chart stay still; new ones beat
     const key = `${index}|${list.length}`;
@@ -3694,6 +3730,17 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     showMarks();
   }
 
+  // a step may look at one piece of the axes only: the chart glides there, and back where it was when no step needs it any more
+  const comeCloser = (range) => {
+    if (range) {
+      if (!before) before = { view: chart.getView() };
+      chart.setView(range, { glide: true });
+    } else if (before) {
+      chart.setView(before.view, { glide: true });
+      before = null;
+    }
+  };
+
   function leave() {
     if (undo) undo();
     undo = null;
@@ -3706,6 +3753,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     if (!memory[i]) memory[i] = {};
     const m = memory[i];
     chart.setLight(listOf(given(step().light, context())), 'guide');
+    comeCloser(given(step().closer, context()));
     undo = (kind().enter && kind().enter(step(), m, stage)) || null;
     if (kind().check) {
       const look = () => {
@@ -3728,6 +3776,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     leave();
     open = false;
     chart.setLight(null, 'guide');
+    comeCloser(null);
     marks.set([]);
     marked = '';
     show();
@@ -4461,6 +4510,74 @@ function select(id, label, options, value, onChange) {
   );
 }
 
+/**
+ * Something that goes on by itself: step() moves it on, once every `delay`
+ * milliseconds, and says whether it can still go further; update() shows it
+ * after every change; rewind(), if given, takes it back to the start when it
+ * is at the end and is started again. Returns { playing(), toggle(), stop() }.
+ */
+function ticker({ delay, step, rewind = () => {}, update }) {
+  let timer = 0;
+  let playing = false;
+  const stop = () => {
+    playing = false;
+    clearTimeout(timer);
+  };
+  const next = () => {
+    timer = setTimeout(() => {
+      playing = step();
+      update();
+      if (playing) next();
+    }, delay);
+  };
+  return {
+    playing: () => playing,
+    stop,
+    toggle() {
+      const go = !playing;
+      stop();
+      if (go) {
+        rewind();
+        playing = true;
+        next();
+      }
+      update();
+    },
+  };
+}
+
+/**
+ * An index that runs by itself, as usePlayer.js does on the pages: the steps
+ * of a computation, the n of a simulation. last() is how far it goes and
+ * fallback() where it is until somebody moves it (the results may come
+ * later). Returns what ticker does, with index() and choose(value), which
+ * moves it by hand and stops it; choose(null) goes back to the fallback.
+ */
+function indexPlayer({ last, fallback = last, delay = 1100, update }) {
+  let chosen = null;
+  const index = () => Math.max(0, Math.min(chosen === null ? fallback() : chosen, last()));
+  const run = ticker({
+    delay,
+    step() {
+      chosen = Math.min(index() + 1, last());
+      return chosen < last();
+    },
+    rewind() {
+      if (index() >= last()) chosen = 0;
+    },
+    update,
+  });
+  return {
+    ...run,
+    index,
+    choose(value) {
+      run.stop();
+      chosen = value;
+      update();
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // I grafici di un programma
 // ---------------------------------------------------------------------------
@@ -4481,6 +4598,7 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  *     the stage, when its region goes away, releases the source too
  *   shared(name, items, figures, onHide)   one legend for a group of charts: what it hides and lights, it does in all of them
  *   tie(name, items, table)   the options { items, onHide } of a chart whose legend hides the parts of a table too: those it hides already, at once
+ *   tieAll(table, { name: items, ... })   the same for several charts with one table, whose parts say of which chart they are ('section/figure part'): { name: { items, onHide } }
  */
 function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const kept = new Map();
@@ -4496,6 +4614,12 @@ function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
       const hide = (parts) => hideParts(table, parts);
       hide(partsOf(items, keep(name)));
       return { items, onHide: hide };
+    },
+    tieAll(table, legends) {
+      const names = Object.keys(legends);
+      const hide = () => hideParts(table, names.flatMap((name) => partsOf(legends[name], keep(name)).map((part) => `${name} ${part}`)));
+      hide();
+      return Object.fromEntries(names.map((name) => [name, { items: legends[name], onHide: hide }]));
     },
     source(name, { make, label, kind = '', items = null, attrs = EDITOR, zoom = OWN_GESTURES }) {
       const canvas = el('canvas', { class: kind ? `chart editor ${kind}` : 'chart editor', 'aria-label': label, ...attrs });
@@ -4593,7 +4717,7 @@ function fill(region, ...nodes) {
   graft(region, nodes.flat(Infinity).filter((node) => node !== null && node !== undefined && node !== false).map((node) => (node instanceof Node ? node : document.createTextNode(String(node)))));
 }
 
-return { slider, choices, action, select, chartMaker, refresh, fill };
+return { slider, choices, action, select, ticker, indexPlayer, chartMaker, refresh, fill };
 })();
 
 var kitRuns$ = (function () {
@@ -4820,20 +4944,21 @@ const lawRows = (p) => hw.DISTRIBUTIONS.map((dist) => hw.scoreLaw(dist, p));
  * share among all the simulated scores, against the probability of the law
  * (dashed); for the Beta law the density of the scores per unit interval,
  * against the probability of the interval and the density curve. Before the
- * simulation, the law alone.
+ * simulation, the law alone. `mu` is its mean, for the guides.
  */
 function scoresChart(law, s, decimal = '.') {
   const sim = s && s.law.dist === law.dist && s.law.p === law.p ? s.pooled : null;
   const total = sim ? sim.total : 1;
   const xTicks = [0, 2, 4, 6, 8, 10];
+  const { mu } = law;
   if (law.discrete) {
     const bars = Array.from(law.pmf, (pr, k) => ({ from: k - 0.4, to: k + 0.4, value: sim ? sim.counts[k] / total : pr, share: sim ? sim.counts[k] / total : null, prob: pr, k }));
-    return { x0: -0.7, x1: 10.7, bars, expected: sim ? Array.from(law.pmf) : null, xTicks, decimal };
+    return { x0: -0.7, x1: 10.7, bars, expected: sim ? Array.from(law.pmf) : null, xTicks, mu, decimal };
   }
   const bars = law.classes.map((pr, i) => ({ from: i, to: i + 1, value: sim ? sim.counts[i] / total : pr, share: sim ? sim.counts[i] / total : null, prob: pr, k: i }));
   const curve = [];
   for (let i = 0; i <= 200; i++) curve.push([i / 20, law.density(i / 20)]);
-  return { x0: 0, x1: 10, bars, expected: sim ? [...law.classes] : null, curve, xTicks, decimal };
+  return { x0: 0, x1: 10, bars, expected: sim ? [...law.classes] : null, curve, xTicks, mu, decimal };
 }
 
 // ---------------------------------------------------------------------------
@@ -4947,7 +5072,7 @@ function rangeOf(values, spare = 0.08) {
   return { yMin: Math.min(lo, yTicks[0]), yMax: Math.max(hi, yTicks[yTicks.length - 1]), yTicks };
 }
 
-/** Section 2.4: the average of the sampling means against mu, with the 95% band in which it falls if M_n is unbiased. */
+/** Section 2.4: the average of the sampling means against mu, with the 95% band in which it falls if M_n is unbiased; for the guides, how many hackers they are and how far off one of them usually is (`alone`). */
 function meansChart(s, decimal = '.') {
   const { law, m } = s;
   const half = s.points.map((pt) => Z95 * pt.theory.sdMean / Math.sqrt(m));
@@ -4955,6 +5080,8 @@ function meansChart(s, decimal = '.') {
   return {
     ...nAxis(s),
     ...rangeOf([...values, ...half.map((h) => law.mu + h), ...half.map((h) => law.mu - h)]),
+    hackers: m,
+    alone: s.points.map((pt) => pt.theory.sdMean),
     decimal,
     series: [
       { values: s.points.map(() => law.mu), band: half.map((h) => [law.mu - h, law.mu + h]), colorIndex: 2, dashed: true, fixed: true },
@@ -4973,6 +5100,7 @@ function variancesChart(s, decimal = '.') {
   return {
     ...nAxis(s),
     ...rangeOf([...unbiased, ...biased, ...theory, ...half.map((h) => law.variance + h), ...half.map((h) => law.variance - h)], 0.05),
+    hackers: m,
     decimal,
     series: [
       { values: s.points.map(() => law.variance), band: half.map((h) => [law.variance - h, law.variance + h]), colorIndex: 2, dashed: true, fixed: true },
@@ -5121,7 +5249,8 @@ function varianceAxis(s) {
  * ('variance') at checkpoint g, with the normal law of the theory: N(mu,
  * sigma^2/n) or N(sigma^2, Var(s_n^2)). For discrete scores the means lie
  * on a lattice of step 1/n and the variances of step 1/(n (n - 1)), since
- * n SS_n = n sum x^2 - (sum x)^2 is an integer.
+ * n SS_n = n sum x^2 - (sum x)^2 is an integer. For the guides, the n on
+ * screen and the largest one.
  */
 function spreadHistogram(s, g, quantity, mode, decimal = '.') {
   const pt = s.points[g];
@@ -5136,7 +5265,7 @@ function spreadHistogram(s, g, quantity, mode, decimal = '.') {
   const spacing = law.discrete ? (isMean ? 1 / pt.n : 1 / (pt.n * (pt.n - 1))) : 0;
   const { bars, width } = latticeBins(isMean ? pt.means : pt.variances, range, spacing);
   const normal = { mean: center, sd };
-  return { x0: range[0], x1: range[1], bars, curve: normalCurve(center, sd, width, range), normal, xTicks: hw.niceTicks(range[0], range[1], 6), decimal };
+  return { x0: range[0], x1: range[1], bars, curve: normalCurve(center, sd, width, range), normal, xTicks: hw.niceTicks(range[0], range[1], 6), n: pt.n, most: s.points[s.points.length - 1].n, decimal };
 }
 
 // ---------------------------------------------------------------------------
@@ -5190,7 +5319,7 @@ function inferenceFacts(s) {
   };
 }
 
-/** The scatter plot of section 2.7: every hacker as (M_n, s_n^2) at checkpoint g, with the theoretical regression line of slope mu3/sigma^2. */
+/** The scatter plot of section 2.7: every hacker as (M_n, s_n^2) at checkpoint g, with the theoretical regression line of slope mu3/sigma^2; for the guides, the n and the correlation of the theory (`link`). */
 function scatterData(s, g, decimal = '.') {
   const pt = s.points[g];
   const { law } = s;
@@ -5217,6 +5346,8 @@ function scatterData(s, g, decimal = '.') {
     yTicks: hw.niceTicks(Math.max(y0, 0), y1, 5),
     center: [law.mu, law.variance],
     slope: law.mu3 / law.variance,
+    n: pt.n,
+    link: pt.theory.corr,
     decimal,
   };
 }
@@ -5372,6 +5503,8 @@ function besselChart(state, decimal = '.') {
     logX: true,
     xTicks: logTicks(end),
     ...range,
+    n: state.n,
+    count: state.count,
     decimal,
     series: [
       { values: x.map(() => law.variance), band: x.map((c) => [law.variance - half(c), law.variance + half(c)]), colorIndex: 2, dashed: true },
@@ -5433,7 +5566,7 @@ function intervalChart(batch, decimal = '.') {
   const pad = (x1 - x0) * 0.04 || 1;
   x0 = param === 'mean' ? Math.max(0, x0 - pad) : x0;
   x1 += pad;
-  return { rows, x0, x1, truth, xTicks: hw.niceTicks(x0, x1, 6), decimal };
+  return { rows, x0, x1, truth, xTicks: hw.niceTicks(x0, x1, 6), n: batch.n, level: batch.level, misses: batch.misses, decimal };
 }
 
 // ---------------------------------------------------------------------------
@@ -5703,6 +5836,447 @@ function scheduleFrameJob(job) {
 }
 
 return { SECTIONS, tocEntries, DEFAULT_DATA_TEXT, DATA_LENGTH, stepsChart, stepsCheck, ERROR_FLOOR, ERROR_CEILING, stabilityChart, stabilityFacts, FIELD_LENGTH, DEFAULT_PARAMS, fieldsOf, DEFAULT_INPUTS, readInputs, sameParams, applyInputs, allValid, paramsKey, parseParamsKey, inputBadge, lawRows, scoresChart, ANIMATION, animationOptions, averageRows, averageFacts, comparisonFacts, meansChart, variancesChart, spreadRows, spreadChart, spreadFacts, latticeBins, normalCurve, AXIS_MODES, reveal, nHandle, nIndexAt, spreadHistogram, inferenceRows, coverageChart, inferenceFacts, scatterData, DRAG, DIGIT_DATASETS, DIGIT_POWERS, digitMarks, digitsReport, BESSEL_N, BESSEL_MAX, INTERVAL_NS, LEVELS, INTERVAL_SIZE, besselStart, besselAdvance, besselChart, intervalBatch, intervalChart, TEST_GROUPS, statTests, expectedVerdicts, testSummary, legends, tips, LINKED_TABLES, links, scheduleFrameJob };
+})();
+
+var guides$ = (function () {
+'use strict';
+
+// src/pages/statistics/hw4/guides.js
+// Le guide dei grafici dell'Homework #4, per chi non conosce la statistica:
+// sotto ogni grafico la domanda a cui risponde, e in pochi passi la risposta,
+// con parole di tutti i giorni e qualcosa da fare con le proprie mani. Le
+// parole con cui si scrivono sono in chartkit/kitSteps.js, quello che si legge
+// dai dati in chartkit/kitRead.js. Ogni guida porta il nome del suo grafico,
+// 'sezione/grafico', lo stesso nella pagina e nel programma. La legge dei
+// punteggi, quanti sono gli hacker e quanti sistemi attaccano li sceglie chi
+// legge: le parole reggono con tutti, perche' guardano il grafico com'e'
+// adesso.
+const hw = Homework4;
+const { aroundPaths, firstWhere, highest, last, middleOf, valueAt, valuesOf } = kitRead$;
+const { HIGHEST_BAR, TALLER, gridOf, join } = kitRecipes$;
+const { axis, find, guide, here, light, look, move, pick, sketch, so } = kitSteps$;
+
+// ---------------------------------------------------------------------------
+// Parole che tornano
+// ---------------------------------------------------------------------------
+
+const SCORES_EACH = ['quanti punteggi a testa', 'how many scores each'];
+const HOW_MANY_HACKERS = ['quanti hacker', 'how many hackers'];
+const HOW_SCATTERED = ['quanto sono sparsi', 'how scattered they are'];
+const ON_AVERAGE = ['la stima, in media', 'the estimate, on average'];
+
+/** The larger of some numbers by size, without their sign. */
+const size = Math.abs;
+
+// ---------------------------------------------------------------------------
+// Part 1. Media e varianza a mano a mano che i dati arrivano
+// ---------------------------------------------------------------------------
+
+/** How much of the spread of all the numbers comes from the last one alone. */
+const fromTheLast = ({ data }) => data.increment / (data.previousSS + data.increment);
+const far = guide(
+  ['Quanto pesa un valore lontano dagli altri?', 'How much does a value far from the others weigh?'],
+  light(['points', 'new'], ['Ogni pallino è un numero. Quello rosso è l\'ultimo arrivato: si può trascinare, e anche gli altri.', 'Each dot is a number. The red one is the last to arrive: it can be dragged, and so can the others.']),
+  light('means', (c) => [`Le due linee verticali sono la media: quella tratteggiata senza il numero rosso, quella continua con lui. L'ha spostata di ${c.F.about(size(c.data.mean - c.data.previousMean))}.`, `The two vertical lines are the average: the dashed one without the red number, the solid one with it. It moved the average by ${c.F.about(size(c.data.mean - c.data.previousMean))}.`]),
+  move('drag-x', (p, c) => size(c.data.delta) <= 0.3, ['Portate il pallino rosso sulla linea tratteggiata, la media degli altri. Che cosa succede al rettangolo in basso?', 'Move the red dot onto the dashed line, the average of the others. What happens to the rectangle below?'], {
+    after: ['Quasi sparisce: un numero uguale alla media non sposta niente, e non rende i numeri più sparsi.', 'It almost vanishes: a number equal to the average moves nothing, and does not make the numbers more scattered.'],
+  }),
+  move('drag-x', (p, c) => size(c.data.delta) >= 4.9, ['Ora portatelo più lontano che potete da quella linea.', 'Now move it as far as you can from that line.'], {
+    after: (c) => [`Il rettangolo è diventato grande: quanto i numeri sono sparsi dipende per ${c.F.hundred(fromTheLast(c))} parti su 100 da questo numero solo.`, `The rectangle has become large: ${c.F.hundred(fromTheLast(c))} parts out of 100 of how scattered the numbers are come from this number alone.`],
+  }),
+  light(['previousSS', 'delta', 'directSS'], ['Le due barre misurano la stessa cosa. Quella di sopra aggiunge il rettangolo a quello che si sapeva già; quella di sotto rifà i conti con tutti i numeri. Sono uguali.', 'The two bars measure the same thing. The upper one adds the rectangle to what was known already; the lower one does the sums again with all the numbers. They are equal.']),
+  so(['Tantissimo: due volte più lontano, conta quattro volte tanto. E per aggiornare i conti basta l\'ultimo numero: gli altri non serve riguardarli.', 'A great deal: twice as far, it counts four times as much. And the last number is enough to update the sums: there is no need to look at the others again.']),
+);
+
+/** The numbers that have arrived, from the second on, by how much they moved the average: the one that moved it most first, and any that did as much. */
+function pushes(c) {
+  const list = c.data.rows.slice(1, c.data.k).map((r) => ({ x: r.k, y: r.mean, by: size(r.mean - r.previous) }));
+  const most = Math.max(...list.map((p) => p.by));
+  return list.filter((p) => p.by >= most * (1 - 1e-9));
+}
+const arriving = guide(
+  ['Come cambia la media a ogni numero che arriva?', 'How does the average change as each number arrives?'],
+  look(['I numeri arrivano uno alla volta, da sinistra a destra. Più un pallino è in alto, più il numero è grande.', 'The numbers arrive one at a time, from left to right. The higher a dot, the larger the number.'], { x: ['in ordine di arrivo', 'in order of arrival'], y: ['quanto valgono', 'how large they are'], light: 'points' }),
+  move('steps-play', (p, c) => c.data.k < c.data.rows.length && c.data.k >= Math.min(3, c.data.rows.length - 1), ['Premete il pulsante e guardate la linea: è la media dei numeri arrivati fin lì.', 'Press the button and watch the line: it is the average of the numbers that have arrived so far.'], {
+    light: ['points', 'mean'],
+    after: ['Ogni numero nuovo la tira verso di sé, ma solo per un pezzetto.', 'Each new number pulls it towards itself, but only part of the way.'],
+  }),
+  find(pushes, {
+    light: ['points', 'mean'],
+    quiet: true,
+    text: ['Quale numero, fin qui, ha spostato di più la linea? Passateci sopra, o toccatelo.', 'Which number, so far, has moved the line the most? Move over it, or tap it.'],
+    after: (c) => [`È il ${c.F.int(c.found.x)}° arrivato, e l'ha spostata di ${c.F.about(c.found.by)}. Pesava per uno su ${c.F.int(c.found.x)}: più ne sono già arrivati, meno pesa quello nuovo.`, `It was arrival number ${c.F.int(c.found.x)}, and it moved it by ${c.F.about(c.found.by)}. It weighed one in ${c.F.int(c.found.x)}: the more have arrived already, the less the new one weighs.`],
+  }),
+  light('band', ['La fascia dice quanto i numeri sono sparsi intorno alla media. Se ne arriva uno lontano, si allarga.', 'The band says how scattered the numbers are around the average. If one arrives far away, it widens.']),
+  so(['Sempre di meno: il decimo numero pesa un decimo, il millesimo un millesimo. Basta ricordare la media e quanti ne sono arrivati, e si può tenere il conto di milioni di dati.', 'Less and less: the tenth number weighs one tenth, the thousandth one thousandth. Remembering the average and how many have arrived is enough to keep track of millions of data.']),
+);
+
+const HOW_WRONG = ['di quanto si sbaglia', 'how far off it is'];
+/** The size of the numbers, in zeros, of the time of a computer in milliseconds. */
+const CLOCK = 12;
+/** The first size of the numbers for which the textbook formula is wrong by as much as the answer itself. */
+const useless = (c) => firstWhere(c, 0, (v) => v >= 1);
+const digitsLeft = (error) => Math.max(0, Math.floor(-Math.log10(error)));
+const sameFormula = guide(
+  ['Perché tre formule uguali danno risultati diversi?', 'Why do three equal formulas give different results?'],
+  look((c) => join([`Tre modi di misurare quanto sono sparsi ${c.F.int(hw.STABILITY_SIZE)} punteggi. Se si aggiunge a tutti lo stesso numero, anche enorme, la risposta non dovrebbe cambiare.`, `Three ways to measure how scattered ${c.F.int(hw.STABILITY_SIZE)} scores are. Adding the same number to all of them, even a huge one, should not change the answer.`], gridOf)(c), { x: ['quanti zeri ha quel numero', 'how many zeros that number has'], y: HOW_WRONG }),
+  sketch('series:0', ['Questa è la formula dei libri. Continuate voi: di quanto sbaglia, quando i numeri diventano enormi?', 'This is the textbook formula. Go on with it yourself: how far off is it, when the numbers become huge?'], {
+    given: 0.2,
+    hide: ['series:1', 'series:2'],
+    after: ['Ogni zero in più le costa due cifre giuste.', 'Each extra zero costs it two right digits.'],
+  }),
+  find((c) => ({ x: c.data.x[useless(c)], y: valuesOf(c, 0)[useless(c)] }), {
+    light: 'series:0',
+    quiet: true,
+    text: ['Da dove in poi l\'errore è più grande della risposta stessa, cioè sta sopra 1? Passateci sopra, o toccatelo.', 'From where on is the error larger than the answer itself, that is, above 1? Move over it, or tap it.'],
+    after: (c) => [`Con ${c.F.int(c.data.x[useless(c)])} zeri il risultato non vale più niente. E l'ora di un computer, contata in millesimi di secondo, è un numero da ${c.F.int(CLOCK)} zeri.`, `With ${c.F.int(c.data.x[useless(c)])} zeros the result is worth nothing. And the time of a computer, counted in thousandths of a second, is a number with ${c.F.int(CLOCK)} zeros.`],
+  }),
+  light('series:2', (c) => [`Questa invece aggiorna i conti a ogni numero che arriva: con ${c.F.int(CLOCK)} zeri ha ancora ${c.F.int(digitsLeft(valueAt(c, 2, CLOCK)))} cifre giuste.`, `This one updates the sums as each number arrives: with ${c.F.int(CLOCK)} zeros it still has ${c.F.int(digitsLeft(valueAt(c, 2, CLOCK)))} right digits.`]),
+  so(['Il computer tiene circa 16 cifre. La formula dei libri toglie fra loro due numeri enormi e quasi uguali, e le cifre buone spariscono. Le altre usano le distanze dalla media, che restano piccole.', 'The computer keeps about 16 digits. The textbook formula subtracts two huge, almost equal numbers, and the good digits vanish. The others use the distances from the average, which stay small.']),
+);
+
+// ---------------------------------------------------------------------------
+// 2.1-2.3 I punteggi, e le stime di ogni hacker
+// ---------------------------------------------------------------------------
+
+/** The score that the law never gives, if any, and whether all of them are equally common. */
+const never = (c) => c.data.bars.find((b) => b.prob === 0);
+const allAlike = (c) => c.data.bars.every((b) => size(b.prob - c.data.bars[0].prob) < 1e-9);
+/** A bar is one score, or all those between two. */
+const named = (c, bar) => (Number.isInteger(middleOf(bar)) ? [`Il ${bar.k} esce`, `A ${bar.k} comes up`] : [`Un punteggio fra ${bar.from} e ${bar.to} esce`, `A score between ${bar.from} and ${bar.to} comes up`]);
+const THE_MEAN = (c) => [`La media è ${c.F.about(c.data.mu, 3)}.`, `The average is ${c.F.about(c.data.mu, 3)}.`];
+const scores = guide(
+  ['Che punteggi prendono gli hacker?', 'What scores do the hackers get?'],
+  look(join(['Ogni hacker attacca tanti sistemi, e ogni attacco prende un punteggio da 0 a 10. Una barra dice quanto spesso esce.', 'Each hacker attacks many systems, and each attack gets a score from 0 to 10. A bar says how often it comes up.'], ['Più è alta, più spesso.', 'The taller, the more often.']), { x: ['il punteggio', 'the score'], y: ['quanto spesso esce', 'how often it comes up'] }),
+  find((c) => ({ x: middleOf(never(c)), y: 0 }), {
+    when: never,
+    quiet: true,
+    text: ['Nel mezzo c\'è un punteggio che non esce mai: quale? Passateci sopra, o toccatelo.', 'In the middle there is a score that never comes up: which one? Move over it, or tap it.'],
+    after: (c) => [`È il ${never(c).k}: un attacco fallito vale al massimo ${never(c).k - 1}, uno riuscito almeno ${never(c).k + 1}.`, `It is ${never(c).k}: a failed attack is worth at most ${never(c).k - 1}, a successful one at least ${never(c).k + 1}.`],
+  }),
+  find('max', {
+    when: (c) => !never(c) && !allAlike(c),
+    quiet: true,
+    text: HIGHEST_BAR,
+    after: (c) => {
+      const [it, en] = named(c, highest(c));
+      return [`${it} ${c.F.often(highest(c).value)}: più di tutti gli altri.`, `${en} ${c.F.often(highest(c).value)}: more than any other.`];
+    },
+  }),
+  light('bars', (c) => [`Qui le barre sono tutte alte uguali: ogni punteggio, da 0 a 10, esce ${c.F.often(c.data.bars[0].prob)}.`, `Here the bars are all equally tall: each score, from 0 to 10, comes up ${c.F.often(c.data.bars[0].prob)}.`], { when: allAlike }),
+  pick(
+    ['A occhio, quanto prende in media un hacker?', 'By eye, what does a hacker get on average?'],
+    [
+      [['Meno di 4', 'Less than 4'], (c) => c.data.mu < 4, THE_MEAN],
+      [['Fra 4 e 6', 'Between 4 and 6'], (c) => c.data.mu >= 4 && c.data.mu <= 6, THE_MEAN],
+      [['Più di 6', 'More than 6'], (c) => c.data.mu > 6, THE_MEAN],
+    ],
+  ),
+  so(['Da 0 a 10, ma il disegno delle barre cambia con la regola scelta. Da qui in poi ogni hacker si riassume con due numeri: quanto prende in media, e quanto i suoi punteggi sono sparsi.', 'From 0 to 10, but the shape of the bars changes with the rule chosen. From here on each hacker is summed up by two numbers: what they get on average, and how scattered their scores are.'], { marks: (c) => [here(c.data.mu, ['la media', 'the average'])] }),
+);
+
+const onMeans = (c) => c.data.quantity === 'mean';
+const funnel = (c) => aroundPaths(c, c.data.n / 50);
+const within = (c, k) => c.F.about(2 * c.data.theory(k).sd);
+const [FEW, MANY] = [100, 400];
+const HALVED = (c) => [`Dopo ${c.F.int(FEW)} punteggi si sta di solito entro ${within(c, FEW)} dal valore vero, dopo ${c.F.int(MANY)} entro ${within(c, MANY)}.`, `After ${c.F.int(FEW)} scores one is usually within ${within(c, FEW)} of the true value, after ${c.F.int(MANY)} within ${within(c, MANY)}.`];
+const paths = guide(
+  ['Quanti punteggi servono per conoscere un hacker?', 'How many scores does it take to know a hacker?'],
+  light('first', (c) => (onMeans(c) ? ['Ogni linea è un hacker: la media dei suoi punteggi, dopo il primo, dopo il secondo e così via. Quella rossa è il primo hacker.', 'Each line is a hacker: the average of their scores, after the first, after the second and so on. The red one is the first hacker.'] : ['Ogni linea è un hacker: quanto sono sparsi i suoi punteggi, dopo il secondo, dopo il terzo e così via. Quella rossa è il primo hacker.', 'Each line is a hacker: how scattered their scores are, after the second, after the third and so on. The red one is the first hacker.']), {
+    marks: (c) => [axis('x', ['quanti punteggi', 'how many scores']), axis('y', onMeans(c) ? ['la sua media', 'their average'] : HOW_SCATTERED)],
+  }),
+  move('paths-play', (p, c) => c.data.k < c.data.n && c.data.k >= c.data.n / 10, ['Premete il pulsante: che cosa fanno le linee?', 'Press the button: what do the lines do?'], {
+    after: ['All\'inizio saltano, perché con pochi punteggi uno solo sposta tutto. Poi si calmano, e vanno tutte verso la stessa altezza.', 'At first they jump, because with few scores a single one moves everything. Then they calm down, and all head for the same height.'],
+  }),
+  light('band', ['Eccole da vicino. La linea tratteggiata è il valore vero. Nella fascia ci stanno di solito 95 hacker su 100: prima si stringe in fretta, poi sempre più piano.', 'Here they are up close. The dashed line is the true value. Usually 95 hackers out of 100 are inside the band: it narrows fast at first, then more and more slowly.'], { closer: funnel }),
+  pick(
+    ['Con 4 volte i punteggi, di quanto si stringe la fascia?', 'With 4 times the scores, how much narrower is the band?'],
+    [
+      [['Diventa un quarto', 'It becomes a quarter'], false, HALVED],
+      [['Diventa circa la metà', 'It becomes about half'], true, HALVED],
+      [['Resta uguale', 'It stays the same'], false, HALVED],
+    ],
+    { closer: funnel },
+  ),
+  light(['now', 'law'], ['Di lato si vede quanti hacker sono a ogni altezza in questo momento. La curva è quella che la teoria prevede: più punteggi ci sono, meglio le barre la seguono.', 'At the side, how many hackers are at each height right now. The curve is the one the theory predicts: the more scores there are, the better the bars follow it.'], { closer: (c) => aroundPaths(c, c.data.k) }),
+  so(['Pochi per farsi un\'idea, tanti per esserne sicuri: per sbagliare la metà ne servono quattro volte tanti.', 'A few to get an idea, many to be sure: to be half as wrong it takes four times as many.']),
+);
+
+// ---------------------------------------------------------------------------
+// 2.4-2.5 La media delle medie, e le due formule della varianza
+// ---------------------------------------------------------------------------
+
+/** The dot furthest from the true value, and whether it lies outside the band. */
+function furthest(c) {
+  const [truth] = valuesOf(c, 0);
+  const list = c.data.x.map((x, i) => ({ x, y: valuesOf(c, 1)[i], off: size(valuesOf(c, 1)[i] - truth), out: valuesOf(c, 1)[i] < c.data.series[0].band[i][0] || valuesOf(c, 1)[i] > c.data.series[0].band[i][1] }));
+  return list.reduce((a, b) => (b.off > a.off ? b : a));
+}
+const averages = guide(
+  ['La media delle medie cade sul valore vero?', 'Does the average of the averages hit the true value?'],
+  look((c) => [`Ogni hacker ha la media dei suoi punteggi, e un pallino è la media di quelle di ${c.F.int(c.data.hackers)} hacker. A sinistra hanno ${c.F.int(c.data.x[0])} punteggi a testa, a destra ${c.F.int(last(c.data.x))}.`, `Each hacker has the average of their scores, and a dot is the average of those of ${c.F.int(c.data.hackers)} hackers. On the left they have ${c.F.int(c.data.x[0])} scores each, on the right ${c.F.int(last(c.data.x))}.`], { x: SCORES_EACH, y: ['la media delle medie', 'the average of the averages'], light: 'series:1' }),
+  light('series:0', ['La linea tratteggiata è il valore vero. Il caso sposta un po\' i pallini, ma di solito, 95 volte su 100, restano nella fascia.', 'The dashed line is the true value. Chance moves the dots a little, but usually, 95 times out of 100, they stay inside the band.']),
+  find(furthest, {
+    quiet: true,
+    text: ['Qual è il pallino più lontano dal valore vero? Passateci sopra, o toccatelo.', 'Which dot is furthest from the true value? Move over it, or tap it.'],
+    after: (c) => {
+      const { off, out } = c.found;
+      return out ? [`Sbaglia di ${c.F.about(off)}, e sta fuori dalla fascia: ogni tanto succede, e non vuol dire niente.`, `It is off by ${c.F.about(off)}, and lies outside the band: it happens now and then, and means nothing.`] : [`Sbaglia di ${c.F.about(off)}, e sta nella fascia: basta il caso a spiegarlo.`, `It is off by ${c.F.about(off)}, and lies inside the band: chance is enough to explain it.`];
+    },
+  }),
+  pick(
+    (c) => [`Con ${c.F.int(c.data.x[0])} punteggi un hacker solo sbaglia di solito di ${c.F.about(c.data.alone[0])}. Perché tutti insieme sbagliano molto meno?`, `With ${c.F.int(c.data.x[0])} scores a single hacker is usually off by ${c.F.about(c.data.alone[0])}. Why are they much less wrong all together?`],
+    [
+      [['Chi sbaglia in più compensa chi sbaglia in meno', 'Those too high make up for those too low'], true, ['Nessuna delle due parti è favorita, quindi nella media gli errori si cancellano quasi del tutto.', 'Neither side is favoured, so in the average the errors cancel out almost completely.']],
+      [['È un colpo di fortuna', 'It is a stroke of luck'], false, ['Succede a ogni numero di punteggi: gli errori in più e quelli in meno si compensano.', 'It happens for every number of scores: the errors up and the errors down make up for each other.']],
+      [['Gli hacker migliori contano di più', 'The best hackers count for more'], false, ['Contano tutti allo stesso modo: sono gli errori in più e quelli in meno che si compensano.', 'They all count the same: it is the errors up and the errors down that make up for each other.']],
+    ],
+  ),
+  so(['Sì, anche con pochissimi punteggi a testa: la media non sbaglia più da una parte che dall\'altra. Ma vale per tanti hacker insieme: uno solo può sbagliare di molto.', 'Yes, even with very few scores each: the average does not err more on one side than on the other. But this holds for many hackers together: a single one can be far off.']),
+);
+
+const FROM_ITS_OWN = ['Misura dalla media degli stessi punteggi, che sta proprio in mezzo a loro: le distanze vengono sempre un po\' corte.', 'It measures from the average of the same scores, which lies right in their middle: the distances always come out a little short.'];
+const twoFormulas = guide(
+  ['Perché una delle due formule dice sempre di meno?', 'Why does one of the two formulas always say less?'],
+  look((c) => [`Quanto sono sparsi i punteggi? Ogni hacker lo stima dai suoi, con due formule quasi uguali. Ecco la media delle stime di ${c.F.int(c.data.hackers)} hacker; la linea tratteggiata più in alto è il valore vero.`, `How scattered are the scores? Each hacker estimates it from their own, with two formulas almost alike. Here is the average of the estimates of ${c.F.int(c.data.hackers)} hackers; the higher dashed line is the true value.`], { x: SCORES_EACH, y: ON_AVERAGE }),
+  light(['series:0', 'series:1'], ['Questa formula divide per uno in meno di quanti sono i punteggi, e resta vicina al valore vero anche con pochissimi dati.', 'This formula divides by one less than the number of scores, and stays close to the true value even with very few data.']),
+  find('min', {
+    part: 'series:3',
+    light: ['series:0', 'series:2', 'series:3'],
+    quiet: true,
+    text: ['Questa divide per quanti sono i punteggi. Qual è il suo pallino più basso? Passateci sopra, o toccatelo.', 'This one divides by the number of scores. Which is its lowest dot? Move over it, or tap it.'],
+    after: (c) => {
+      const share = c.F.hundred(c.found.y / valuesOf(c, 0)[0]);
+      return [`Con ${c.F.int(c.found.x)} punteggi a testa arriva solo a ${share} su 100 del valore vero.`, `With ${c.F.int(c.found.x)} scores each it only gets to ${share} out of 100 of the true value.`];
+    },
+  }),
+  pick(
+    ['Perché dice sempre di meno?', 'Why does it always say less?'],
+    [
+      [['Gli hacker sono troppo pochi', 'There are too few hackers'], false, FROM_ITS_OWN],
+      [['Misura dalla media degli stessi punteggi', 'It measures from the average of the same scores'], true, FROM_ITS_OWN],
+      [['Il computer arrotonda', 'The computer rounds'], false, FROM_ITS_OWN],
+    ],
+  ),
+  so(['Perché guarda le distanze dalla media dei suoi punteggi e non da quella vera. Dividere per uno in meno ripara l\'errore esattamente; con tanti punteggi le due formule diventano uguali.', 'Because it looks at the distances from the average of its own scores and not from the true one. Dividing by one less repairs the error exactly; with many scores the two formulas become the same.']),
+);
+
+/** How far apart the two dashed lines of the live experiment are. */
+const apart = (c) => valuesOf(c, 0)[0] - valuesOf(c, 1)[0];
+const A_SMALLER_NUMBER = ['Dividere per un numero più piccolo dà un risultato più grande.', 'Dividing by a smaller number gives a larger result.'];
+const ONE_LESS = 30;
+const oneLess = guide(
+  ['Si divide per quanti sono, o per uno in meno?', 'Divide by how many there are, or by one less?'],
+  look((c) => [`Si prendono gruppi di ${c.F.int(c.data.n)} punteggi, e di ognuno si stima quanto sono sparsi: una volta dividendo per ${c.F.int(c.data.n)}, una per ${c.F.int(c.data.n - 1)}. Poi si fa la media di tutti i gruppi.`, `Groups of ${c.F.int(c.data.n)} scores are taken, and for each one estimates how scattered they are: once dividing by ${c.F.int(c.data.n)}, once by ${c.F.int(c.data.n - 1)}. Then all the groups are averaged.`], { x: ['quanti gruppi', 'how many groups'], y: ON_AVERAGE }),
+  move('bessel-play', (p, c) => c.data.count >= 300, ['La linea tratteggiata più in alto è il valore vero. Premete il pulsante: dove si fermano le due medie?', 'The higher dashed line is the true value. Press the button: where do the two averages settle?'], {
+    after: ['Una sul valore vero, l\'altra più in basso. Non è sfortuna: con altri gruppi succederebbe di nuovo.', 'One on the true value, the other lower down. It is not bad luck: with other groups it would happen again.'],
+  }),
+  pick(
+    ['Quale delle due divide per uno in meno?', 'Which of the two divides by one less?'],
+    [
+      [['Quella più in alto', 'The higher one'], true, A_SMALLER_NUMBER],
+      [['Quella più in basso', 'The lower one'], false, A_SMALLER_NUMBER],
+    ],
+  ),
+  move('bessel-n', (p, c) => c.data.n >= ONE_LESS, (c) => [`Prendete gruppi di almeno ${c.F.int(ONE_LESS)} punteggi e guardate i numeri a sinistra: quanto distano adesso le due linee tratteggiate?`, `Take groups of at least ${c.F.int(ONE_LESS)} scores and look at the numbers on the left: how far apart are the two dashed lines now?`], {
+    when: (c) => c.data.n < ONE_LESS,
+    after: (c) => [`Solo ${c.F.about(apart(c))}: dividere per ${c.F.int(c.data.n)} o per ${c.F.int(c.data.n - 1)} è quasi lo stesso.`, `Only ${c.F.about(apart(c))}: dividing by ${c.F.int(c.data.n)} or by ${c.F.int(c.data.n - 1)} is almost the same.`],
+  }),
+  so(['Per uno in meno: quando si conosce la media, l\'ultimo punteggio è già deciso dagli altri, e non dice niente di nuovo. Con pochi dati cambia molto, con tanti quasi niente.', 'By one less: once the average is known, the last score is already decided by the others, and says nothing new. With few data it makes a big difference, with many almost none.']),
+);
+
+// ---------------------------------------------------------------------------
+// 2.6 Quanto sono diversi fra loro gli hacker
+// ---------------------------------------------------------------------------
+
+/** Where almost all the hackers are, by the law of the theory: two standard deviations on each side. */
+const almostAll = ({ data, F }) => [-2, 2].map((sds) => F.sig(Math.max(0, data.normal.mean + sds * data.normal.sd), 3));
+/** The same axis for every n, when the reader has chosen the other: otherwise the bars cannot be compared. */
+const sameAxis = move('spread-axis', (p) => p['spread-axis'] === 'fixed', ['Scegliete l\'asse uguale per ogni n: la scala resta ferma, e si può confrontare.', 'Choose the same axis for every n: the scale stays still, and one can compare.'], {
+  when: (c) => c.params['spread-axis'] !== 'fixed',
+  after: ['Adesso la scala è la stessa con pochi punteggi e con tanti.', 'Now the scale is the same with few scores and with many.'],
+});
+const toTheEnd = (text, after) => move('spread-n', (p, c) => c.data.n === c.data.most, text, { when: (c) => c.data.n < c.data.most, after });
+const CANCEL = ['In una media di tanti punteggi quelli alti e quelli bassi si compensano, e gli hacker finiscono per somigliarsi.', 'In an average of many scores the high and the low ones make up for each other, and the hackers end up alike.'];
+/** How far off the average of one hacker usually is after k scores: it goes as one over the square root. */
+const offAfter = (c, k) => c.F.about(c.data.normal.sd * Math.sqrt(c.data.n / k));
+const [LEAST] = hw.N_GRID;
+const spreadMeans = guide(
+  ['Più tentativi, medie più vicine fra loro?', 'With more attempts, are the averages closer together?'],
+  look((c) => join([`Ogni hacker ha la media dei suoi ${c.F.int(c.data.n)} punteggi. Una barra dice quanti hacker hanno quella media.`, `Each hacker has the average of their ${c.F.int(c.data.n)} scores. A bar says how many hackers have that average.`], TALLER)(c), { x: ['la media di un hacker', 'the average of a hacker'], y: HOW_MANY_HACKERS }),
+  sameAxis,
+  pick(
+    ['Se ogni hacker prendesse molti più punteggi, che cosa farebbero le barre?', 'If each hacker got many more scores, what would the bars do?'],
+    [
+      [['Si stringerebbero intorno a un valore', 'They would close in on one value'], true, CANCEL],
+      [['Si allargherebbero', 'They would spread out'], false, CANCEL],
+      [['Resterebbero così', 'They would stay like this'], false, CANCEL],
+    ],
+  ),
+  toTheEnd(['Provate: portate il cursore fino in fondo a destra.', 'Try it: move the slider all the way to the right.'], (c) => {
+    const [from, to] = almostAll(c);
+    return [`Con ${c.F.int(c.data.n)} punteggi a testa quasi tutte le medie stanno fra ${from} e ${to}.`, `With ${c.F.int(c.data.n)} scores each almost all the averages lie between ${from} and ${to}.`];
+  }),
+  light('curve', ['La curva è quella che la teoria prevede: una campana. Con tanti punteggi le barre la seguono, qualunque sia la forma dei punteggi.', 'The curve is the one the theory predicts: a bell. With many scores the bars follow it, whatever the shape of the scores.']),
+  so((c) => [`Sì. Con ${c.F.int(LEAST)} punteggi a testa la media di un hacker sbaglia di solito di ${offAfter(c, LEAST)}, con ${c.F.int(c.data.most)} di ${offAfter(c, c.data.most)}.`, `Yes. With ${c.F.int(LEAST)} scores each the average of a hacker is usually off by ${offAfter(c, LEAST)}, with ${c.F.int(c.data.most)} by ${offAfter(c, c.data.most)}.`]),
+);
+
+const spreadVariances = guide(
+  ['Anche la stima della dispersione migliora con i dati?', 'Does the estimate of the spread get better with data too?'],
+  look((c) => join([`La dispersione è quanto i punteggi sono sparsi. Ogni hacker la stima dai suoi ${c.F.int(c.data.n)}; una barra dice quanti hacker hanno quel risultato.`, `The spread is how scattered the scores are. Each hacker estimates it from their ${c.F.int(c.data.n)}; a bar says how many hackers have that result.`], TALLER)(c), { x: HOW_SCATTERED, y: HOW_MANY_HACKERS }),
+  sameAxis,
+  move('spread-n', (p, c) => c.data.n === LEAST, ['Cominciamo con pochi dati: portate il cursore tutto a sinistra.', 'Let us begin with few data: move the slider all the way to the left.'], {
+    when: (c) => c.data.n !== LEAST,
+    after: (c) => [`Adesso ogni hacker ha solo ${c.F.int(c.data.n)} punteggi.`, `Now each hacker has only ${c.F.int(c.data.n)} scores.`],
+  }),
+  find('max', {
+    quiet: true,
+    text: HIGHEST_BAR,
+    after: (c) =>
+      c.data.n === LEAST
+        ? [`È vicina allo zero: tanti hacker hanno preso ${c.F.int(LEAST)} punteggi quasi uguali, e sembra che non cambino mai. È solo un caso.`, `It is close to zero: many hackers got ${c.F.int(LEAST)} scores almost alike, and it looks as if they never change. It is only chance.`]
+        : [`Con ${c.F.int(c.data.n)} punteggi a testa il risultato più comune è vicino a ${c.F.about(middleOf(highest(c)))}; il valore vero è ${c.F.about(c.data.normal.mean, 3)}.`, `With ${c.F.int(c.data.n)} scores each the most common result is close to ${c.F.about(middleOf(highest(c)))}; the true value is ${c.F.about(c.data.normal.mean, 3)}.`],
+  }),
+  toTheEnd(['Ora date a ogni hacker tutti i suoi punteggi: portate il cursore fino in fondo a destra.', 'Now give each hacker all their scores: move the slider all the way to the right.'], (c) => {
+    const [from, to] = almostAll(c);
+    return [`Adesso quasi tutti dicono fra ${from} e ${to}, e il valore vero è ${c.F.about(c.data.normal.mean, 3)}.`, `Now almost all of them say between ${from} and ${to}, and the true value is ${c.F.about(c.data.normal.mean, 3)}.`];
+  }),
+  so(['Sì, ma ci vuole più pazienza che per la media. Con pochi dati capita spesso di credere un hacker più regolare di quello che è.', 'Yes, but it takes more patience than for the average. With few data one often believes a hacker to be steadier than they are.']),
+);
+
+const TEN = 10;
+/** The last place of the axis, and how far off the average of a hacker usually is there. */
+const atTheEnd = (c) => {
+  const n = last(c.data.x);
+  return { n, off: Math.sqrt(valueAt(c, 1, n)) };
+};
+const spreading = guide(
+  ['Quanto si guadagna con dieci volte i dati?', 'How much better is it with ten times the data?'],
+  look(join(['Quanto sono diverse fra loro le stime degli hacker? Più un pallino è in basso, più si somigliano.', 'How different from each other are the estimates of the hackers? The lower a dot, the more alike they are.'], gridOf), { x: SCORES_EACH, y: ['quanto sono diverse', 'how different they are'] }),
+  sketch('series:0', ['Questi pallini sono le medie. Continuate voi: con più punteggi a testa, di quanto scendono?', 'These dots are the averages. Go on yourself: with more scores each, how far do they go down?'], {
+    given: 0.25,
+    hide: ['series:1', 'series:2', 'series:3', 'series:4'],
+    after: ['Scendono sempre dello stesso passo: 10 volte i punteggi, 10 volte più in basso.', 'They always go down at the same pace: 10 times the scores, 10 times lower.'],
+  }),
+  light(['series:2', 'series:3'], ['Qui invece ogni hacker stima quanto i suoi punteggi sono sparsi: anche queste stime scendono nello stesso modo.', 'Here instead each hacker estimates how scattered their scores are: these estimates go down in the same way too.']),
+  move('spread-n', (p, c) => Number(p['spread-n']) === c.data.x.length - 1, ['Trascinate la riga rossa fino in fondo a destra: quanto sbaglia ancora la media di un hacker?', 'Drag the red line all the way to the right: how far off is the average of a hacker still?'], {
+    handle: 'n',
+    light: ['series:0', 'series:1'],
+    when: (c) => Number(c.params['spread-n']) !== c.data.x.length - 1,
+    after: (c) => {
+      const { n, off } = atTheEnd(c);
+      return [`Di solito ${c.F.about(off)}. Con un decimo dei punteggi, ${c.F.int(n / TEN)}, sbagliava di ${c.F.about(off * Math.sqrt(TEN))}: solo ${c.F.fold(Math.sqrt(TEN))} volte tanto.`, `Usually ${c.F.about(off)}. With a tenth of the scores, ${c.F.int(n / TEN)}, it was off by ${c.F.about(off * Math.sqrt(TEN))}: only ${c.F.fold(Math.sqrt(TEN))} times as much.`];
+    },
+  }),
+  so((c) => [`Si sbaglia circa ${c.F.fold(Math.sqrt(TEN))} volte di meno: i pallini scendono di ${TEN}, ma misurano l'errore al quadrato. Per sbagliare ${TEN} volte di meno servono ${TEN * TEN} volte i dati.`, `About ${c.F.fold(Math.sqrt(TEN))} times less wrong: the dots go down by ${TEN}, but they measure the error squared. To be ${TEN} times less wrong it takes ${TEN * TEN} times the data.`]),
+);
+
+// ---------------------------------------------------------------------------
+// 2.7 Quanto fidarsi di un campione solo
+// ---------------------------------------------------------------------------
+
+/** A share as a number out of 100, to a tenth, or to a hundredth where a tenth would round it to all of them. */
+const outOf100 = (c, v) => c.F.plain(Number((100 * v).toFixed(v < 1 && v > 0.9995 ? 2 : 1)));
+const promise = guide(
+  ['Una garanzia al 95% vale anche con pochi dati?', 'Does a 95% guarantee hold with few data too?'],
+  look(['Ogni hacker, dai suoi punteggi, dice: "il valore vero sta fra qui e qui", e promette di avere ragione 95 volte su 100. Ecco quanti hanno ragione davvero.', 'Each hacker, from their scores, says: "the true value is between here and here", and promises to be right 95 times out of 100. Here is how many really are.'], { x: SCORES_EACH, y: ['quanti hanno ragione', 'how many are right'] }),
+  find('min', {
+    part: 'series:2',
+    light: ['series:0', 'series:2'],
+    quiet: true,
+    text: ['La linea tratteggiata è la promessa, 95 su 100. L\'altra dice quanti azzeccano la media: dov\'è più bassa? Passateci sopra, o toccatela.', 'The dashed line is the promise, 95 out of 100. The other says how many get the average right: where is it lowest? Move over it, or tap it.'],
+    after: (c) => [`Con ${c.F.int(c.found.x)} punteggi a testa hanno ragione ${outOf100(c, c.found.y)} hacker su 100.`, `With ${c.F.int(c.found.x)} scores each, ${outOf100(c, c.found.y)} hackers out of 100 are right.`],
+  }),
+  light(['series:1', 'series:3'], (c) => [`Questa è la promessa su quanto i punteggi sono sparsi. I suoi conti valgono solo se i punteggi fanno una campana: qui, anche con tanti dati, si ferma a ${outOf100(c, valuesOf(c, 1)[0])} su 100.`, `This is the promise on how scattered the scores are. Its sums hold only if the scores make a bell: here, even with many data, it settles at ${outOf100(c, valuesOf(c, 1)[0])} out of 100.`]),
+  so(['Non sempre. Con pochi dati può valere meno di quanto dice; con tanti, sulla media, vale qualunque sia la forma dei punteggi.', 'Not always. With few data it may be worth less than it says; with many, on the average, it holds whatever the shape of the scores.']),
+);
+
+/** What the cloud does from left to right, by the theory and not by the hackers at hand: with few of them chance may tilt it. */
+const CLOUD = 0.1;
+const rises = (c) => c.data.link > CLOUD;
+const falls = (c) => c.data.link < -CLOUD;
+const THE_CLOUD = (c) => {
+  if (rises(c)) return ['Chi ha una media più alta ha, di solito, anche punteggi più sparsi.', 'Those with a higher average usually have more scattered scores too.'];
+  return falls(c) ? ['Chi ha una media più alta ha, di solito, punteggi meno sparsi.', 'Those with a higher average usually have less scattered scores.'] : ['Sapere la media di un hacker non dice se i suoi punteggi sono più o meno sparsi.', 'Knowing the average of a hacker does not tell whether their scores are more or less scattered.'];
+};
+const cloud = guide(
+  ['Chi prende in media di più ha punteggi più sparsi?', 'Do higher averages come with more scattered scores?'],
+  look((c) => [`Ogni punto è un hacker con ${c.F.int(c.data.n)} punteggi: più è a destra, più alta è la sua media; più è in alto, più i suoi punteggi sono sparsi.`, `Each point is a hacker with ${c.F.int(c.data.n)} scores: the further right, the higher their average; the higher up, the more scattered their scores.`], { x: ['la sua media', 'their average'], y: HOW_SCATTERED, light: 'points' }),
+  light('center', ['Le due linee tratteggiate si incrociano sul valore vero, uguale per tutti. Gli hacker sono lontani da lì solo per caso.', 'The two dashed lines cross at the true value, the same for all. The hackers are away from there only by chance.']),
+  pick(
+    ['Guardate la nuvola da sinistra a destra: che cosa fa?', 'Look at the cloud from left to right: what does it do?'],
+    [
+      [['Sale', 'It goes up'], rises, THE_CLOUD],
+      [['Scende', 'It goes down'], falls, THE_CLOUD],
+      [['Nessuna delle due', 'Neither'], (c) => !rises(c) && !falls(c), THE_CLOUD],
+    ],
+    { hide: 'slope' },
+  ),
+  light(['points', 'slope'], ['Questa linea l\'ha prevista la teoria, senza guardare i punti: passa in mezzo alla nuvola.', 'This line was predicted by the theory, without looking at the points: it runs through the middle of the cloud.']),
+  so((c) => {
+    if (rises(c)) return ['Qui sì: i punteggi alti sono i più rari e lontani dagli altri. Chi ne trova qualcuno in più alza insieme la media e la dispersione.', 'Here they do: high scores are the rarest and furthest from the others. Those who get a few more of them raise both the average and the spread.'];
+    return falls(c) ? ['Qui è il contrario: sono i punteggi bassi i più rari e lontani dagli altri. Chi ne trova qualcuno in più abbassa la media e alza la dispersione.', 'Here it is the opposite: low scores are the rarest and furthest from the others. Those who get a few more of them lower the average and raise the spread.'] : ['Qui no: punteggi alti e bassi sono distribuiti allo stesso modo intorno al centro, e nessuno dei due tira da una parte.', 'Here they do not: high and low scores are arranged in the same way around the centre, and neither pulls to one side.'];
+  }),
+);
+
+const SURE = 0.99;
+const promised = (c) => c.F.hundred(1 - c.data.level);
+/** How many of the hundred are wrong, in words. */
+function howMany({ data: { misses }, F }) {
+  if (misses === 0) return ['non sbaglia nessuno', 'nobody is wrong'];
+  return misses === 1 ? ['sbaglia 1 hacker su 100', '1 hacker out of 100 is wrong'] : [`sbagliano ${F.int(misses)} hacker su 100`, `${F.int(misses)} hackers out of 100 are wrong`];
+}
+/** Where the rows that miss the true value are: each at its estimate, the first row at the top. */
+const wrongOnes = ({ data }) => data.rows.map((r, i) => ({ x: Math.min(data.x1, Math.max(data.x0, r.est)), y: data.rows.length - i - 0.5, ok: r.ok })).filter((r) => !r.ok);
+const intervals = guide(
+  ['Quanti intervalli su 100 sbagliano?', 'How many intervals out of 100 are wrong?'],
+  look((c) => [`Cento hacker, ognuno con ${c.F.int(c.data.n)} punteggi. Ogni riga è la risposta di uno: "il valore vero sta fra qui e qui".`, `A hundred hackers, each with ${c.F.int(c.data.n)} scores. Each row is the answer of one: "the true value is between here and here".`], { x: ['i valori possibili', 'the possible values'], y: ['gli hacker', 'the hackers'] }),
+  light('truth', ['La linea verticale è il valore vero. Nessun hacker lo conosce: qui lo vediamo solo noi.', 'The vertical line is the true value. No hacker knows it: here only we can see it.']),
+  find(wrongOnes, {
+    when: (c) => c.data.misses > 0,
+    quiet: true,
+    text: ['Trovate una riga che non tocca la linea verticale: passateci sopra, o toccatela.', 'Find a row that does not touch the vertical line: move over it, or tap it.'],
+    after: (c) => {
+      const [it, en] = howMany(c);
+      return [`Questo hacker sbaglia. In tutto ${it}; la promessa era circa ${promised(c)}.`, `This hacker is wrong. In all, ${en}; the promise was about ${promised(c)}.`];
+    },
+  }),
+  pick(
+    ['Con gli stessi dati, come si fa a sbagliare di meno?', 'With the same data, how can one be wrong less often?'],
+    [
+      [['Con intervalli più larghi', 'With wider intervals'], true, ['Però chi risponde "fra 0 e 10" ha sempre ragione, e non dice niente.', 'But whoever answers "between 0 and 10" is always right, and says nothing.']],
+      [['Con intervalli più stretti', 'With narrower intervals'], false, ['Più un intervallo è stretto, più è facile che manchi il valore vero.', 'The narrower an interval, the more easily it misses the true value.']],
+    ],
+  ),
+  move('intervals-level', (p, c) => c.data.level >= SURE, (c) => [`Provate: scegliete il livello ${c.F.int(100 * SURE)}%.`, `Try it: choose the ${c.F.int(100 * SURE)}% level.`], {
+    when: (c) => c.data.level < SURE,
+    after: (c) => {
+      const [it, en] = howMany(c);
+      return [`Ora ${it}, ma le righe sono più lunghe: per essere più sicuri si dice qualcosa di meno preciso.`, `Now ${en}, but the rows are longer: to be surer one says something less precise.`];
+    },
+  }),
+  so(['Circa quanti ne annuncia il livello: 5 su 100 al 95%, 1 su 100 al 99%. Con pochissimi dati possono essere di più. E nessuno può sapere se il suo è fra quelli giusti.', 'About as many as the level announces: 5 out of 100 at 95%, 1 out of 100 at 99%. With very few data there may be more. And nobody can know whether theirs is among the right ones.']),
+);
+
+/** The guides by the name of their chart, 'section/figure'. */
+const GUIDES = Object.freeze({
+  'tryDrag/data': far,
+  'steps/chart': arriving,
+  'stability/errors': sameFormula,
+  'scores/hist': scores,
+  'trajectories/paths': paths,
+  'averages/means': averages,
+  'averages/variances': twoFormulas,
+  'tryBessel/averages': oneLess,
+  'spread/means': spreadMeans,
+  'spread/variances': spreadVariances,
+  'spread/chart': spreading,
+  'inference/coverage': promise,
+  'inference/scatter': cloud,
+  'tryIntervals/intervals': intervals,
+});
+
+return { GUIDES };
 })();
 
 var texts$ = (function () {
@@ -7001,9 +7575,11 @@ return { originalAssignment, HW4_TEXTS };
 // L'interfaccia del programma scaricabile, in JavaScript puro: niente React,
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
-// stessi calcoli (homework4.js). La build (build/homework-standalone.js) lo
-// unisce a view.js e texts.js in un unico app.js, uno script classico che si
-// apre anche da file:// con un doppio clic su index.html.
+// stessi calcoli (homework4.js); i pezzi di pagina e chi costruisce i grafici
+// sono quelli del kit (chartkit/kitPage.js). La build
+// (build/homework-standalone.js) lo unisce a view.js, guides.js e texts.js in
+// un unico app.js, uno script classico che si apre anche da file:// con un
+// doppio clic su index.html.
 //
 // Da file:// i worker non partono: la simulazione gira qui, a fette di pochi
 // millisecondi, e la pagina resta reattiva mentre i numeri arrivano; intanto
@@ -7013,8 +7589,10 @@ return { originalAssignment, HW4_TEXTS };
 // quello che si scrive nei campi puo' diventare markup.
 const hw = Homework4;
 const view = view$;
+const { GUIDES } = guides$;
 const { HW4_TEXTS, originalAssignment } = texts$;
-const kit = kitDom$;
+const { el: h } = kitEl$;
+const { chartMaker, choices, fill, indexPlayer, refresh, slider, ticker } = kitPage$;
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -7063,49 +7641,32 @@ const state = {
   params: { ...view.DEFAULT_PARAMS },
   target: { ...view.DEFAULT_PARAMS },
   data: { text: view.DEFAULT_DATA_TEXT, values: [...hw.DEFAULT_DATA] },
-  steps: { g: null, playing: false },
-  spread: { g: null, playing: false, mode: 'fixed' },
+  spread: { mode: 'fixed' },
   inference: { g: null },
   anim: { quantity: 'mean', speed: 1 },
+  // whether the chart of 2.1 has the simulation already: its legend has one more item
+  scoresSimulated: null,
   // gli esempi interattivi
   drag: { values: null },
   digits: { power: 8, dataset: 'classic' },
-  bessel: { n: 5, run: null, playing: false },
+  bessel: { n: 5, run: null },
   intervals: { g: 3, level: 0.95, param: 'mean', dist: null, batch: 0, misses: [] },
 };
 let text = HW4_TEXTS[state.lang];
 const regions = {};
 const controls = { fields: {} };
-const timers = { compute: null, steps: null, spread: null, bessel: null };
+let settling = null; // the fields have just changed: the simulation waits for them to stop
 
 // I risultati gia' calcolati (gli ultimi), quelli mostrati e la simulazione in corso
 const results = new Map();
 const computation = { shown: null, error: null, running: null };
-let animation = null;
-// the chart of the kit that hosts the canvas of the animation (zoom and panning)
-let animationChart = null;
+// the two canvases that draw themselves, as { source, chart } of the kit: the trajectories and the data to drag
+let paths = null;
+let dragged = null;
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi di pagina e i grafici
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => list.filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -7114,84 +7675,8 @@ const pending = () => (computation.error ? h('p', { class: 'note', text: text.ui
 const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad' }, h('strong', { text: label }));
 const formulas = (content, label = null) => [label && subtitle(label), h('pre', { text: content })];
 
-// what the reader hid in the legends: the charts of a region are built again at every step or result
-const kept = { steps: new Set(), stability: new Set(), scores: new Set(), trajectories: new Set(), means: new Set(), variances: new Set(), histograms: new Set(), spread: new Set(), coverage: new Set(), scatter: new Set(), drag: new Set() };
-
-/** The parts of the drawing covered by the hidden items of a legend. */
-const partsOf = (items, hidden) => items.flatMap((item, i) => (hidden.has(i) ? item.parts || [] : []));
-
-/**
- * The legend of a chart, or of a group of charts: { label, color? |
- * paletteKey?, dashed?, box?, parts }. Every item is a button: pressed (as
- * the page opens) its parts are on screen, released they are hidden;
- * onChange(parts) receives the hidden parts after every press. `hidden`,
- * the set of the hidden items, outlives the legend when its chart is built
- * again.
- */
-function legend(items, onChange = null, hidden = new Set()) {
-  const pal = palette();
-  return h(
-    'ul',
-    { class: 'series-legend' },
-    items.map((item, i) => {
-      const color = item.paletteKey ? pal[item.paletteKey] : pal.series[(item.color ?? i) % pal.series.length];
-      let swatch = null;
-      if (item.box) swatch = 'is-box';
-      else if (item.dashed) swatch = 'is-dashed';
-      const button = h(
-        'button',
-        {
-          type: 'button',
-          'aria-pressed': String(!hidden.has(i)),
-          class: hidden.has(i) ? 'is-off' : null,
-          onclick: () => {
-            if (hidden.has(i)) hidden.delete(i);
-            else hidden.add(i);
-            button.setAttribute('aria-pressed', String(!hidden.has(i)));
-            button.classList.toggle('is-off', hidden.has(i));
-            if (onChange) onChange(partsOf(items, hidden));
-          },
-        },
-        h('span', { class: swatch, 'aria-hidden': 'true', style: { borderColor: color, backgroundColor: item.box ? color : 'transparent' } }),
-        item.label,
-      );
-      return h('li', null, button);
-    }),
-  );
-}
-
-// the hidden parts of several charts that share one table, each with its own prefix ('means/series:1')
-const prefixed = (groups) => groups.flatMap(([name, items, set]) => partsOf(items, set).map((part) => `${name}/${part}`));
-
-/** Hides the cells and rows of a table that belong to hidden parts (data-part), and shows the others. */
-function hideParts(tableEl, parts) {
-  for (const el of tableEl.querySelectorAll('[data-part]')) el.hidden = parts.includes(el.dataset.part);
-}
-
-/** Hides parts of a chart (the legend of a group of charts calls it on each of them). */
-function setHidden(fig, parts) {
-  fig.kit.setHidden(parts);
-}
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework4.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom. onHide(parts) runs when the reader hides or shows a part, for
- * the table tied to the chart, and `keep` (a set) remembers the hidden
- * items when the chart is built again; the charts of a group share one
- * legend outside them and have no `items`. `reveal` (milliseconds a point)
- * draws a line chart point by point, as its x grows; `handles` adds the
- * lines to drag.
- */
-function figure(caption, draw, data, { wide = false, tip = null, items = null, note = null, link = null, onHide = null, keep = null, reveal = 0, handles = null } = {}) {
-  return kit.createFigure({ label: caption, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note, link, onHide, keep, wide, animation: reveal ? view.reveal(data, reveal) : null, handles });
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+// the charts of the program, each with its guide and with what its legend hides, remembered by its name ('section/figure', as on the page)
+const { figure, keep, shared, source, tie, tieAll } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 /** A table: column headers, then rows of cells, each { text | node, class?, head? } (head: a row header, th); `id` for a table tied to a chart (view.LINKED_TABLES); `columns` gives the part of a chart each column belongs to, and a row can have its own `part`: hideParts() hides them with their curve. */
 function table(className, headers, rows, id = null, columns = []) {
@@ -7236,34 +7721,11 @@ function tests(group, s) {
   );
 }
 
-/** A choice among a few values (law, quantity, axis): the pressed button is the active one. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => select(key) }));
-  function select(key) {
-    options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-    onChange(key);
-  }
-  return h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-}
-
-/** A slider on indices (steps, checkpoints); set() moves it when the data, the results or the language change. */
-function slider(id, onChange) {
-  const label = h('label', { for: id });
-  const input = h('input', { id, type: 'range', min: 0, max: 0, step: 1, value: 0, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, label, input),
-    set(max, value, labelText, enabled = true) {
-      input.max = String(max);
-      input.value = String(value);
-      input.disabled = !enabled;
-      label.textContent = labelText;
-      input.setAttribute('aria-valuetext', labelText);
-    },
-  };
-}
+/** A slider whose range and words come with the results: nothing to move until then. */
+const emptySlider = (id, onChange) => slider(id, '', 0, 0, onChange);
 
 // ---------------------------------------------------------------------------
-// I due cursori che si possono far scorrere: i passi della sezione 1.4 e gli n della 2.6
+// Quello che va avanti da solo: i passi della sezione 1.4, gli n della 2.6, i gruppi della prova sulla correzione di Bessel
 // ---------------------------------------------------------------------------
 
 let stepRowsCache = { values: null, rows: [] };
@@ -7275,51 +7737,20 @@ function stepRows() {
 const lastIndex = () => (computation.shown ? computation.shown.points.length - 1 : 0);
 
 const players = {
-  steps: { last: () => stepRows().length - 1, fallback: () => stepRows().length - 1, delay: 1000, update: () => updateSteps() },
-  spread: { last: () => lastIndex(), fallback: () => 0, delay: 1100, update: () => updateSpread() },
+  steps: indexPlayer({ last: () => stepRows().length - 1, delay: 1000, update: () => updateSteps() }),
+  spread: indexPlayer({ last: lastIndex, fallback: () => 0, update: () => updateSpread() }),
+  // the groups come faster and faster, and stop at the most the page allows
+  bessel: ticker({
+    delay: 70,
+    step() {
+      const { run } = state.bessel;
+      if (run.count >= view.BESSEL_MAX) return false;
+      state.bessel.run = view.besselAdvance(run, Math.max(1, Math.ceil(run.count * 0.06)));
+      return true;
+    },
+    update: () => updateBessel(),
+  }),
 };
-
-/** The index shown by a player: the chosen one, or its default, within its range. */
-function playerIndex(name) {
-  const P = players[name];
-  const g = state[name].g === null ? P.fallback() : state[name].g;
-  return Math.max(0, Math.min(g, P.last()));
-}
-
-function stopPlayer(name) {
-  state[name].playing = false;
-  clearTimeout(timers[name]);
-}
-
-function choose(name, g) {
-  stopPlayer(name);
-  state[name].g = g;
-  players[name].update();
-}
-
-function togglePlayer(name) {
-  const P = players[name];
-  if (state[name].playing) {
-    stopPlayer(name);
-    P.update();
-    return;
-  }
-  if (playerIndex(name) >= P.last()) state[name].g = 0;
-  state[name].playing = true;
-  P.update();
-  const tick = () => {
-    timers[name] = setTimeout(() => {
-      if (!state[name].playing) return;
-      const end = P.last();
-      const g = Math.min(playerIndex(name) + 1, end);
-      state[name].g = g;
-      if (g >= end) state[name].playing = false;
-      P.update();
-      if (state[name].playing) tick();
-    }, P.delay);
-  };
-  tick();
-}
 
 // ---------------------------------------------------------------------------
 // 0. La consegna
@@ -7400,9 +7831,9 @@ function stepsBlock() {
     }),
     stale: h('p', { class: 'stale', role: 'status', text: S.stale }),
   };
-  controls.stepsSlider = slider('hw4-step', (g) => choose('steps', g));
-  controls.stepsPlay = h('button', { type: 'button', class: 'btn', text: S.play, onclick: () => togglePlayer('steps') });
-  const stepButton = (label, target) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => choose('steps', target()) });
+  controls.stepsSlider = emptySlider('hw4-step', players.steps.choose);
+  controls.stepsPlay = h('button', { type: 'button', class: 'btn', 'data-control': 'steps-play', text: S.play, onclick: players.steps.toggle });
+  const stepButton = (label, target) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => players.steps.choose(target()) });
   regions.steps = h('div');
   return [
     paras(S.intro),
@@ -7416,12 +7847,9 @@ function stepsBlock() {
         'span',
         { class: 'buttons' },
         controls.stepsPlay,
-        stepButton(S.step, () => {
-          const g = playerIndex('steps');
-          return g >= players.steps.last() ? 0 : g + 1;
-        }),
+        stepButton(S.step, () => (players.steps.index() + 1) % stepRows().length),
         stepButton(S.reset, () => 0),
-        stepButton(S.end, () => players.steps.last()),
+        stepButton(S.end, () => stepRows().length - 1),
       ),
     ),
     regions.steps,
@@ -7434,10 +7862,8 @@ function changeData(value) {
   const r = hw.parseData(value);
   if (r.ok) {
     state.data.values = r.value;
-    stopPlayer('steps');
-    state.steps.g = null;
-  }
-  updateSteps();
+    players.steps.choose(null);
+  } else updateSteps();
 }
 
 /** The chart, the line with the numbers, the table and the final check of section 1.4. */
@@ -7457,17 +7883,16 @@ function updateSteps() {
 
   const rows = stepRows();
   const last = rows.length - 1;
-  const g = playerIndex('steps');
+  const g = players.steps.index();
   const label = S.chart(g + 1, rows.length);
   controls.stepsSlider.set(last, g, label);
   let play = S.play;
-  if (state.steps.playing) play = S.pause;
+  if (players.steps.playing()) play = S.pause;
   else if (g > 0 && g < last) play = S.resume;
   controls.stepsPlay.textContent = play;
   const c = view.stepsCheck(state.data.values);
   const cell = (v) => ({ text: F.sig(v) });
   // i dati, la media, la fascia, delta e x - M sono anche colonne della tabella
-  const items = view.legends.steps(text);
   const steps = table(
     'compact steps',
     ['k', 'x', 'delta', 'mean', 'after', 'increment', 'ss', 'variance'].map((key) => S.cols[key]),
@@ -7478,33 +7903,16 @@ function updateSteps() {
     view.LINKED_TABLES.steps,
     [null, 'points', 'delta', 'mean', 'after', null, null, 'band'],
   );
-  hideParts(steps, partsOf(items, kept.steps));
-  stepsView.table = steps;
-  const data = view.stepsChart(rows, g + 1, F.decimal);
-  const tip = view.tips.steps(rows, text.tips);
-  const rest = [
-    h('p', { class: 'caption line', 'aria-live': state.steps.playing ? 'off' : 'polite', text: S.line(rows[g], rows[g - 1]) }),
+  // the chart stays while the steps go by, with its zoom and its guide; the caption, the table and the check are made again
+  fill(
+    regions.steps,
+    figure('steps/chart', label, hw.drawWelfordChart, view.stepsChart(rows, g + 1, F.decimal), { tip: view.tips.steps(rows, text.tips), link: view.links.steps, ...tie('steps/chart', view.legends.steps(text), steps) }),
+    h('p', { class: 'caption line', 'aria-live': players.steps.playing() ? 'off' : 'polite', text: S.line(rows[g], rows[g - 1]) }),
     subtitle(S.tableTitle),
     h('div', { class: rows.length > 16 ? 'scroll' : null }, steps),
     check(c.welfordError < 1e-9, S.check(c)),
-  ];
-  // the chart stays while the steps go by (its zoom too); the caption, the table and the check are made again
-  if (sameFigures(stepsView, rows)) {
-    refreshFigure(stepsView.fig, label, data, tip);
-    for (const node of stepsView.rest) node.remove();
-    stepsView.fig.after(...rest);
-    stepsView.rest = rest;
-    return;
-  }
-  const fig = figure(label, hw.drawWelfordChart, data, { wide: true, tip, link: view.links.steps, items, keep: kept.steps, onHide: (parts) => hideParts(stepsView.table, parts) });
-  fill(regions.steps, fig, rest);
-  Object.assign(stepsView, { fig, data: rows, lang: state.lang, rest });
+  );
 }
-
-// the chart of 1.4, the one of 2.6 with its histograms and the one of 2.7 with its scatter plot, kept while a slider or the player moves
-const stepsView = { fig: null, data: null, lang: null, rest: [], table: null };
-const spreadView = { fig: null, data: null, lang: null, histMean: null, histVariance: null };
-const inferenceView = { fig: null, data: null, lang: null, scatter: null };
 
 // --- 1.5 La stabilita' numerica --------------------------------------------------------
 
@@ -7523,7 +7931,6 @@ function stabilityBlock() {
     view.LINKED_TABLES.cancellation,
     [null, 'series:0', 'series:1', 'series:2'],
   );
-  hideParts(cancellation, partsOf(view.legends.stability(text), kept.stability));
   return [
     paras(S.intro),
     subtitle(S.tableTitle),
@@ -7531,14 +7938,11 @@ function stabilityBlock() {
     h(
       'div',
       { class: 'charts' },
-      figure(S.chartTitle(F.int(stability.curve.size)), hw.drawLineChart, view.stabilityChart(stability.curve, F.decimal), {
-        wide: true,
+      figure('stability/errors', S.chartTitle(F.int(stability.curve.size)), hw.drawLineChart, view.stabilityChart(stability.curve, F.decimal), {
         reveal: 200,
         tip: view.tips.stability(stability.curve, text.tips),
         link: view.links.cancellation,
-        items: view.legends.stability(text),
-        keep: kept.stability,
-        onHide: (parts) => hideParts(cancellation, parts),
+        ...tie('stability/errors', view.legends.stability(text), cancellation),
       }),
     ),
     paras(S.facts(view.stabilityFacts(stability.curve))),
@@ -7591,9 +7995,9 @@ function part2Section() {
   regions.comparison = h('div');
   regions.spread = h('div');
   regions.inference = h('div');
-  controls.spreadSlider = slider('hw4-spread-n', (g) => choose('spread', g));
-  controls.spreadPlay = h('button', { type: 'button', class: 'btn alt', text: text.spread.play, onclick: () => togglePlayer('spread') });
-  controls.inferenceSlider = slider('hw4-scatter-n', (g) => {
+  controls.spreadSlider = emptySlider('hw4-spread-n', players.spread.choose);
+  controls.spreadPlay = h('button', { type: 'button', class: 'btn alt', 'data-control': 'spread-play', text: text.spread.play, onclick: players.spread.toggle });
+  controls.inferenceSlider = emptySlider('hw4-scatter-n', (g) => {
     state.inference.g = g;
     updateInference();
   });
@@ -7622,7 +8026,7 @@ function part2Section() {
     h(
       'div',
       { class: 'controls-block' },
-      choices(text.spread.axisLabel, view.AXIS_MODES.map((m) => [m, text.spread.axisNames[m]]), state.spread.mode, (mode) => {
+      choices('spread-axis', text.spread.axisLabel, view.AXIS_MODES.map((m) => [m, text.spread.axisNames[m]]), state.spread.mode, (mode) => {
         state.spread.mode = mode;
         updateSpread();
       }),
@@ -7651,14 +8055,12 @@ function updateScores() {
   const simulated = Boolean(data.expected);
   const items = view.legends.scores(text, law.discrete, simulated);
   // la legenda cambia voci quando arriva la simulazione: si riparte con tutto visibile
-  if (kept.scoresSimulated !== simulated) {
-    kept.scores = new Set();
-    kept.scoresSimulated = simulated;
-  }
+  if (state.scoresSimulated !== simulated) keep('scores/hist').clear();
+  state.scoresSimulated = simulated;
   fill(
     regions.scores,
     paras(S.intro(params.p)),
-    choices(S.chooseLabel, hw.DISTRIBUTIONS.map((d) => [d, text.distNames[d]]), params.dist, setDist),
+    choices('scores-law', S.chooseLabel, hw.DISTRIBUTIONS.map((d) => [d, text.distNames[d]]), params.dist, setDist),
     subtitle(S.tableTitle(params.p)),
     h(
       'div',
@@ -7673,7 +8075,7 @@ function updateScores() {
       ),
     ),
     paras(S.after),
-    h('div', { class: 'charts' }, figure(S.chartTitle(text.distNames[params.dist], simulated), hw.drawHistogram, data, { wide: true, tip: view.tips.scores(data, law.discrete, text.tips), items, keep: kept.scores })),
+    h('div', { class: 'charts' }, figure('scores/hist', S.chartTitle(text.distNames[params.dist], simulated), hw.drawHistogram, data, { tip: view.tips.scores(data, law.discrete, text.tips), items })),
     s && simulated && tests('sim', s),
   );
 }
@@ -7747,8 +8149,8 @@ function fieldError(r, key) {
 
 /** A new simulation when the parameters settle. */
 function scheduleComputation() {
-  clearTimeout(timers.compute);
-  timers.compute = setTimeout(() => {
+  clearTimeout(settling);
+  settling = setTimeout(() => {
     state.target = { ...state.params };
     startComputation();
     createAnimation();
@@ -7800,54 +8202,31 @@ function updateStatus() {
 function trajectoriesBlock() {
   const T = text.trajectories;
   regions.trajectoriesIntro = h('div');
-  const button = (label, action) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => animation && animation[action]() });
-  controls.play = h('button', {
-    type: 'button',
-    class: 'btn',
-    text: T.play,
-    onclick: () => {
-      if (!animation) return;
-      if (animation.status().playing) animation.pause();
-      else animation.play();
-    },
-  });
+  regions.trajectories = h('div');
+  const button = (label, action) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => paths && paths.source[action]() });
+  controls.play = h('button', { type: 'button', class: 'btn', 'data-control': 'paths-play', text: T.play, onclick: () => paths && paths.source[paths.source.status().playing ? 'pause' : 'play']() });
   const speed = h(
     'select',
     {
       onchange: (e) => {
         state.anim.speed = Number(e.target.value);
-        if (animation) animation.setSpeed(view.ANIMATION.speeds[state.anim.speed]);
+        if (paths) paths.source.setSpeed(view.ANIMATION.speeds[state.anim.speed]);
       },
     },
     T.speeds.map((name, i) => h('option', { value: i, text: name, selected: i === state.anim.speed })),
   );
-  controls.canvas = h('canvas', { class: 'anim', role: 'img', 'aria-label': text.sections.trajectories });
-  // the canvas in a box of the kit, as a chart of the animation of the moment (none until the simulation arrives): zoom and panning while it goes on
-  const { stage, chart } = kit.createSourceStage(
-    controls.canvas,
-    {
-      draw: (...a) => animation && animation.draw(...a),
-      frame: (...a) => (animation ? animation.frame(...a) : null),
-      height: (width) => Math.round(width * 0.6),
-      locate: (...a) => (animation ? animation.locate(...a) : null),
-    },
-    { palette: palette(), lib: hw, lang: state.lang },
-  );
-  animationChart = chart;
   controls.caption = h('p', { class: 'caption', 'aria-live': 'polite' });
   return [
     regions.trajectoriesIntro,
-    choices(T.quantityLabel, hw.QUANTITIES.map((q) => [q, text.quantityNames[q]]), state.anim.quantity, (quantity) => {
+    choices('paths-quantity', T.quantityLabel, hw.QUANTITIES.map((q) => [q, text.quantityNames[q]]), state.anim.quantity, (quantity) => {
       state.anim.quantity = quantity;
-      if (animation) animation.setQuantity(quantity);
+      if (!paths) return;
+      paths.source.setQuantity(quantity);
       // another quantity has another range of values: the view goes back to the whole chart
-      if (animationChart) animationChart.resetView();
+      paths.chart.resetView();
     }),
     h('div', { class: 'controls' }, h('label', null, T.speedLabel, speed), h('span', { class: 'buttons' }, controls.play, button(T.step, 'step'), button(T.reset, 'reset'), button(T.end, 'toEnd'))),
-    // posizionato: ci stanno dentro l'evidenziazione e l'etichetta sotto il puntatore
-    h('div', { class: 'figure' }, stage),
-    // la legenda sotto l'animazione: le parti nascoste si ridisegnano dal primo punteggio
-    legend(view.legends.trajectories(text), (parts) => animation && animation.setHidden(parts), kept.trajectories),
+    regions.trajectories,
     controls.caption,
     paras(T.after),
   ];
@@ -7863,30 +8242,20 @@ function updateCaption(st) {
   controls.play.textContent = label;
 }
 
-/** The animation of the hackers of the last simulation started. */
+/** The animation of the hackers of the last simulation started: other hackers, another canvas. */
 function createAnimation() {
-  if (animation) animation.destroy();
-  animation = null;
-  const canvas = controls.canvas;
-  if (!canvas || !canvas.isConnected) return;
+  if (!regions.trajectories.isConnected) return;
   const options = view.animationOptions(state.target);
   fill(regions.trajectoriesIntro, paras(text.trajectories.intro(options.shown, options.sample)));
-  animation = hw.createScoreAnimation(canvas, {
-    ...options,
-    quantity: state.anim.quantity,
-    speed: view.ANIMATION.speeds[state.anim.speed],
-    palette: palette(),
-    decimal: text.fmt.decimal,
-    describe: view.tips.trajectory(text),
-    hidden: partsOf(view.legends.trajectories(text), kept.trajectories),
-    onUpdate: updateCaption,
-    requestDraw: () => animationChart && animationChart.redraw(),
+  paths = source('trajectories/paths', {
+    label: text.sections.trajectories,
+    kind: 'anim',
+    items: view.legends.trajectories(text),
+    attrs: { role: 'img' },
+    zoom: {},
+    make: (canvas, common) => hw.createScoreAnimation(canvas, { ...options, ...common, quantity: state.anim.quantity, speed: view.ANIMATION.speeds[state.anim.speed], decimal: text.fmt.decimal, describe: view.tips.trajectory(text), onUpdate: updateCaption }),
   });
-  // new attackers: the whole chart again
-  if (animationChart) {
-    animationChart.resetView();
-    animationChart.redraw();
-  }
+  fill(regions.trajectories, h('div', { class: 'figure' }, paths.stage), paths.legend);
 }
 
 // --- 2.4 e 2.5 Le medie e il confronto -------------------------------------------------------
@@ -7902,24 +8271,14 @@ function updateAverages() {
     return;
   }
   // i due grafici hanno una tabella sola: la media delle M_n, la media delle s_n² e le due versioni con n
-  const meansItems = view.legends.means(text);
-  const variancesItems = view.legends.variances(text);
   const averages = table(
     'compact averages',
     ['n', 'mean', 'meanZ', 'variance', 'varianceZ', 'biased', 'biasedTheory'].map((k) => A.cols[k]),
     view.averageRows(s).map((r) => ({ cells: [{ text: F.int(r.n), head: true }, { text: F.num(r.mean, 4) }, zCell(r.meanZ), { text: F.num(r.variance, 4) }, zCell(r.varianceZ), { text: F.num(r.biased, 4) }, { text: F.num(r.biasedTheory, 4) }] })),
     view.LINKED_TABLES.averages,
-    [null, 'means/series:1', 'means/series:1', 'variances/series:1', 'variances/series:1', 'variances/series:3', 'variances/series:2'],
+    [null, 'averages/means series:1', 'averages/means series:1', 'averages/variances series:1', 'averages/variances series:1', 'averages/variances series:3', 'averages/variances series:2'],
   );
-  const hideAverages = () =>
-    hideParts(
-      averages,
-      prefixed([
-        ['means', meansItems, kept.means],
-        ['variances', variancesItems, kept.variances],
-      ]),
-    );
-  hideAverages();
+  const legends = tieAll(averages, { 'averages/means': view.legends.means(text), 'averages/variances': view.legends.variances(text) });
   fill(
     regions.averages,
     paras(A.intro(s)),
@@ -7928,15 +8287,8 @@ function updateAverages() {
     h(
       'div',
       { class: 'charts' },
-      figure(A.meansChart(s.m), hw.drawLineChart, view.meansChart(s, F.decimal), { reveal: 160, tip: view.tips.means(s, text.tips), link: view.links.averages, items: meansItems, keep: kept.means, onHide: hideAverages }),
-      figure(A.variancesChart(s.m), hw.drawLineChart, view.variancesChart(s, F.decimal), {
-        reveal: 160,
-        tip: view.tips.variances(s, text.tips),
-        link: view.links.averages,
-        items: variancesItems,
-        keep: kept.variances,
-        onHide: hideAverages,
-      }),
+      figure('averages/means', A.meansChart(s.m), hw.drawLineChart, view.meansChart(s, F.decimal), { wide: false, reveal: 160, tip: view.tips.means(s, text.tips), link: view.links.averages, ...legends['averages/means'] }),
+      figure('averages/variances', A.variancesChart(s.m), hw.drawLineChart, view.variancesChart(s, F.decimal), { wide: false, reveal: 160, tip: view.tips.variances(s, text.tips), link: view.links.averages, ...legends['averages/variances'] }),
     ),
     paras(A.facts(s)),
     tests('averages', s),
@@ -7954,33 +8306,32 @@ function updateSpread() {
   const S = text.spread;
   const F = text.fmt;
   const s = computation.shown;
-  controls.spreadPlay.textContent = state.spread.playing ? S.pause : S.play;
+  controls.spreadPlay.textContent = players.spread.playing() ? S.pause : S.play;
+  controls.spreadSlider.input.disabled = !s;
   if (!s) {
-    controls.spreadSlider.set(0, 0, S.nLabel(0), false);
+    controls.spreadSlider.set(0, 0, S.nLabel(0));
     fill(regions.spread, pending());
     return;
   }
-  const g = playerIndex('spread');
+  const g = players.spread.index();
   const pt = s.points[g];
   controls.spreadSlider.set(lastIndex(), g, S.nLabel(pt.n));
   const mean = view.spreadHistogram(s, g, 'mean', state.spread.mode, F.decimal);
   const variance = view.spreadHistogram(s, g, 'variance', state.spread.mode, F.decimal);
-  const handles = { items: view.nHandle(s, g, text.ui.nHandle(pt.n)), onChange: (id, v) => choose('spread', view.nIndexAt(s, v)) };
+  const handles = { items: view.nHandle(s, g, text.ui.nHandle(pt.n)), onChange: (id, v) => players.spread.choose(view.nIndexAt(s, v)) };
   // another n or another axis: the same figures, changed in place (the zoom stays)
   if (sameFigures(spreadView, s)) {
-    refreshFigure(spreadView.histMean, S.histMean(pt.n, s.m), mean, view.tips.histogram(mean, text.tips));
-    spreadView.histMean.kit.setNote(S.histNote(pt.meanStats, pt.theory, 'mean'));
-    refreshFigure(spreadView.histVariance, S.histVariance(pt.n, s.m), variance, view.tips.histogram(variance, text.tips));
-    spreadView.histVariance.kit.setNote(S.histNote(pt.varStats, pt.theory, 'variance'));
-    spreadView.fig.kit.setHandles(handles);
+    const { fig, histMean, histVariance } = spreadView;
+    refresh(histMean, S.histMean(pt.n, s.m), mean, view.tips.histogram(mean, text.tips));
+    histMean.kit.setNote(S.histNote(pt.meanStats, pt.theory, 'mean'));
+    refresh(histVariance, S.histVariance(pt.n, s.m), variance, view.tips.histogram(variance, text.tips));
+    histVariance.kit.setNote(S.histNote(pt.varStats, pt.theory, 'variance'));
+    fig.kit.setHandles(handles);
     return;
   }
   // una legenda per i due istogrammi; le cinque curve del grafico sono cinque colonne della tabella
-  const histItems = view.legends.histograms(text);
-  const histMean = figure(S.histMean(pt.n, s.m), hw.drawHistogram, mean, { tip: view.tips.histogram(mean, text.tips), note: S.histNote(pt.meanStats, pt.theory, 'mean') });
-  const histVariance = figure(S.histVariance(pt.n, s.m), hw.drawHistogram, variance, { tip: view.tips.histogram(variance, text.tips), note: S.histNote(pt.varStats, pt.theory, 'variance') });
-  for (const fig of [histMean, histVariance]) setHidden(fig, partsOf(histItems, kept.histograms));
-  const items = view.legends.spread(text);
+  const histMean = figure('spread/means', S.histMean(pt.n, s.m), hw.drawHistogram, mean, { wide: false, tip: view.tips.histogram(mean, text.tips), note: S.histNote(pt.meanStats, pt.theory, 'mean') });
+  const histVariance = figure('spread/variances', S.histVariance(pt.n, s.m), hw.drawHistogram, variance, { wide: false, tip: view.tips.histogram(variance, text.tips), note: S.histNote(pt.varStats, pt.theory, 'variance') });
   const spread = table(
     'compact spread',
     ['n', 'varMean', 'varMeanTheory', 'varVariance', 'varVarianceTheory', 'normalVariance', 'skewMean'].map((k) => S.cols[k]),
@@ -7988,27 +8339,12 @@ function updateSpread() {
     view.LINKED_TABLES.spread,
     [null, 'series:0', 'series:1', 'series:2', 'series:3', 'series:4', null],
   );
-  hideParts(spread, partsOf(items, kept.spread));
-  const fig = figure(S.chartTitle, hw.drawLineChart, view.spreadChart(s, F.decimal), {
-    wide: true,
-    tip: view.tips.spread(s, text.tips),
-    link: view.links.spread,
-    items,
-    keep: kept.spread,
-    onHide: (parts) => hideParts(spread, parts),
-    handles,
-  });
-  Object.assign(spreadView, { fig, data: s, lang: state.lang, histMean, histVariance });
+  const fig = figure('spread/chart', S.chartTitle, hw.drawLineChart, view.spreadChart(s, F.decimal), { tip: view.tips.spread(s, text.tips), link: view.links.spread, handles, ...tie('spread/chart', view.legends.spread(text), spread) });
+  Object.assign(spreadView, { fig, data: s, page: regions.page, histMean, histVariance });
   fill(
     regions.spread,
     h('div', { class: 'charts' }, histMean, histVariance),
-    legend(
-      histItems,
-      (parts) => {
-        for (const fig of [histMean, histVariance]) setHidden(fig, parts);
-      },
-      kept.histograms,
-    ),
+    shared('spread/histograms', view.legends.histograms(text), [histMean, histVariance]),
     h('div', { class: 'charts' }, fig),
     subtitle(S.tableTitle),
     h('div', { class: 'scroll' }, spread),
@@ -8023,8 +8359,9 @@ function updateInference() {
   const I = text.inference;
   const F = text.fmt;
   const s = computation.shown;
+  controls.inferenceSlider.input.disabled = !s;
   if (!s) {
-    controls.inferenceSlider.set(0, 0, I.nLabel(0), false);
+    controls.inferenceSlider.set(0, 0, I.nLabel(0));
     fill(regions.inference, pending());
     return;
   }
@@ -8042,39 +8379,22 @@ function updateInference() {
   };
   // another n: the same figures, changed in place (the zoom stays)
   if (sameFigures(inferenceView, s)) {
-    refreshFigure(inferenceView.scatter, I.scatterTitle(pt.n, s.m), scatter, view.tips.scatter(scatter, text.tips));
+    refresh(inferenceView.scatter, I.scatterTitle(pt.n, s.m), scatter, view.tips.scatter(scatter, text.tips));
     inferenceView.fig.kit.setHandles(handles);
     return;
   }
   // la copertura dei due intervalli e la correlazione degli hacker sono colonne della tabella
-  const coverageItems = view.legends.coverage(text);
-  const scatterItems = view.legends.scatter(text);
   const inference = table(
     'compact inference',
     ['n', 't', 'tQuantile', 'chi2', 'corr', 'corrTheory'].map((k) => I.cols[k]),
     view.inferenceRows(s).map((r) => ({ cells: [{ text: F.int(r.n), head: true }, { text: F.pct(r.t, 2) }, { text: F.num(r.tQuantile, 3) }, { text: F.pct(r.chi2, 2) }, { text: F.num(r.corr, 3) }, { text: F.num(r.corrTheory, 3) }] })),
     view.LINKED_TABLES.inference,
-    [null, 'coverage/series:2', 'coverage/series:2', 'coverage/series:3', 'scatter/points', 'scatter/slope'],
+    [null, 'inference/coverage series:2', 'inference/coverage series:2', 'inference/coverage series:3', 'inference/scatter points', 'inference/scatter slope'],
   );
-  const hideInference = () =>
-    hideParts(
-      inference,
-      prefixed([
-        ['coverage', coverageItems, kept.coverage],
-        ['scatter', scatterItems, kept.scatter],
-      ]),
-    );
-  hideInference();
-  const fig = figure(I.coverageTitle, hw.drawLineChart, view.coverageChart(s, F.decimal), {
-    tip: view.tips.coverage(s, text.tips),
-    link: view.links.inference,
-    items: coverageItems,
-    keep: kept.coverage,
-    onHide: hideInference,
-    handles,
-  });
-  const scatterFig = figure(I.scatterTitle(pt.n, s.m), hw.drawScatter, scatter, { tip: view.tips.scatter(scatter, text.tips), items: scatterItems, keep: kept.scatter, onHide: hideInference });
-  Object.assign(inferenceView, { fig, data: s, lang: state.lang, scatter: scatterFig });
+  const legends = tieAll(inference, { 'inference/coverage': view.legends.coverage(text), 'inference/scatter': view.legends.scatter(text) });
+  const fig = figure('inference/coverage', I.coverageTitle, hw.drawLineChart, view.coverageChart(s, F.decimal), { wide: false, tip: view.tips.coverage(s, text.tips), link: view.links.inference, handles, ...legends['inference/coverage'] });
+  const scatterFig = figure('inference/scatter', I.scatterTitle(pt.n, s.m), hw.drawScatter, scatter, { wide: false, tip: view.tips.scatter(scatter, text.tips), ...legends['inference/scatter'] });
+  Object.assign(inferenceView, { fig, data: s, page: regions.page, scatter: scatterFig });
   fill(
     regions.inference,
     h('div', { class: 'charts' }, fig, scatterFig),
@@ -8089,53 +8409,30 @@ function updateInference() {
 // Gli esempi interattivi ("Prova")
 // ---------------------------------------------------------------------------
 
-/** Redraws a chart in place, with new data and labels, without replacing its canvas (no flicker while it plays); the hidden parts and the zoom stay. */
-function refreshFigure(fig, caption, data, tip) {
-  fig.kit.setData(data);
-  fig.kit.setTip(tip);
-  fig.kit.setLabel(caption);
-}
-
-/** Whether the figures kept for a region can be changed in place: built for the same data and language, and still on the page. */
-const sameFigures = (kept, data) => !!kept.fig && kept.data === data && kept.lang === state.lang && kept.fig.isConnected;
+// the charts of 2.6 and 2.7, kept while their slider, their player or their line moves
+const spreadView = { fig: null, histMean: null, histVariance: null, data: null, page: null };
+const inferenceView = { fig: null, scatter: null, data: null, page: null };
+/** Whether the charts of a region can be changed in place: made for the same results, since the last drawing of the page. */
+const sameFigures = (kept, results) => !!kept.fig && kept.data === results && kept.page === regions.page;
 
 // --- 1.2 I dati da trascinare ---------------------------------------------------------
-
-let drag = null;
-// the chart of the kit that hosts the canvas of the data (the zoom of the line of the values)
-let dragChart = null;
 
 function tryDragBlock() {
   const D = text.tryDrag;
   const span = 10 * (view.DRAG.hi - view.DRAG.lo);
-  controls.dragCanvas = h('canvas', { class: 'drag', role: 'img', 'aria-label': text.sections.tryDrag });
-  // the canvas in a box of the kit, as a chart of the data of the moment: the zoom of the line of the values,
-  // while the mouse and one finger still drag the points
-  const { stage, chart } = kit.createSourceStage(
-    controls.dragCanvas,
-    {
-      draw: (...a) => drag && drag.draw(...a),
-      frame: (...a) => (drag ? drag.frame(...a) : null),
-      height: (width) => (drag ? drag.height(width) : Math.round(width * 0.62)),
-    },
-    { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false } },
-  );
-  dragChart = chart;
+  regions.drag = h('div');
+  const button = (label, action) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => dragged && action(dragged.source) });
   controls.dragCaption = h('p', { class: 'caption line', 'aria-live': 'polite' });
-  controls.dragSlider = slider('hw4-drag-x', (v) => drag && drag.setValue(drag.stats().k - 1, view.DRAG.lo + v / 10));
-  controls.dragAdd = h('button', { type: 'button', class: 'btn alt', text: D.add, onclick: () => drag && drag.add(view.DRAG.lo + Math.round(Math.random() * span) / 10) });
-  controls.dragRemove = h('button', { type: 'button', class: 'btn alt', text: D.remove, onclick: () => drag && drag.removeLast() });
-  const reset = h('button', { type: 'button', class: 'btn alt', text: D.reset, onclick: () => drag && drag.reset() });
+  controls.dragSlider = emptySlider('hw4-drag-x', (v) => dragged && dragged.source.setValue(dragged.source.stats().k - 1, view.DRAG.lo + v / 10));
+  controls.dragAdd = button(D.add, (data) => data.add(view.DRAG.lo + Math.round(Math.random() * span) / 10));
+  controls.dragRemove = button(D.remove, (data) => data.removeLast());
   return h(
     'div',
     { class: 'try' },
     title('hw4-try-drag', 2, text.sections.tryDrag),
     paras(D.intro),
-    h('div', { class: 'slider-row' }, controls.dragSlider.el, h('span', { class: 'buttons' }, controls.dragAdd, controls.dragRemove, reset)),
-    // posizionato: ci stanno dentro l'evidenziazione e l'etichetta sotto il puntatore
-    h('div', { class: 'figure' }, stage),
-    // la legenda: le parti nascoste non si disegnano, e un punto nascosto non si trascina
-    legend(view.legends.drag(text), (parts) => drag && drag.setHidden(parts), kept.drag),
+    h('div', { class: 'slider-row' }, controls.dragSlider.el, h('span', { class: 'buttons' }, controls.dragAdd, controls.dragRemove, button(D.reset, (data) => data.reset()))),
+    regions.drag,
     controls.dragCaption,
     paras(D.after),
   );
@@ -8150,17 +8447,18 @@ function updateDrag(st) {
   controls.dragRemove.disabled = st.k <= 2;
 }
 
-/** The draggable data, again after every new drawing of the page (the data moved so far stay). */
+/** The draggable data, again after every new drawing of the page (the data moved so far stay); the mouse and one finger move them, the rest of the zoom is for the line of the values. */
 function createDrag() {
-  if (drag) drag.destroy();
-  drag = null;
-  const canvas = controls.dragCanvas;
-  if (!canvas || !canvas.isConnected) return;
-  drag = hw.createWelfordDrag(canvas, { ...view.DRAG, initial: view.DRAG.values, values: state.drag.values || view.DRAG.values, palette: palette(), decimal: text.fmt.decimal, hidden: partsOf(view.legends.drag(text), kept.drag), onChange: updateDrag, requestDraw: () => dragChart && dragChart.redraw() });
-  if (dragChart) {
-    dragChart.resetView();
-    dragChart.redraw();
-  }
+  if (!regions.drag.isConnected) return;
+  dragged = source('tryDrag/data', {
+    label: text.sections.tryDrag,
+    kind: 'drag',
+    items: view.legends.drag(text),
+    attrs: { role: 'img' },
+    zoom: { drag: false },
+    make: (canvas, common) => hw.createWelfordDrag(canvas, { ...view.DRAG, ...common, initial: view.DRAG.values, values: state.drag.values || view.DRAG.values, decimal: text.fmt.decimal, onChange: updateDrag }),
+  });
+  fill(regions.drag, h('div', { class: 'figure' }, dragged.stage), dragged.legend);
 }
 
 // --- 1.5 Le cifre che si perdono -------------------------------------------------------
@@ -8168,7 +8466,7 @@ function createDrag() {
 function tryDigitsBlock() {
   const D = text.tryDigits;
   regions.digits = h('div');
-  controls.digitsSlider = slider('hw4-digits-c', (e) => {
+  controls.digitsSlider = emptySlider('hw4-digits-c', (e) => {
     state.digits.power = e;
     updateDigits();
   });
@@ -8177,7 +8475,7 @@ function tryDigitsBlock() {
     { class: 'try' },
     title('hw4-try-digits', 2, text.sections.tryDigits),
     paras(D.intro),
-    choices(D.datasetLabel, view.DIGIT_DATASETS.map((d) => [d, D.datasets[d]]), state.digits.dataset, (d) => {
+    choices('digits-data', D.datasetLabel, view.DIGIT_DATASETS.map((d) => [d, D.datasets[d]]), state.digits.dataset, (d) => {
       state.digits.dataset = d;
       updateDigits();
     }),
@@ -8214,11 +8512,11 @@ function updateDigits() {
 function tryBesselBlock() {
   const B = text.tryBessel;
   regions.bessel = h('div');
-  controls.besselSlider = slider('hw4-bessel-n', (v) => {
+  controls.besselSlider = emptySlider('hw4-bessel-n', (v) => {
     state.bessel.n = view.BESSEL_N[0] + v;
     resetBessel();
   });
-  controls.besselPlay = h('button', { type: 'button', class: 'btn', text: B.play, onclick: toggleBessel });
+  controls.besselPlay = h('button', { type: 'button', class: 'btn', 'data-control': 'bessel-play', text: B.play, onclick: players.bessel.toggle });
   controls.besselSteps = [
     [B.one, 1],
     [B.hundred, 100],
@@ -8226,10 +8524,7 @@ function tryBesselBlock() {
   ].map(([label, count]) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => advanceBessel(count) }));
   const reset = h('button', { type: 'button', class: 'btn alt', text: B.reset, onclick: resetBessel });
   const data = view.besselChart(view.besselStart(state.target, state.bessel.n), text.fmt.decimal);
-  controls.besselFigure = figure(B.chartTitle(state.bessel.n), hw.drawLineChart, data, {
-    wide: true,
-    items: view.legends.bessel(text),
-  });
+  controls.besselFigure = figure('tryBessel/averages', B.chartTitle(state.bessel.n), hw.drawLineChart, data, { items: view.legends.bessel(text) });
   return h(
     'div',
     { class: 'try' },
@@ -8241,13 +8536,8 @@ function tryBesselBlock() {
   );
 }
 
-function stopBessel() {
-  state.bessel.playing = false;
-  clearTimeout(timers.bessel);
-}
-
 function resetBessel() {
-  stopBessel();
+  players.bessel.stop();
   state.bessel.run = view.besselStart(state.target, state.bessel.n);
   updateBessel();
 }
@@ -8257,31 +8547,6 @@ function advanceBessel(count) {
   updateBessel();
 }
 
-function toggleBessel() {
-  if (state.bessel.playing) {
-    stopBessel();
-    updateBessel();
-    return;
-  }
-  state.bessel.playing = true;
-  const tick = () => {
-    timers.bessel = setTimeout(() => {
-      if (!state.bessel.playing) return;
-      const run = state.bessel.run;
-      if (run.count >= view.BESSEL_MAX) {
-        stopBessel();
-        updateBessel();
-        return;
-      }
-      state.bessel.run = view.besselAdvance(run, Math.max(1, Math.ceil(run.count * 0.06)));
-      updateBessel();
-      tick();
-    }, 70);
-  };
-  updateBessel();
-  tick();
-}
-
 function updateBessel() {
   const B = text.tryBessel;
   const run = state.bessel.run;
@@ -8289,16 +8554,16 @@ function updateBessel() {
   const law = hw.scoreLaw(run.dist, run.p);
   const full = run.count >= view.BESSEL_MAX;
   controls.besselSlider.set(view.BESSEL_N[1] - view.BESSEL_N[0], run.n - view.BESSEL_N[0], B.nLabel(run.n));
-  controls.besselPlay.textContent = state.bessel.playing ? B.pause : B.play;
+  controls.besselPlay.textContent = players.bessel.playing() ? B.pause : B.play;
   controls.besselPlay.disabled = full;
   controls.besselSteps.forEach((b) => {
     b.disabled = full;
   });
   const data = view.besselChart(run, text.fmt.decimal);
-  refreshFigure(controls.besselFigure, B.chartTitle(run.n), data, view.tips.bessel(run, data, text.tips));
+  refresh(controls.besselFigure, B.chartTitle(run.n), data, view.tips.bessel(run, data, text.tips));
   fill(
     regions.bessel,
-    h('p', { class: 'caption line', 'aria-live': state.bessel.playing ? 'off' : 'polite', text: B.status(run, law) }),
+    h('p', { class: 'caption line', 'aria-live': players.bessel.playing() ? 'off' : 'polite', text: B.status(run, law) }),
     run.last && h('p', { class: 'note', text: B.last(run.last) }),
     full && h('p', { class: 'note', text: B.limit }),
   );
@@ -8312,13 +8577,14 @@ function tryIntervalsBlock() {
   const S = state.intervals;
   regions.intervals = h('div');
   regions.intervalLaw = h('div');
-  controls.intervalSlider = slider('hw4-intervals-n', (g) => {
+  controls.intervalSlider = emptySlider('hw4-intervals-n', (g) => {
     S.g = g;
     resetIntervals();
   });
   controls.intervalButton = h('button', {
     type: 'button',
     class: 'btn',
+    'data-control': 'intervals-new',
     text: I.newBatch,
     onclick: () => {
       S.batch += 1;
@@ -8330,11 +8596,11 @@ function tryIntervalsBlock() {
     { class: 'try' },
     title('hw4-try-intervals', 2, text.sections.tryIntervals),
     paras(I.intro),
-    choices(I.paramLabel, ['mean', 'variance'].map((v) => [v, I.params[v]]), S.param, (v) => {
+    choices('intervals-what', I.paramLabel, ['mean', 'variance'].map((v) => [v, I.params[v]]), S.param, (v) => {
       S.param = v;
       resetIntervals();
     }),
-    choices(I.levelLabel, view.LEVELS.map((l) => [l, F.pct(l, 0)]), S.level, (v) => {
+    choices('intervals-level', I.levelLabel, view.LEVELS.map((l) => [l, F.pct(l, 0)]), S.level, (v) => {
       S.level = v;
       resetIntervals();
     }),
@@ -8358,7 +8624,7 @@ function updateIntervals() {
   const n = view.INTERVAL_NS[S.g];
   fill(
     regions.intervalLaw,
-    choices(I.lawLabel, hw.DISTRIBUTIONS.map((d) => [d, text.distNames[d]]), dist, (d) => {
+    choices('intervals-law', I.lawLabel, hw.DISTRIBUTIONS.map((d) => [d, text.distNames[d]]), dist, (d) => {
       S.dist = d;
       resetIntervals();
     }),
@@ -8377,11 +8643,7 @@ function updateIntervals() {
     h(
       'div',
       { class: 'charts' },
-      figure(I.chartTitle(current, text.distNames[dist]), hw.drawIntervals, data, {
-        wide: true,
-        tip: view.tips.intervals(current, text.tips),
-        items: view.legends.intervals(text),
-      }),
+      figure('tryIntervals/intervals', I.chartTitle(current, text.distNames[dist]), hw.drawIntervals, data, { tip: view.tips.intervals(current, text.tips), items: view.legends.intervals(text) }),
     ),
     h('p', { class: 'caption line', 'aria-live': 'polite', text: I.counts(current.misses, S.level, (S.batch + 1) * view.INTERVAL_SIZE, total) }),
   );
@@ -8604,11 +8866,11 @@ function renderChrome() {
 
 function render() {
   text = HW4_TEXTS[state.lang];
-  stopPlayer('steps');
-  stopPlayer('spread');
-  stopBessel();
+  Object.values(players).forEach((player) => player.stop());
   renderChrome();
   const app = document.getElementById('app');
+  // the number of this drawing of the page: the charts of the one before are gone
+  regions.page = (regions.page || 0) + 1;
   fill(app, assignmentSection(), part1Section(), part2Section(), testsSection(), historySection(), conclusionSection(), toTopButton());
   updateSteps();
   updateScores();

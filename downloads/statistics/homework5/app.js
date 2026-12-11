@@ -613,11 +613,14 @@ const density = () => (typeof window !== 'undefined' && window.devicePixelRatio)
 
 /**
  * The painter of one chart. paint(canvas, scene) draws a frame; the scene is
- *   data, width, palette, frame   the chart as it must look, and where its plot lies (null: no axes)
+ *   data, width, palette, frame   the chart as it must look, and where its plot lies (null: no axes); a drawing whose parts
+ *                                 lie outside the plot too says where with frame.area, and the light reaches them there
  *   bare                          the same data without the names of the axes: what is drawn over those axes
  *   stamp                         a number that changes whenever the chart does: the pictures already made are used again until then
  *   parts, hidden                 the parts of the chart, and those the legend hides
- *   enter { k, how }, veil { parts, seen }, light { parts, k }, fade   the effects (k, seen, fade from 0 to 1)
+ *   enter { k, how }, veil { parts, begun, seen, lifted }, light { parts, k }, fade   the effects (k, seen, lifted, fade from 0 to 1):
+ *                                 of the parts under the veil, those in `begun` are there up to the share `seen` of the plot, the
+ *                                 others only as far as the veil is lifted
  * keep(canvas) remembers what is on the canvas now, for the next fade.
  */
 function createPainter(draw) {
@@ -705,14 +708,17 @@ function createPainter(draw) {
         ctx.fillRect(plot.x + plot.w * enter.k + 1, plot.y + 1, Math.max(0, plot.w * (1 - enter.k) - 2), plot.h - 2);
       }
       if (lit.length) {
+        const area = (frame && frame.area) || plot;
         const rest = [...hidden, ...veiled, ...lit];
-        over(ctx, picture('rest', key(rest), marks(rest), clear(palette)), width, plot, (c) => {
+        over(ctx, picture('rest', key(rest), marks(rest), clear(palette)), width, area, (c) => {
           c.globalAlpha = 1 - DIM * light.k;
         });
         const others = [...hidden, ...veiled, ...parts.filter((part) => !lit.includes(part))];
-        over(ctx, picture('lit', key(others), marks(others), clear(palette)), width, plot);
+        over(ctx, picture('lit', key(others), marks(others), clear(palette)), width, area);
       }
-      if (veiled.length && veil.seen > 0) over(ctx, picture('whole', key(hidden), show(hidden), palette), width, { ...plot, w: plot.w * veil.seen });
+      const unseen = veiled.filter((part) => !veil.begun.includes(part));
+      if (veiled.length && veil.seen > 0) over(ctx, picture('begun', key([...hidden, ...unseen]), show([...hidden, ...unseen]), palette), width, { ...plot, w: plot.w * veil.seen });
+      if (unseen.length && veil.lifted > 0) over(ctx, picture('whole', key(hidden), show(hidden), palette), width, { ...plot, w: plot.w * veil.lifted });
       if (old && fade < 1) {
         ctx.save();
         ctx.globalAlpha = 1 - fade;
@@ -983,8 +989,9 @@ function createChart(canvas, deps) {
   // the parts lit by the legend under the pointer, or else by the guide, and how strongly
   const lights = { legend: null, guide: null };
   const light = { parts: [], from: 0, to: 0 };
-  // the parts that the reader has still to guess, and how much of them is there
-  let veil = { parts: [], from: 0, to: 0 };
+  // the parts that the reader has still to guess, how much of them is there, and which ones have a beginning to go on from
+  const NO_VEIL = Object.freeze({ parts: [], begun: [], from: 0, to: 0 });
+  let veil = NO_VEIL;
   // a chart off the screen waits, with its axes only, and enters when it comes into view
   let onScreen = true;
   let waiting = false;
@@ -1005,7 +1012,8 @@ function createChart(canvas, deps) {
 
   const emit = (name, payload) => (listeners[name] || []).forEach((fn) => fn(payload));
   const strength = () => light.from + (light.to - light.from) * tracks.at('light');
-  const seen = () => veil.from + (veil.to - veil.from) * tracks.at('veil');
+  const lifted = () => (veil.to === 1 ? tracks.at('veil') : 0);
+  const seen = () => veil.from + (veil.to - veil.from) * lifted();
   // a part that is lit is there, also when the legend hides it
   const hiddenNow = () => (light.to ? hidden.filter((part) => !light.parts.includes(part)) : hidden);
   const unread = () => [...hiddenNow(), ...(seen() < 1 ? veil.parts : [])];
@@ -1070,12 +1078,12 @@ function createChart(canvas, deps) {
       parts: family.parts(picture),
       hidden: picture.hidden || [],
       enter: { k: waiting ? 0 : tracks.at('enter'), how: family.enter },
-      veil: { parts: veil.parts, seen: seen() },
+      veil: { parts: veil.parts, begun: veil.begun, seen: seen(), lifted: lifted() },
       light: { parts: light.parts, k: strength() },
       fade: tracks.at('fade'),
     });
     if (quiet) cost = cost ? cost * 0.7 + (clock() - now) * 0.3 : clock() - now;
-    if (!tracks.on('veil') && veil.to === 1) veil = { parts: [], from: 0, to: 0 };
+    if (!tracks.on('veil') && veil.to === 1) veil = NO_VEIL;
     if (!tracks.on('light') && !light.to) light.parts = [];
     if (!waiting && !tracks.on('enter')) canvas.classList.remove('is-entering');
     canvas.tabIndex = frame ? 0 : -1;
@@ -1196,15 +1204,15 @@ function createChart(canvas, deps) {
       lights[who] = parts && parts.length ? parts : null;
       relight();
     },
-    /** Hides some parts that the reader has still to guess; `share` of the plot, from the left, shows them already. */
-    setVeil(parts, share = 0) {
+    /** Hides some parts that the reader has still to guess; `share` of the plot, from the left, shows already those of `begun`. */
+    setVeil(parts, share = 0, begun = parts) {
       if (!parts.length && !veil.parts.length) return;
       if (mayMove()) {
         painter.keep(canvas);
         move('fade');
       }
       tracks.stop('veil');
-      veil = { parts, from: share, to: share };
+      veil = { parts, begun, from: share, to: share };
       redraw();
     },
     /** Shows the hidden parts, from left to right. */
@@ -1539,7 +1547,8 @@ function zoomPan({ drag = true, panKeys = 'arrows' } = {}) {
  * the axes. onChange(id, value) receives the new value while dragging; the
  * line itself moves when the spec gives the new value back (setSpecs).
  * call(id) makes the knob of a line beat, to say "take me" (null: no more);
- * onTop() says whether the knob of a vertical line stands along the top edge.
+ * knobs() says along which edges of the plot the knobs of the vertical lines
+ * stand, { top, bottom }.
  */
 function handles({ onChange, onEnd = null }) {
   let chart = null;
@@ -1560,6 +1569,8 @@ function handles({ onChange, onEnd = null }) {
     const inside = spec.axis === 'x' ? at >= f.plot.x - 1 && at <= f.plot.x + f.plot.w + 1 : at >= f.plot.y - 1 && at <= f.plot.y + f.plot.h + 1;
     return inside ? at : null;
   };
+  // the knob of a vertical line stands at its top, above the bars, or at its bottom when the line runs under the zoom buttons
+  const isLow = (f, spec, at) => spec.axis === 'x' && at > f.plot.x + f.plot.w - 96;
   const near = (p) => {
     const f = chart && chart.getFrame();
     if (!f || !inPlot(f, p.x, p.y, 8)) return null;
@@ -1602,7 +1613,11 @@ function handles({ onChange, onEnd = null }) {
       specs = next || [];
       if (chart) chart.requestOverlay();
     },
-    onTop: () => specs.some((spec) => spec.axis === 'x'),
+    knobs() {
+      const f = chart && chart.getFrame();
+      const low = f ? specs.filter((spec) => spec.axis === 'x' && where(f, spec) !== null).map((spec) => isLow(f, spec, where(f, spec))) : [];
+      return { top: low.includes(false), bottom: low.includes(true) };
+    },
     call(id) {
       called = id === null || id === undefined ? null : { id, since: clock() };
       cancelAnimationFrame(calling);
@@ -1656,9 +1671,8 @@ function handles({ onChange, onEnd = null }) {
         }
         ctx.stroke();
         // the knob to grab, with the label beside it: at the left of a horizontal line, away from
-        // the zoom buttons in the top right corner, and at the top of a vertical one, above the bars
-        // (at its bottom when the line runs under the zoom buttons)
-        const low = spec.axis === 'x' && at > f.plot.x + f.plot.w - 96;
+        // the zoom buttons in the top right corner, and at the top or at the bottom of a vertical one
+        const low = isLow(f, spec, at);
         const kx = spec.axis === 'x' ? at : f.plot.x + 9;
         let ky = at;
         if (spec.axis === 'x') ky = low ? f.plot.y + f.plot.h - 9 : f.plot.y + 9;
@@ -2592,6 +2606,13 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
   };
   /** As it is, without digits that say nothing. */
   const plain = (v) => (missing(v) || !Number.isFinite(v) ? num(v) : local(String(Number(v.toPrecision(12)))));
+  /** Roughly: two digits that count, or as many as asked, and no zeros at the end: "1", "0.57", "12,000". */
+  const about = (v, digits = 2) => {
+    if (missing(v) || !Number.isFinite(v)) return num(v);
+    const round = Number(v.toPrecision(digits));
+    const counting = round.toExponential().split('e')[0].replace(/[-.]/g, '').length;
+    return sig(round, counting);
+  };
   /** A share as a number out of 100, which needs no article before it. */
   const hundred = (v) => {
     if (missing(v)) return na;
@@ -2604,6 +2625,7 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
     sig,
     sig3: (v) => sig(v, 3),
     plain,
+    about,
     hundred,
     /** How many times as much: "1.4", "6", "25". */
     fold: (v) => plain(Number(v.toFixed(v < 10 ? 1 : 0))),
@@ -2621,7 +2643,7 @@ const NUMBERS = Object.freeze({
   en: numbers({ decimal: '.', thousands: ',', na: 'n/a', times: '×', outOf: (n) => `${n} times out of 100`, one: (n) => `1 time in ${n}`, always: 'almost always', never: 'less than 1 time in a million' }),
 });
 
-/** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, hundred, fold, often. */
+/** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, about(v, digits), hundred, fold, often. */
 const numbersIn = (lang) => NUMBERS[lang === 'it' ? 'it' : 'en'];
 
 return { numbersIn };
@@ -2695,7 +2717,10 @@ var kitSteps$ = (function () {
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
 //
 // Un passo che serve solo qualche volta ha `when: (c) => ...`: si decide
-// quando la guida si apre, e se non serve non si vede.
+// quando la guida si apre, e se non serve non si vede. Un passo che parla di
+// un particolare ha `closer: (c) => ({ x, y })`, il pezzo degli assi da
+// guardare ([da, a], o null per tutto): il grafico ci si avvicina da solo, e
+// torna com'era quando i passi parlano d'altro.
 const { glue } = kitGlue$;
 
 /** A guide: the question the chart answers, and the steps. */
@@ -2830,6 +2855,14 @@ function heightAt(points, x) {
   return x1 > x0 ? y0 + ((x - x0) / (x1 - x0)) * (y1 - y0) : y1;
 }
 
+// ---- i percorsi di un'animazione (shared/pathsAnimation.js)
+
+/** The piece of the axes where the paths are after k steps, for a step that comes closer: their mean, with some room above and below. Up close the band and the bars at the side have a shape. */
+function aroundPaths(c, k) {
+  const { mean, sd } = c.data.theory(Math.max(2, Math.round(k)));
+  return { x: null, y: [mean - 3.2 * sd, mean + 3.2 * sd] };
+}
+
 // ---- i piani
 
 const LAYERS = ['points', 'curves', 'lines', 'segments', 'polygons', 'arrows', 'markers', 'cells'];
@@ -2888,7 +2921,7 @@ const lastInside = (c, part = 'points') => {
   return best;
 };
 
-return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, middleShare, heightAt, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
+return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, middleShare, heightAt, aroundPaths, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
 })();
 
 var kitRecipes$ = (function () {
@@ -3512,11 +3545,12 @@ const KINDS = {
     enter(step, m, stage) {
       if (m.done) return null;
       const { chart, pencil, labels } = stage;
-      const hide = [...new Set([...listOf(step.part), ...listOf(step.hide)])];
+      const own = listOf(step.part);
+      const hide = [...new Set([...own, ...listOf(step.hide)])];
       chart.resetView();
-      chart.setVeil(hide, step.given);
+      chart.setVeil(hide, step.given, own);
       // the pencil needs to know where the axes are, so it starts with the first drawing of the chart as it is now
-      const start = () => pencil.start({ points: chart.family.trace(chart.getData(), listOf(step.part)[0]), given: step.given, hint: labels.here, onChange: stage.refresh });
+      const start = () => pencil.start({ points: chart.family.trace(chart.getData(), own[0]), given: step.given, hint: labels.here, onChange: stage.refresh });
       let off = chart.on('render', () => {
         if (chart.isMoving() || !start()) return;
         off();
@@ -3604,6 +3638,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   let waiting = 0; // a refresh asked for
   let card = null;
   let marked = '';
+  let before = null; // the view the reader had, { view }, while a step looks at the chart from closer
 
   const params = (key) => paramsNear(host, key);
   const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
@@ -3651,7 +3686,8 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     const own = kind().marks ? kind().marks(s, memory[index], stage) : [];
     // the edges of the plot where something is written already
     const names = chart.family.names(c.data);
-    const busy = { x: names.x, y: names.y || (!!handles && handles.onTop()) };
+    const knobs = handles ? handles.knobs() : { top: false, bottom: false };
+    const busy = { x: names.x || knobs.bottom, y: names.y || knobs.top };
     const list = [...listOf(given(s.marks, c)), ...own].map((m) => ({ ...m, busy: busy[m.axis], text: inWords(m.text, c) }));
     // marks that only follow the chart stay still; new ones beat
     const key = `${index}|${list.length}`;
@@ -3694,6 +3730,17 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     showMarks();
   }
 
+  // a step may look at one piece of the axes only: the chart glides there, and back where it was when no step needs it any more
+  const comeCloser = (range) => {
+    if (range) {
+      if (!before) before = { view: chart.getView() };
+      chart.setView(range, { glide: true });
+    } else if (before) {
+      chart.setView(before.view, { glide: true });
+      before = null;
+    }
+  };
+
   function leave() {
     if (undo) undo();
     undo = null;
@@ -3706,6 +3753,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     if (!memory[i]) memory[i] = {};
     const m = memory[i];
     chart.setLight(listOf(given(step().light, context())), 'guide');
+    comeCloser(given(step().closer, context()));
     undo = (kind().enter && kind().enter(step(), m, stage)) || null;
     if (kind().check) {
       const look = () => {
@@ -3728,6 +3776,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     leave();
     open = false;
     chart.setLight(null, 'guide');
+    comeCloser(null);
     marks.set([]);
     marked = '';
     show();
@@ -4461,6 +4510,74 @@ function select(id, label, options, value, onChange) {
   );
 }
 
+/**
+ * Something that goes on by itself: step() moves it on, once every `delay`
+ * milliseconds, and says whether it can still go further; update() shows it
+ * after every change; rewind(), if given, takes it back to the start when it
+ * is at the end and is started again. Returns { playing(), toggle(), stop() }.
+ */
+function ticker({ delay, step, rewind = () => {}, update }) {
+  let timer = 0;
+  let playing = false;
+  const stop = () => {
+    playing = false;
+    clearTimeout(timer);
+  };
+  const next = () => {
+    timer = setTimeout(() => {
+      playing = step();
+      update();
+      if (playing) next();
+    }, delay);
+  };
+  return {
+    playing: () => playing,
+    stop,
+    toggle() {
+      const go = !playing;
+      stop();
+      if (go) {
+        rewind();
+        playing = true;
+        next();
+      }
+      update();
+    },
+  };
+}
+
+/**
+ * An index that runs by itself, as usePlayer.js does on the pages: the steps
+ * of a computation, the n of a simulation. last() is how far it goes and
+ * fallback() where it is until somebody moves it (the results may come
+ * later). Returns what ticker does, with index() and choose(value), which
+ * moves it by hand and stops it; choose(null) goes back to the fallback.
+ */
+function indexPlayer({ last, fallback = last, delay = 1100, update }) {
+  let chosen = null;
+  const index = () => Math.max(0, Math.min(chosen === null ? fallback() : chosen, last()));
+  const run = ticker({
+    delay,
+    step() {
+      chosen = Math.min(index() + 1, last());
+      return chosen < last();
+    },
+    rewind() {
+      if (index() >= last()) chosen = 0;
+    },
+    update,
+  });
+  return {
+    ...run,
+    index,
+    choose(value) {
+      run.stop();
+      chosen = value;
+      update();
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // I grafici di un programma
 // ---------------------------------------------------------------------------
@@ -4481,6 +4598,7 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  *     the stage, when its region goes away, releases the source too
  *   shared(name, items, figures, onHide)   one legend for a group of charts: what it hides and lights, it does in all of them
  *   tie(name, items, table)   the options { items, onHide } of a chart whose legend hides the parts of a table too: those it hides already, at once
+ *   tieAll(table, { name: items, ... })   the same for several charts with one table, whose parts say of which chart they are ('section/figure part'): { name: { items, onHide } }
  */
 function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const kept = new Map();
@@ -4496,6 +4614,12 @@ function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
       const hide = (parts) => hideParts(table, parts);
       hide(partsOf(items, keep(name)));
       return { items, onHide: hide };
+    },
+    tieAll(table, legends) {
+      const names = Object.keys(legends);
+      const hide = () => hideParts(table, names.flatMap((name) => partsOf(legends[name], keep(name)).map((part) => `${name} ${part}`)));
+      hide();
+      return Object.fromEntries(names.map((name) => [name, { items: legends[name], onHide: hide }]));
     },
     source(name, { make, label, kind = '', items = null, attrs = EDITOR, zoom = OWN_GESTURES }) {
       const canvas = el('canvas', { class: kind ? `chart editor ${kind}` : 'chart editor', 'aria-label': label, ...attrs });
@@ -4593,7 +4717,7 @@ function fill(region, ...nodes) {
   graft(region, nodes.flat(Infinity).filter((node) => node !== null && node !== undefined && node !== false).map((node) => (node instanceof Node ? node : document.createTextNode(String(node)))));
 }
 
-return { slider, choices, action, select, chartMaker, refresh, fill };
+return { slider, choices, action, select, ticker, indexPlayer, chartMaker, refresh, fill };
 })();
 
 var kitRuns$ = (function () {
@@ -8460,7 +8584,7 @@ const view = view$;
 const { GUIDES } = guides$;
 const { HW5_TEXTS, originalAssignment } = texts$;
 const { el: h } = kitEl$;
-const { chartMaker, choices, fill, refresh, slider } = kitPage$;
+const { chartMaker, choices, fill, indexPlayer, refresh, slider, ticker } = kitPage$;
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -8519,14 +8643,14 @@ const state = {
   custom: { ...view.DEFAULT_CUSTOM },
   validCustom: view.readCustom(view.DEFAULT_CUSTOM),
   riemannKind: 'midpoint',
-  slices: { n: 4, K: 4, playing: false },
+  slices: { n: 4, K: 4 },
   histKey: 'unbounded',
-  mc: { key: 'unbounded', draw: 0, shown: 0, playing: false },
+  mc: { key: 'unbounded', draw: 0 },
 };
 let text = HW5_TEXTS[state.lang];
 const regions = {};
 const controls = { fields: {}, custom: {} };
-const timers = { compute: null, slices: null, mc: null };
+let settling = null; // the fields have just changed: the simulation waits for them to stop
 
 // I risultati gia' calcolati (gli ultimi), quelli mostrati e il calcolo in corso
 const results = new Map();
@@ -8956,8 +9080,8 @@ function fieldError(r, key) {
 
 /** A new simulation when the parameters settle. */
 function scheduleComputation() {
-  clearTimeout(timers.compute);
-  timers.compute = setTimeout(() => {
+  clearTimeout(settling);
+  settling = setTimeout(() => {
     state.target = { ...state.params };
     startComputation();
     updateCoins();
@@ -9617,21 +9741,41 @@ function updateLebesgue() {
 }
 
 const trySlices = { riemann: null, lebesgue: null, n: null, K: null, play: null, line: null };
+const tryMc = { fig: null, play: null, line: null, run: null };
+
+/** What goes on by itself: the strips and the layers, one more of each at a time, and the path of the live estimate. */
+const players = {
+  slices: ticker({
+    delay: 380,
+    step() {
+      const { slices } = state;
+      slices.n = Math.min(SLICES_MAX, slices.n + 1);
+      slices.K = Math.min(SLICES_MAX, slices.K + 1);
+      return slices.n < SLICES_MAX || slices.K < SLICES_MAX;
+    },
+    rewind() {
+      const { slices } = state;
+      if (slices.n >= SLICES_MAX && slices.K >= SLICES_MAX) Object.assign(slices, { n: 1, K: 1 });
+    },
+    update: () => updateSlices(),
+  }),
+  mc: indexPlayer({ last: () => tryMc.run.path.length, fallback: () => 0, delay: 160, update: () => updateTryMc() }),
+};
 
 function trySlicesBlock() {
   const T = text.trySlices;
   regions.slicesCharts = h('div', { class: 'charts' });
   trySlices.n = slider('hw5-slices-n', T.nLabel(state.slices.n), SLICES_MAX - 1, state.slices.n - 1, (i) => {
-    stopSlices();
+    players.slices.stop();
     state.slices.n = i + 1;
     updateSlices();
   });
   trySlices.K = slider('hw5-slices-k', T.kLabel(state.slices.K), SLICES_MAX - 1, state.slices.K - 1, (i) => {
-    stopSlices();
+    players.slices.stop();
     state.slices.K = i + 1;
     updateSlices();
   });
-  trySlices.play = h('button', { type: 'button', class: 'btn', 'data-control': 'slices-play', text: T.play, onclick: toggleSlices });
+  trySlices.play = h('button', { type: 'button', class: 'btn', 'data-control': 'slices-play', text: T.play, onclick: players.slices.toggle });
   trySlices.line = h('p', { class: 'caption line', 'aria-live': 'polite' });
   trySlices.riemann = null;
   trySlices.lebesgue = null;
@@ -9663,40 +9807,9 @@ function updateSlices() {
   }
   trySlices.n.set(SLICES_MAX - 1, n - 1, T.nLabel(n));
   trySlices.K.set(SLICES_MAX - 1, K - 1, T.kLabel(K));
-  trySlices.play.textContent = state.slices.playing ? T.pause : T.play;
-  trySlices.line.setAttribute('aria-live', state.slices.playing ? 'off' : 'polite');
+  trySlices.play.textContent = players.slices.playing() ? T.pause : T.play;
+  trySlices.line.setAttribute('aria-live', players.slices.playing() ? 'off' : 'polite');
   trySlices.line.textContent = T.values(r.sums, l.sums, reference);
-}
-
-function stopSlices() {
-  state.slices.playing = false;
-  clearTimeout(timers.slices);
-}
-
-function toggleSlices() {
-  const sl = state.slices;
-  if (sl.playing) {
-    stopSlices();
-    updateSlices();
-    return;
-  }
-  if (sl.n >= SLICES_MAX && sl.K >= SLICES_MAX) {
-    sl.n = 1;
-    sl.K = 1;
-  }
-  sl.playing = true;
-  updateSlices();
-  const tick = () => {
-    timers.slices = setTimeout(() => {
-      if (!sl.playing) return;
-      sl.n = Math.min(SLICES_MAX, sl.n + 1);
-      sl.K = Math.min(SLICES_MAX, sl.K + 1);
-      if (sl.n >= SLICES_MAX && sl.K >= SLICES_MAX) sl.playing = false;
-      updateSlices();
-      if (sl.playing) tick();
-    }, 380);
-  };
-  tick();
 }
 
 function updateCompare() {
@@ -9812,15 +9925,13 @@ function updateMc() {
   );
 }
 
-const tryMc = { fig: null, play: null, line: null, run: null };
-
 function tryMcBlock() {
   const T = text.tryMc;
   regions.tryMcChoice = h('div');
-  tryMc.play = h('button', { type: 'button', class: 'btn', 'data-control': 'mc-play', text: T.play, onclick: toggleMc });
+  tryMc.play = h('button', { type: 'button', class: 'btn', 'data-control': 'mc-play', text: T.play, onclick: players.mc.toggle });
   tryMc.line = h('p', { class: 'caption line', 'aria-live': 'polite' });
   tryMc.run = view.mcPath(state.target.seed, state.mc.key, state.mc.draw);
-  tryMc.fig = figure('tryMc/path', T.chartTitle(text.functionNames[state.mc.key]), hw.drawLineChart, view.mcPathChart(tryMc.run, state.mc.shown, text.fmt.decimal), { tip: view.tips.mcPath(tryMc.run, text.tips), items: view.legends.mcPath(text) });
+  tryMc.fig = figure('tryMc/path', T.chartTitle(text.functionNames[state.mc.key]), hw.drawLineChart, view.mcPathChart(tryMc.run, players.mc.index(), text.fmt.decimal), { tip: view.tips.mcPath(tryMc.run, text.tips), items: view.legends.mcPath(text) });
   return h(
     'div',
     { class: 'try' },
@@ -9839,50 +9950,20 @@ function tryMcBlock() {
   );
 }
 
-function stopMc() {
-  state.mc.playing = false;
-  clearTimeout(timers.mc);
-}
-
 /** A new run of the live example: another function, another draw or another seed. */
 function resetMc() {
-  stopMc();
-  state.mc.shown = 0;
   tryMc.run = view.mcPath(state.target.seed, state.mc.key, state.mc.draw);
-  updateTryMc();
+  players.mc.choose(null);
 }
 
 function updateTryMc() {
   const T = text.tryMc;
   const run = tryMc.run;
-  const shown = state.mc.shown;
+  const shown = players.mc.index();
   refresh(tryMc.fig, T.chartTitle(text.functionNames[state.mc.key]), view.mcPathChart(run, shown, text.fmt.decimal), view.tips.mcPath(run, text.tips));
-  tryMc.play.textContent = state.mc.playing ? T.pause : T.play;
-  tryMc.line.setAttribute('aria-live', state.mc.playing ? 'off' : 'polite');
+  tryMc.play.textContent = players.mc.playing() ? T.pause : T.play;
+  tryMc.line.setAttribute('aria-live', players.mc.playing() ? 'off' : 'polite');
   tryMc.line.textContent = T.status(shown > 0 ? run.path[shown - 1] : null, run.exact);
-}
-
-function toggleMc() {
-  const mc = state.mc;
-  const last = tryMc.run.path.length;
-  if (mc.playing) {
-    stopMc();
-    updateTryMc();
-    return;
-  }
-  if (mc.shown >= last) mc.shown = 0;
-  mc.playing = true;
-  updateTryMc();
-  const tick = () => {
-    timers.mc = setTimeout(() => {
-      if (!mc.playing) return;
-      mc.shown = Math.min(last, mc.shown + 1);
-      if (mc.shown >= last) mc.playing = false;
-      updateTryMc();
-      if (mc.playing) tick();
-    }, 160);
-  };
-  tick();
 }
 
 // --- 2.8 Dirichlet ---------------------------------------------------------------------------------------
@@ -10110,8 +10191,7 @@ function renderChrome() {
 
 function render() {
   text = HW5_TEXTS[state.lang];
-  stopSlices();
-  stopMc();
+  Object.values(players).forEach((player) => player.stop());
   controls.fields = {};
   renderChrome();
   const app = document.getElementById('app');
