@@ -122,7 +122,8 @@ export function areaState({ mu, sigma, z, rule, n, strategy }, decimal = '.') {
     sign,
     base,
     sum,
-    chart: { x0, x1, yMin: 0, yMax, curve: curveOf(f, x0, x1, 240), from: x0, to: x, pieces, xTicks: hw.niceTicks(x0, x1, 9), yTicks: hw.niceTicks(0, yMax, 4), decimal },
+    // the area as the rule gives it and as it is (`total`, `exact`): the guide of the chart speaks of them
+    chart: { x0, x1, yMin: 0, yMax, curve: curveOf(f, x0, x1, 240), from: x0, to: x, pieces, xTicks: hw.niceTicks(x0, x1, 9), yTicks: hw.niceTicks(0, yMax, 4), decimal, total: value, exact },
   };
 }
 
@@ -240,7 +241,7 @@ export function newtonRows(p = NEWTON_P) {
   return q.steps.map((s) => ({ ...s, error: Math.abs(s.z - q.z) }));
 }
 
-/** The chart of the Newton steps: the error after each step, on a logarithmic axis. */
+/** The chart of the Newton steps: the error after each step, on a logarithmic axis; `goal` is the value they reach. */
 export function newtonChart(rows, decimal = '.') {
   return {
     x: rows.map((r) => r.k),
@@ -250,6 +251,7 @@ export function newtonChart(rows, decimal = '.') {
     yTicks: [1e-16, 1e-12, 1e-8, 1e-4, 1],
     xTicks: rows.map((r) => r.k).filter((k) => k % 2 === 1),
     decimal,
+    goal: rows[rows.length - 1].z,
     series: [{ values: rows.map((r) => (r.error === 0 ? 1e-17 : clampLog(r.error))), colorIndex: 0 }],
   };
 }
@@ -313,7 +315,7 @@ export function alarmState(events, rate) {
   return { events, rate, perDay, target, k: t.k, steps: t.steps, heavyRate: hw.heavySf(t.k), heavyPerDay: events * hw.heavySf(t.k) };
 }
 
-/** The chart of the example: the two tails on a logarithmic axis, and the accepted rate as a dashed line. */
+/** The chart of the example: the two tails on a logarithmic axis, and the accepted rate as a dashed line; with the events a day, the threshold and what heavy tails make of it. */
 export function alarmChart(state, decimal = '.') {
   const ks = Array.from({ length: 81 }, (_, i) => i / 10);
   return {
@@ -324,6 +326,9 @@ export function alarmChart(state, decimal = '.') {
     yTicks: [1e-15, 1e-12, 1e-9, 1e-6, 1e-3, 1],
     xTicks: [0, 1, 2, 3, 4, 5, 6, 7, 8],
     decimal,
+    events: state.events,
+    threshold: state.k,
+    heavyPerDay: state.heavyPerDay,
     series: [
       { values: ks.map((k) => hw.tailDirect(k)), colorIndex: 0, dots: false },
       { values: ks.map((k) => hw.heavySf(k)), colorIndex: 1, dots: false },
@@ -381,7 +386,7 @@ export function inputBadge(params, I) {
 /** The window of the charts of section 1.8: the same for both samples, so that the two curves can be compared; a few extreme values of the heavy tails fall outside. */
 export const ECDF_WINDOW = Object.freeze([-5, 5]);
 
-/** The empirical distribution function of a sample against the numerical Phi, in ECDF_WINDOW. */
+/** The empirical distribution function of a sample against the numerical Phi, in ECDF_WINDOW; with how many values there are and their test. */
 export function ecdfChart(report, decimal = '.') {
   const [lo, hi] = ECDF_WINDOW;
   const points = report.ecdf.filter(([v]) => v >= lo && v <= hi);
@@ -389,6 +394,8 @@ export function ecdfChart(report, decimal = '.') {
   return {
     x,
     points,
+    count: report.n,
+    test: report.ks,
     yMin: 0,
     yMax: 1,
     yTicks: [0, 0.25, 0.5, 0.75, 1],
@@ -445,18 +452,20 @@ function rangeOf(spec) {
 /**
  * The picture of a function with Riemann's strips or Lebesgue's layers:
  * n strips with the value at `kind`, or K levels from the smallest value
- * to the largest (or the cap), with their level sets.
+ * to the largest (or the cap), with their level sets. `exact` is the true
+ * integral (referenceOf): the guide of the chart compares the sum of the
+ * picture (`total`) with it.
  */
-export function integralChart(spec, mode, { n = 10, K = 10, kind = 'midpoint' } = {}, decimal = '.') {
+export function integralChart(spec, mode, { n = 10, K = 10, kind = 'midpoint', exact = NaN } = {}, decimal = '.') {
   const [yMin, yMax] = rangeOf(spec);
   const cap = Number.isFinite(spec.cap) ? spec.cap : Infinity;
-  const base = { a: spec.a, b: spec.b, yMin, yMax, curve: curveOf(spec.f, spec.a, spec.b, 800, Math.max(Math.abs(yMin), Math.abs(yMax)) * 4), mode, kind, xTicks: hw.niceTicks(spec.a, spec.b, 6), yTicks: hw.niceTicks(yMin, yMax, 5), decimal };
+  const base = { a: spec.a, b: spec.b, yMin, yMax, curve: curveOf(spec.f, spec.a, spec.b, 800, Math.max(Math.abs(yMin), Math.abs(yMax)) * 4), mode, kind, xTicks: hw.niceTicks(spec.a, spec.b, 6), yTicks: hw.niceTicks(yMin, yMax, 5), decimal, exact };
   if (mode === 'riemann') {
     const r = hw.riemannSums(spec.f, spec.a, spec.b, n);
-    return { chart: { ...base, strips: r.strips, levels: [], sets: [] }, sums: r };
+    return { chart: { ...base, strips: r.strips, levels: [], sets: [], total: r[kind] }, sums: r };
   }
   const l = hw.lebesgueSums(spec.f, spec.a, spec.b, K, { cap, collect: true });
-  return { chart: { ...base, strips: [], levels: l.levels, sets: l.sets }, sums: l };
+  return { chart: { ...base, strips: [], levels: l.levels, sets: l.sets, total: l.midpoint, capped: l.capped }, sums: l };
 }
 
 /** The numbers of strips and levels of the tables of sections 2.3 and 2.4. */
@@ -542,6 +551,7 @@ export function compareChart(study, decimal = '.') {
     yTicks,
     xTicks: hw.COMPARE_N,
     decimal,
+    exact: study.reference,
     series: [
       { values: study.rows.map((r) => pick(r.errors.riemann)), colorIndex: 1 },
       { values: study.rows.map((r) => pick(r.errors.lebesgue)), colorIndex: 0 },
@@ -797,7 +807,7 @@ export function mcHistogram(s, key, decimal = '.') {
     const x = lo + ((hi - lo) * i) / 120;
     return [x, hw.normalDensity(x, m.exact, m.meanSe)];
   });
-  return { x0: lo, x1: hi, bars, curve, marker: m.exact, xTicks: hw.niceTicks(lo, hi, 6), decimal, outside };
+  return { x0: lo, x1: hi, bars, curve, marker: m.exact, xTicks: hw.niceTicks(lo, hi, 6), decimal, outside, perRun: s.params.points, runs: total };
 }
 
 /** The checkpoints of the live example: from 10 to 100000 points, about ten per decade. */
@@ -825,6 +835,7 @@ export function mcPathChart(run, shown, decimal = '.') {
   const yTicks = hw.niceTicks(lo - pad, hi + pad, 5);
   return {
     x: path.map((p) => p.k),
+    path,
     logX: true,
     yMin: Math.min(lo - pad, yTicks[0]),
     yMax: Math.max(hi + pad, yTicks[yTicks.length - 1]),

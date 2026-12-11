@@ -9,8 +9,9 @@
 // Un comando porta il suo nome in data-control: la guida di un grafico
 // (kitGuide.js) lo trova da li' e lo mostra anche nella sua scheda.
 import { controlName } from './kitControls.js';
-import { createFigure, createSourceStage, legend, partsOf, releaseFigures } from './kitDom.js';
+import { createFigure, createSourceStage, hideParts, legend, partsOf, releaseFigures } from './kitDom.js';
 import { el } from './kitEl.js';
+import { reveal as revealChart } from './kitReveal.js';
 
 // ---------------------------------------------------------------------------
 // I comandi
@@ -79,11 +80,12 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  * of the first drawings, `guides` the guides by the name of their chart,
  * lang() and palette() the language and the colours now. What a legend hides
  * is remembered by the name of its chart: keep(name) is that set. Returns
- *   figure(name, label, draw, data, options)   a chart (kitDom.js, createFigure)
+ *   figure(name, label, draw, data, options)   a chart (kitDom.js, createFigure); with `reveal`, milliseconds a point, its player draws it point by point
  *   source(name, { make, label, kind, items, attrs, zoom })   a canvas that draws itself, with its legend under it:
  *     make(canvas, { palette, hidden, requestDraw }) gives the source (kitSource.js). Returns { source, chart, stage, legend };
  *     the stage, when its region goes away, releases the source too
  *   shared(name, items, figures, onHide)   one legend for a group of charts: what it hides and lights, it does in all of them
+ *   tie(name, items, table)   the options { items, onHide } of a chart whose legend hides the parts of a table too: those it hides already, at once
  */
 export function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const kept = new Map();
@@ -94,7 +96,12 @@ export function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const common = (name) => ({ name, guide: guides[name] || null, lib, schedule, lang: lang(), palette: palette() });
   return {
     keep,
-    figure: (name, label, draw, data, options = {}) => createFigure({ ...common(name), label, draw, data, keep: keep(name), ...options }),
+    figure: (name, label, draw, data, options = {}) => createFigure({ ...common(name), label, draw, data, keep: keep(name), animation: options.reveal ? revealChart(data, options.reveal) : null, ...options }),
+    tie(name, items, table) {
+      const hide = (parts) => hideParts(table, parts);
+      hide(partsOf(items, keep(name)));
+      return { items, onHide: hide };
+    },
     source(name, { make, label, kind = '', items = null, attrs = EDITOR, zoom = OWN_GESTURES }) {
       const canvas = el('canvas', { class: kind ? `chart editor ${kind}` : 'chart editor', 'aria-label': label, ...attrs });
       const hidden = keep(name);
@@ -131,11 +138,13 @@ export function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
 // Il contenuto di una regione
 // ---------------------------------------------------------------------------
 
-/** A chart on the page with other data, words and label under the pointer. */
+/** A chart on the page with other data, words and label under the pointer; one that draws itself point by point does it with the new data. */
 export function refresh(figure, label, data, tip) {
+  const { reveal } = figure.kit.options;
   figure.kit.setData(data);
   figure.kit.setTip(tip);
   figure.kit.setLabel(label);
+  if (reveal) figure.kit.setAnimation(revealChart(data, reveal));
 }
 
 const isFigure = (node) => node.nodeType === Node.ELEMENT_NODE && node.matches('figure.kit-figure');

@@ -2,9 +2,11 @@
 // L'interfaccia del programma scaricabile, in JavaScript puro: niente React,
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
-// stessi calcoli (homework5.js). La build (build/homework-standalone.js) lo
-// unisce a view.js e texts.js in un unico app.js, uno script classico che si
-// apre anche da file:// con un doppio clic su index.html.
+// stessi calcoli (homework5.js); i pezzi di pagina e chi costruisce i grafici
+// sono quelli del kit (chartkit/kitPage.js). La build
+// (build/homework-standalone.js) lo unisce a view.js, guides.js e texts.js in
+// un unico app.js, uno script classico che si apre anche da file:// con un
+// doppio clic su index.html.
 //
 // Da file:// i worker non partono: le simulazioni girano qui, a fette di
 // pochi millisecondi, e la pagina resta reattiva mentre i numeri arrivano;
@@ -15,8 +17,10 @@
 // quello che si scrive nei campi puo' diventare markup.
 import * as hw from '../homework5.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW5_TEXTS, originalAssignment } from '../texts.js';
-import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { chartMaker, choices, fill, refresh, slider } from '../../chartkit/kitPage.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -89,26 +93,8 @@ const results = new Map();
 const computation = { shown: null, error: null, running: null };
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi di pagina e i grafici
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => list.filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -117,48 +103,15 @@ const pending = () => (computation.error ? h('p', { class: 'note', text: text.ui
 const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad' }, h('strong', { text: label }));
 const formulas = (content, label = null) => [label && subtitle(label), h('pre', { text: content })];
 
-// what the reader hid in the legends of the charts that are built again (a new result, another function)
-const kept = { efficiency: new Set(), compare: new Set(), methods: new Set(), ecdfNormal: new Set(), ecdfHeavy: new Set(), estimates: new Set() };
-
-const { partsOf, hideParts } = kit;
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework5.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom, on the pictures of the integrals too. tipOf(data) builds the
- * label from the same data the chart draws; onHide(parts) runs when the
- * reader hides or shows a part, for the table tied to the chart; `keep` is
- * the set of hidden items that outlives the chart. `reveal` (milliseconds
- * a point) draws a line chart point by point, as its x grows; `handles`
- * adds the lines to drag.
- */
-function figure(caption, draw, data, { wide = false, tip: given = null, tipOf = null, items = null, note = null, link = null, onHide = null, keep = null, reveal = 0, handles = null } = {}) {
-  const tip = given || (tipOf ? tipOf(data) : null);
-  const fig = kit.createFigure({ label: caption, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note, link, onHide, keep, wide, animation: reveal ? view.reveal(data, reveal) : null, handles });
-  fig.reveal = reveal;
-  return fig;
-}
-
-/** Redraws a chart in place, with new data and labels, without replacing its canvas (no flicker while it plays or a slider moves); the hidden parts and the zoom stay. */
-function refreshFigure(fig, caption, data, tip) {
-  fig.kit.setData(data);
-  fig.kit.setTip(tip);
-  fig.kit.setLabel(caption);
-  if (fig.reveal) fig.kit.setAnimation(view.reveal(data, fig.reveal));
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+// the charts of the program, each with its guide and with what its legend hides, remembered by its name ('section/figure', as on the page)
+const { figure, tie } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 /**
  * A table: column headers, then rows of cells, each { text | node, class?,
  * head?, title? } (head: a row header, th); `id` for a table tied to a chart
  * (view.LINKED_TABLES). `columns` gives the part of the chart each column
- * belongs to, and a row can have its own `part`: hideParts() hides them
- * with their curve.
+ * belongs to, and a row can have its own `part`: the legend of the chart
+ * the table is tied to (tie) hides them with their curve.
  */
 function table(className, headers, rows, id = null, columns = []) {
   return h(
@@ -202,34 +155,6 @@ function tests(group, s) {
   );
 }
 
-/** A choice among a few values: the pressed button is the active one. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => select(key) }));
-  const set = (key) => options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-  function select(key) {
-    set(key);
-    onChange(key);
-  }
-  const el = h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-  el.set = set;
-  return el;
-}
-
-/** A slider on indices; set() moves it when the state or the language change. */
-function slider(id, onChange) {
-  const label = h('label', { for: id });
-  const input = h('input', { id, type: 'range', min: 0, max: 0, step: 1, value: 0, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, label, input),
-    set(max, value, labelText) {
-      input.max = String(max);
-      input.value = String(value);
-      label.textContent = labelText;
-      input.setAttribute('aria-valuetext', labelText);
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // 0. La consegna
 // ---------------------------------------------------------------------------
@@ -267,35 +192,35 @@ function tryAreaBlock() {
   const T = text.tryArea;
   const F = text.fmt;
   const a = state.area;
-  tryArea.z = slider('hw5-area-z', (i) => {
+  const st = view.areaState(a, F.decimal);
+  tryArea.z = slider('hw5-area-z', T.zLabel(st.x, a.z), view.Z_STEPS, view.indexOfZ(a.z), (i) => {
     a.z = view.zOfIndex(i);
     updateArea();
   });
-  tryArea.n = slider('hw5-area-n', (i) => {
+  tryArea.n = slider('hw5-area-n', T.nLabel(st.n, a.rule), view.AREA.nMax - 1, a.n - 1, (i) => {
     a.n = i + 1;
     updateArea();
   });
-  const st = view.areaState(a, F.decimal);
-  tryArea.fig = figure(T.chartTitle(st, a.rule), hw.drawQuadrature, st.chart, { wide: true, tip: view.tips.area(st, text.tips), items: view.legends.area(text), handles: areaHandles(st) });
+  tryArea.fig = figure('tryArea/area', T.chartTitle(st, a.rule), hw.drawQuadrature, st.chart, { tip: view.tips.area(st, text.tips), items: view.legends.area(text), handles: areaHandles(st) });
   tryArea.line = h('p', { class: 'caption line', 'aria-live': 'polite' });
   return h(
     'div',
     { class: 'try' },
     title('hw5-try-area', 2, text.sections.tryArea),
     paras(T.intro),
-    choices(T.muLabel, view.AREA.mus.map((m) => [m, F.plain(m)]), a.mu, (v) => {
+    choices('area-mu', T.muLabel, view.AREA.mus.map((m) => [m, F.plain(m)]), a.mu, (v) => {
       a.mu = v;
       updateArea();
     }),
-    choices(T.sigmaLabel, view.AREA.sigmas.map((v) => [v, F.plain(v)]), a.sigma, (v) => {
+    choices('area-sigma', T.sigmaLabel, view.AREA.sigmas.map((v) => [v, F.plain(v)]), a.sigma, (v) => {
       a.sigma = v;
       updateArea();
     }),
-    choices(T.ruleLabel, hw.RULES.map((r) => [r, text.ruleNames[r]]), a.rule, (v) => {
+    choices('area-rule', T.ruleLabel, hw.RULES.map((r) => [r, text.ruleNames[r]]), a.rule, (v) => {
       a.rule = v;
       updateArea();
     }),
-    choices(T.strategyLabel, view.AREA.strategies.map((s) => [s, T.strategies[s]]), a.strategy, (v) => {
+    choices('area-strategy', T.strategyLabel, view.AREA.strategies.map((s) => [s, T.strategies[s]]), a.strategy, (v) => {
       a.strategy = v;
       updateArea();
     }),
@@ -323,7 +248,7 @@ function updateArea() {
   const st = view.areaState(a, text.fmt.decimal);
   tryArea.z.set(view.Z_STEPS, view.indexOfZ(a.z), T.zLabel(st.x, a.z));
   tryArea.n.set(view.AREA.nMax - 1, a.n - 1, T.nLabel(st.n, a.rule));
-  refreshFigure(tryArea.fig, T.chartTitle(st, a.rule), st.chart, view.tips.area(st, text.tips));
+  refresh(tryArea.fig, T.chartTitle(st, a.rule), st.chart, view.tips.area(st, text.tips));
   tryArea.fig.kit.setHandles(areaHandles(st));
   tryArea.line.textContent = T.result(st, a.rule);
 }
@@ -392,7 +317,7 @@ function convergenceBlock() {
     h(
       'div',
       { class: 'charts' },
-      figure(C.chartTitle(study.z), hw.drawLineChart, view.convergenceChart(study, F.decimal), { wide: true, reveal: 160, tip: view.tips.convergence(study, text.tips), link: view.links.convergence, items: view.legends.convergence(text), onHide: (parts) => hideParts(rules, parts) }),
+      figure('convergence/errors', C.chartTitle(study.z), hw.drawLineChart, view.convergenceChart(study, F.decimal), { reveal: 160, tip: view.tips.convergence(study, text.tips), link: view.links.convergence, ...tie('convergence/errors', view.legends.convergence(text), rules) }),
     ),
     subtitle(C.tableTitle),
     h('div', { class: 'scroll' }, rules),
@@ -443,7 +368,7 @@ function quantilesBlock() {
       steps.map((r) => ({ cells: [{ text: String(r.k), head: true }, { text: F.num(r.z, 15) }, { text: F.num(r.F, 15) }, { text: F.sig(r.dz, 4) }, { text: F.err(r.error) }] })),
       view.LINKED_TABLES.newton,
     ),
-    h('div', { class: 'charts' }, figure(Q.chartTitle, hw.drawLineChart, view.newtonChart(steps, F.decimal), { wide: true, reveal: 320, tip: view.tips.newton(steps, text.tips), link: view.links.newton })),
+    h('div', { class: 'charts' }, figure('quantiles/newton', Q.chartTitle, hw.drawLineChart, view.newtonChart(steps, F.decimal), { reveal: 320, tip: view.tips.newton(steps, text.tips), link: view.links.newton })),
     paras(Q.after(rows)),
   ];
 }
@@ -467,7 +392,7 @@ function tailsBlock() {
     paras(T.intro),
     subtitle(T.tableTitle),
     tails,
-    h('div', { class: 'charts' }, figure(T.chartTitle, hw.drawLineChart, view.tailChart(rows, F.decimal), { wide: true, reveal: 200, tip: view.tips.tails(rows, text.tips), link: view.links.tails, items: view.legends.tails(text), onHide: (parts) => hideParts(tails, parts) })),
+    h('div', { class: 'charts' }, figure('tails/errors', T.chartTitle, hw.drawLineChart, view.tailChart(rows, F.decimal), { reveal: 200, tip: view.tips.tails(rows, text.tips), link: view.links.tails, ...tie('tails/errors', view.legends.tails(text), tails) })),
     paras(T.after(view.tailFacts(rows))),
     paras(T.alarmIntro),
     subtitle(T.alarmTitle),
@@ -498,18 +423,18 @@ function tryAlarmBlock() {
   const F = text.fmt;
   const st = view.alarmState(state.alarm.events, state.alarm.rate);
   const data = view.alarmChart(st, F.decimal);
-  tryAlarm.fig = figure(T.chartTitle, hw.drawLineChart, data, { wide: true, tip: view.tips.alarm(st, data, text.tips), items: view.legends.alarm(text), handles: alarmHandles(st) });
+  tryAlarm.fig = figure('tryAlarm/tails', T.chartTitle, hw.drawLineChart, data, { tip: view.tips.alarm(st, data, text.tips), items: view.legends.alarm(text), handles: alarmHandles(st) });
   tryAlarm.line = h('p', { class: 'caption line', 'aria-live': 'polite', text: T.result(st) });
   return h(
     'div',
     { class: 'try' },
     title('hw5-try-alarm', 2, text.sections.tryAlarm),
     paras(T.intro),
-    choices(T.eventsLabel, view.ALARM_EVENTS.map((e) => [e, F.events(e)]), state.alarm.events, (v) => {
+    choices('alarm-events', T.eventsLabel, view.ALARM_EVENTS.map((e) => [e, F.events(e)]), state.alarm.events, (v) => {
       state.alarm.events = v;
       updateAlarm();
     }),
-    (tryAlarm.rate = choices(T.rateLabel, Object.keys(view.ALARM_RATES).map((r) => [r, T.rates[r]]), state.alarm.rate, (v) => {
+    (tryAlarm.rate = choices('alarm-rate', T.rateLabel, Object.keys(view.ALARM_RATES).map((r) => [r, T.rates[r]]), state.alarm.rate, (v) => {
       state.alarm.rate = v;
       updateAlarm();
     })),
@@ -522,7 +447,7 @@ function updateAlarm() {
   const T = text.tryAlarm;
   const st = view.alarmState(state.alarm.events, state.alarm.rate);
   const data = view.alarmChart(st, text.fmt.decimal);
-  refreshFigure(tryAlarm.fig, T.chartTitle, data, view.tips.alarm(st, data, text.tips));
+  refresh(tryAlarm.fig, T.chartTitle, data, view.tips.alarm(st, data, text.tips));
   tryAlarm.fig.kit.setHandles(alarmHandles(st));
   tryAlarm.rate.set(state.alarm.rate);
   tryAlarm.line.textContent = T.result(st);
@@ -658,8 +583,8 @@ function updateData() {
     h(
       'div',
       { class: 'charts' },
-      figure(D.normalTitle(s.normal.n), hw.drawLineChart, normal, { tip: view.tips.ecdf(normal, text.tips), items, keep: kept.ecdfNormal }),
-      figure(D.heavyTitle(s.heavy.n), hw.drawLineChart, heavy, { tip: view.tips.ecdf(heavy, text.tips), items, keep: kept.ecdfHeavy }),
+      figure('data/normal', D.normalTitle(s.normal.n), hw.drawLineChart, normal, { wide: false, tip: view.tips.ecdf(normal, text.tips), items }),
+      figure('data/heavy', D.heavyTitle(s.heavy.n), hw.drawLineChart, heavy, { wide: false, tip: view.tips.ecdf(heavy, text.tips), items }),
     ),
     tests('model', s),
     paras(D.after(s)),
@@ -726,7 +651,7 @@ function exercise1Section() {
     title('hw5-riemann', 1, S.riemann),
     paras(text.riemann.intro),
     formulas(text.formulas.riemann, text.riemann.formulasTitle),
-    choices(text.riemann.kindLabel, hw.RIEMANN_KINDS.map((k) => [k, text.riemann.kinds[k]]), state.riemannKind, (k) => {
+    choices('strip-height', text.riemann.kindLabel, hw.RIEMANN_KINDS.map((k) => [k, text.riemann.kinds[k]]), state.riemannKind, (k) => {
       state.riemannKind = k;
       updateRiemann();
     }),
@@ -820,12 +745,12 @@ function updateEfficiency() {
         [null, null, 'series:0', 'series:1'],
       )
     : null;
-  if (costs) hideParts(costs, partsOf(view.legends.cost(text), kept.efficiency));
+  const errors = study && view.efficiencyChart(study, F.decimal);
   fill(
     regions.efficiency,
-    !study
+    !errors
       ? pending()
-      : h('div', { class: 'charts' }, figure(E.chartTitle(text.functionNames[state.fnKey]), hw.drawLineChart, view.efficiencyChart(study, F.decimal), { wide: true, reveal: 200, tipOf: (data) => view.tips.cost(data, text.tips), items: view.legends.cost(text), keep: kept.efficiency, onHide: (parts) => costs && hideParts(costs, parts) })),
+      : h('div', { class: 'charts' }, figure('efficiency/cost', E.chartTitle(text.functionNames[state.fnKey]), hw.drawLineChart, errors, { reveal: 200, tip: view.tips.cost(errors, text.tips), ...tie('efficiency/cost', view.legends.cost(text), costs) })),
     rows && [
       subtitle(E.tableTitle),
       h('div', { class: 'scroll' }, costs),
@@ -840,6 +765,7 @@ function pathologicalBlock() {
   const P = text.pathological;
   const F = text.fmt;
   const study = view.pathological();
+  const threads = view.thomaeChart(F.decimal);
   return [
     paras(P.intro),
     table(
@@ -851,7 +777,7 @@ function pathologicalBlock() {
       }),
     ),
     h('p', { text: P.thomaeIntro }),
-    h('div', { class: 'charts' }, figure(P.chartTitle(view.thomaeUpper()), hw.drawHistogram, view.thomaeChart(F.decimal), { wide: true, tipOf: (data) => view.tips.thomae(data, text.tips), items: view.legends.thomae(text) })),
+    h('div', { class: 'charts' }, figure('pathological/threads', P.chartTitle(view.thomaeUpper()), hw.drawHistogram, threads, { tip: view.tips.thomae(threads, text.tips), items: view.legends.thomae(text) })),
     subtitle(P.tableTitle),
     h(
       'div',
@@ -878,6 +804,7 @@ function exercise2Section() {
   regions.infinity = h('div');
   regions.ours = h('div');
   regions.methods = h('div');
+  const bell = view.bellChart(F.decimal);
   return h(
     'section',
     { class: 'section' },
@@ -890,14 +817,14 @@ function exercise2Section() {
     title('hw5-area', 1, S.area),
     paras(text.area.intro),
     formulas(text.formulas.cdf),
-    h('div', { class: 'charts' }, figure(text.area.chartTitle, hw.drawQuadrature, view.bellChart(F.decimal), { wide: true, tipOf: (data) => view.tips.bell(data, text.tips), items: view.legends.bell(text) })),
+    h('div', { class: 'charts' }, figure('area/bell', text.area.chartTitle, hw.drawQuadrature, bell, { tip: view.tips.bell(bell, text.tips), items: view.legends.bell(text) })),
     tryAreaBlock(),
     title('hw5-rules', 1, S.rules),
     rulesBlock(),
     title('hw5-infinity', 1, S.infinity),
     paras(text.infinity.intro),
     formulas(text.formulas.strategies, text.infinity.formulasTitle),
-    choices(text.infinity.chooseLabel, hw.STRATEGY_RULES.map((r) => [r.rule, text.ruleNames[r.rule]]), state.infinityRule, (rule) => {
+    choices('infinity-rule', text.infinity.chooseLabel, hw.STRATEGY_RULES.map((r) => [r.rule, text.ruleNames[r.rule]]), state.infinityRule, (rule) => {
       state.infinityRule = rule;
       updateInfinity();
     }),
@@ -976,16 +903,17 @@ function seriesBlock() {
     null,
     [null, 'series:0', 'series:0', 'series:0', 'series:0', 'series:2', 'series:2'],
   );
-  series.fig = figure(S.chartTitle(series.z), hw.drawLineChart, view.seriesChart(series.z, F.decimal), { wide: true, reveal: 50, tipOf: (data) => view.tips.series(data, text.tips), items: view.legends.series(text), onHide: (parts) => hideParts(terms, parts) });
+  const errors = view.seriesChart(series.z, F.decimal);
+  series.fig = figure('series/errors', S.chartTitle(series.z), hw.drawLineChart, errors, { reveal: 50, tip: view.tips.series(errors, text.tips), ...tie('series/errors', view.legends.series(text), terms) });
   return [
     paras(S.intro),
     formulas(S.formulas),
     subtitle(S.tableTitle),
     h('div', { class: 'scroll' }, terms),
-    choices(S.chooseLabel, view.SERIES_CHOICES.map((v) => [v, F.plain(v)]), series.z, (z) => {
+    choices('series-z', S.chooseLabel, view.SERIES_CHOICES.map((v) => [v, F.plain(v)]), series.z, (z) => {
       series.z = z;
       const data = view.seriesChart(z, F.decimal);
-      refreshFigure(series.fig, S.chartTitle(z), data, view.tips.series(data, text.tips));
+      refresh(series.fig, S.chartTitle(z), data, view.tips.series(data, text.tips));
     }),
     h('div', { class: 'charts' }, series.fig),
     paras(S.after(rows)),
@@ -994,10 +922,10 @@ function seriesBlock() {
 
 function approximationsBlock() {
   const A = text.approximations;
-  const F = text.fmt;
+  const errors = view.approximationChart(text.fmt.decimal);
   return [
     paras(A.intro),
-    h('div', { class: 'charts' }, figure(A.chartTitle, hw.drawLineChart, view.approximationChart(F.decimal), { wide: true, tipOf: (data) => view.tips.approximation(data, text.tips), items: view.legends.approximation(text) })),
+    h('div', { class: 'charts' }, figure('approximations/errors', A.chartTitle, hw.drawLineChart, errors, { tip: view.tips.approximation(errors, text.tips), items: view.legends.approximation(text) })),
     paras(A.after(view.approximationFacts())),
   ];
 }
@@ -1045,13 +973,13 @@ function updateMethods() {
     [M.cols.method, M.cols.absolute, M.cols.relative, M.cols.exp, M.cols.terms, M.cols.time],
     rows.map((r) => ({ class: r.key === 'ours' ? 'ours' : null, part: `series:${hw.CDF_METHODS.indexOf(r.key)}`, cells: [{ text: text.methodNames[r.key], head: true }, { text: F.err(r.absolute) }, { text: M.relativeCell(r.relative) }, { text: F.int(r.exp) }, { text: r.terms ? F.int(r.terms) : '-' }, { text: M.timeCell(r.time) }] })),
   );
-  hideParts(methods, partsOf(view.legends.methods(text), kept.methods));
+  const errors = view.methodsChart(F.decimal);
   fill(
     regions.methods,
     subtitle(M.tableTitle),
     h('div', { class: 'scroll' }, methods),
     !s && pending(),
-    h('div', { class: 'charts' }, figure(M.chartTitle, hw.drawLineChart, view.methodsChart(F.decimal), { wide: true, tipOf: (data) => view.tips.methods(data, text.tips, text.methodNames), items: view.legends.methods(text), keep: kept.methods, onHide: (parts) => hideParts(methods, parts) })),
+    h('div', { class: 'charts' }, figure('methods/errors', M.chartTitle, hw.drawLineChart, errors, { tip: view.tips.methods(errors, text.tips, text.methodNames), ...tie('methods/errors', view.legends.methods(text), methods) })),
     paras(M.after(view.methodsFacts(s))),
   );
 }
@@ -1095,7 +1023,7 @@ function functionsBlock() {
         return { cells: [{ text: text.functionNames[key], head: true }, { text: `[${F.plain(d.a)}, ${F.plain(d.b)}]` }, { node: h('code', { text: d.formula }) }, { text: F.sig(d.exact, 12) }, { text: Fn.features[key] }] };
       }),
     ),
-    choices(Fn.chooseLabel, view.FUNCTION_KEYS.map((k) => [k, text.functionNames[k]]), state.fnKey, (k) => {
+    choices('function', Fn.chooseLabel, view.FUNCTION_KEYS.map((k) => [k, text.functionNames[k]]), state.fnKey, (k) => {
       state.fnKey = k;
       updateCustom();
       updateFunctionSections();
@@ -1209,12 +1137,12 @@ function updateRiemann() {
   const { spec, reference } = current();
   const kind = state.riemannKind;
   const name = text.functionNames[state.fnKey];
-  const chart = view.integralChart(spec, 'riemann', { n: 10, kind }, F.decimal);
+  const chart = view.integralChart(spec, 'riemann', { n: 10, kind, exact: reference.value }, F.decimal);
   const rows = view.riemannRows(spec);
   const keys = ['left', 'right', 'midpoint', 'lower', 'upper', 'gap'];
   fill(
     regions.riemann,
-    h('div', { class: 'charts' }, figure(R.chartTitle(name, 10, kind), hw.drawIntegral, chart.chart, { wide: true, tip: view.tips.strip(chart.chart, text.tips), items: view.legends.riemann(text) })),
+    h('div', { class: 'charts' }, figure('riemann/strips', R.chartTitle(name, 10, kind), hw.drawIntegral, chart.chart, { tip: view.tips.strip(chart.chart, text.tips), items: view.legends.riemann(text) })),
     subtitle(R.tableTitle(reference)),
     table('discussion sums', [R.cols.n, ...keys.map((k) => R.cols[k])], rows.map((r) => ({ cells: [{ text: String(r.n), head: true }, ...sumCells(r, keys, F)] }))),
     h('p', { class: 'note', text: R.note }),
@@ -1227,22 +1155,22 @@ function updateLebesgue() {
   const F = text.fmt;
   const { spec, reference } = current();
   const name = text.functionNames[state.fnKey];
-  const chart = view.integralChart(spec, 'lebesgue', { K: 10 }, F.decimal);
+  const chart = view.integralChart(spec, 'lebesgue', { K: 10, exact: reference.value }, F.decimal);
   const rows = view.lebesgueRows(spec);
   const keys = ['lower', 'upper', 'midpoint', 'gap'];
   const dist = view.distributionChart(spec, F.decimal);
   const rear = view.rearrangementChart(spec, F.decimal);
   fill(
     regions.lebesgue,
-    h('div', { class: 'charts' }, figure(L.chartTitle(name, 10), hw.drawIntegral, chart.chart, { wide: true, tip: view.tips.level(chart.chart, text.tips), items: view.legends.lebesgue(text) })),
+    h('div', { class: 'charts' }, figure('lebesgue/layers', L.chartTitle(name, 10), hw.drawIntegral, chart.chart, { tip: view.tips.level(chart.chart, text.tips), items: view.legends.lebesgue(text) })),
     subtitle(L.tableTitle(reference)),
     table('discussion sums', [L.cols.K, ...keys.map((k) => L.cols[k])], rows.map((r) => ({ cells: [{ text: String(r.K), head: true }, ...sumCells(r, keys, F)] }))),
     state.fnKey === 'unbounded' && h('p', { class: 'note', text: L.capNote(spec.cap, 2 - 1 / spec.cap) }),
     h(
       'div',
       { class: 'charts' },
-      figure(L.distributionTitle, hw.drawLineChart, dist, { tip: view.tips.distribution(dist, text.tips) }),
-      figure(L.rearrangementTitle, hw.drawLineChart, rear.chart, { tip: view.tips.rearrangement(rear.chart, text.tips), items: view.legends.rearrangement(text) }),
+      figure('lebesgue/measures', L.distributionTitle, hw.drawLineChart, dist, { wide: false, tip: view.tips.distribution(dist, text.tips) }),
+      figure('lebesgue/rearranged', L.rearrangementTitle, hw.drawLineChart, rear.chart, { wide: false, tip: view.tips.rearrangement(rear.chart, text.tips), items: view.legends.rearrangement(text) }),
     ),
     paras(L.after(rows, state.fnKey)),
   );
@@ -1253,17 +1181,17 @@ const trySlices = { riemann: null, lebesgue: null, n: null, K: null, play: null,
 function trySlicesBlock() {
   const T = text.trySlices;
   regions.slicesCharts = h('div', { class: 'charts' });
-  trySlices.n = slider('hw5-slices-n', (i) => {
+  trySlices.n = slider('hw5-slices-n', T.nLabel(state.slices.n), SLICES_MAX - 1, state.slices.n - 1, (i) => {
     stopSlices();
     state.slices.n = i + 1;
     updateSlices();
   });
-  trySlices.K = slider('hw5-slices-k', (i) => {
+  trySlices.K = slider('hw5-slices-k', T.kLabel(state.slices.K), SLICES_MAX - 1, state.slices.K - 1, (i) => {
     stopSlices();
     state.slices.K = i + 1;
     updateSlices();
   });
-  trySlices.play = h('button', { type: 'button', class: 'btn', text: T.play, onclick: toggleSlices });
+  trySlices.play = h('button', { type: 'button', class: 'btn', 'data-control': 'slices-play', text: T.play, onclick: toggleSlices });
   trySlices.line = h('p', { class: 'caption line', 'aria-live': 'polite' });
   trySlices.riemann = null;
   trySlices.lebesgue = null;
@@ -1283,17 +1211,15 @@ function updateSlices() {
   const F = text.fmt;
   const { spec, reference } = current();
   const { n, K } = state.slices;
-  const r = view.integralChart(spec, 'riemann', { n, kind: 'midpoint' }, F.decimal);
-  const l = view.integralChart(spec, 'lebesgue', { K }, F.decimal);
-  // the two figures are kept while only n and K change; a new function rebuilds them
-  if (!trySlices.riemann || trySlices.spec !== spec) {
-    trySlices.riemann = figure(T.riemannTitle(n), hw.drawIntegral, r.chart, { tip: view.tips.strip(r.chart, text.tips), items: view.legends.riemann(text) });
-    trySlices.lebesgue = figure(T.lebesgueTitle(K), hw.drawIntegral, l.chart, { tip: view.tips.level(l.chart, text.tips), items: view.legends.lebesgue(text) });
-    trySlices.spec = spec;
-    fill(regions.slicesCharts, trySlices.riemann, trySlices.lebesgue);
+  const r = view.integralChart(spec, 'riemann', { n, kind: 'midpoint', exact: reference.value }, F.decimal);
+  const l = view.integralChart(spec, 'lebesgue', { K, exact: reference.value }, F.decimal);
+  if (trySlices.riemann) {
+    refresh(trySlices.riemann, T.riemannTitle(n), r.chart, view.tips.strip(r.chart, text.tips));
+    refresh(trySlices.lebesgue, T.lebesgueTitle(K), l.chart, view.tips.level(l.chart, text.tips));
   } else {
-    refreshFigure(trySlices.riemann, T.riemannTitle(n), r.chart, view.tips.strip(r.chart, text.tips));
-    refreshFigure(trySlices.lebesgue, T.lebesgueTitle(K), l.chart, view.tips.level(l.chart, text.tips));
+    trySlices.riemann = figure('trySlices/strips', T.riemannTitle(n), hw.drawIntegral, r.chart, { wide: false, tip: view.tips.strip(r.chart, text.tips), items: view.legends.riemann(text) });
+    trySlices.lebesgue = figure('trySlices/layers', T.lebesgueTitle(K), hw.drawIntegral, l.chart, { wide: false, tip: view.tips.level(l.chart, text.tips), items: view.legends.lebesgue(text) });
+    fill(regions.slicesCharts, trySlices.riemann, trySlices.lebesgue);
   }
   trySlices.n.set(SLICES_MAX - 1, n - 1, T.nLabel(n));
   trySlices.K.set(SLICES_MAX - 1, K - 1, T.kLabel(K));
@@ -1359,7 +1285,6 @@ function updateCompare() {
         [null, 'series:0', 'series:1', 'series:2', 'series:3'],
       )
     : null;
-  if (compared) hideParts(compared, partsOf(view.legends.compare(text), kept.compare));
   fill(
     regions.compare,
     state.fnKey === hw.CUSTOM && h('p', { class: 'note', text: C.customPending }),
@@ -1369,14 +1294,11 @@ function updateCompare() {
         h(
           'div',
           { class: 'charts' },
-          figure(C.chartTitle(name), hw.drawLineChart, view.compareChart(study, F.decimal), {
-            wide: true,
+          figure('compare/errors', C.chartTitle(name), hw.drawLineChart, view.compareChart(study, F.decimal), {
             reveal: 380,
             tip: view.tips.compare(study, text.tips),
             link: view.links.compare,
-            items: view.legends.compare(text),
-            keep: kept.compare,
-            onHide: (parts) => hideParts(compared, parts),
+            ...tie('compare/errors', view.legends.compare(text), compared),
           }),
         ),
         subtitle(C.tableTitle),
@@ -1409,14 +1331,14 @@ function trafficBlock() {
   const duration = view.durationChart(F.decimal);
   return [
     paras(T.intro),
-    h('div', { class: 'charts' }, figure(T.chartTitle, hw.drawIntegral, chart, { wide: true, tip: view.tips.traffic(chart, text.tips), items: view.legends.traffic(text) })),
+    h('div', { class: 'charts' }, figure('traffic/day', T.chartTitle, hw.drawIntegral, chart, { tip: view.tips.traffic(chart, text.tips), items: view.legends.traffic(text) })),
     subtitle(T.tableTitle),
     table(
       'discussion traffic',
       [T.cols.y, T.cols.hours, T.cols.minutes, T.cols.when],
       report.rows.map((r) => ({ cells: [{ text: F.int(r.y), head: true }, { text: F.num(r.hours, 3) }, { text: F.num(r.hours * 60, 1) }, { text: r.intervals.map(([a, b]) => `${view.clock(a)}-${view.clock(b)}`).join(', ') }] })),
     ),
-    h('div', { class: 'charts' }, figure(T.durationTitle, hw.drawLineChart, duration, { wide: true, tip: view.tips.duration(duration, text.tips), items: view.legends.duration(text, duration) })),
+    h('div', { class: 'charts' }, figure('traffic/duration', T.durationTitle, hw.drawLineChart, duration, { tip: view.tips.duration(duration, text.tips), items: view.legends.duration(text, duration) })),
     paras(T.after(report)),
   ];
 }
@@ -1440,11 +1362,11 @@ function updateMc() {
       [M.cols.name, M.cols.exact, M.cols.mean, M.cols.sd, M.cols.se, M.cols.coverage],
       view.mcRows(s).map((r) => ({ cells: [{ text: text.functionNames[r.key], head: true }, { text: F.sig(r.exact, 8) }, { text: F.sig(r.mean, 8) }, { text: F.sig(r.sd, 4) }, { text: F.sig(r.meanSe, 4) }, { text: F.pct(r.coverage, 1), class: r.coverageTest.verdict === 'reject' ? 'over' : null }] })),
     ),
-    choices(M.chooseLabel, hw.FUNCTIONS.map((k) => [k, text.functionNames[k]]), state.histKey, (k) => {
+    choices('mc-function', M.chooseLabel, hw.FUNCTIONS.map((k) => [k, text.functionNames[k]]), state.histKey, (k) => {
       state.histKey = k;
       updateMc();
     }),
-    h('div', { class: 'charts' }, figure(M.histogramTitle(text.functionNames[state.histKey], s), hw.drawHistogram, hist, { wide: true, tip: view.tips.histogram(hist, text.tips), items: view.legends.estimates(text), keep: kept.estimates })),
+    h('div', { class: 'charts' }, figure('montecarlo/hist', M.histogramTitle(text.functionNames[state.histKey], s), hw.drawHistogram, hist, { tip: view.tips.histogram(hist, text.tips), items: view.legends.estimates(text) })),
     tests('coverage', s),
     paras(M.after(s)),
   );
@@ -1455,16 +1377,16 @@ const tryMc = { fig: null, play: null, line: null, run: null };
 function tryMcBlock() {
   const T = text.tryMc;
   regions.tryMcChoice = h('div');
-  tryMc.play = h('button', { type: 'button', class: 'btn', text: T.play, onclick: toggleMc });
+  tryMc.play = h('button', { type: 'button', class: 'btn', 'data-control': 'mc-play', text: T.play, onclick: toggleMc });
   tryMc.line = h('p', { class: 'caption line', 'aria-live': 'polite' });
   tryMc.run = view.mcPath(state.target.seed, state.mc.key, state.mc.draw);
-  tryMc.fig = figure(T.chartTitle(text.functionNames[state.mc.key]), hw.drawLineChart, view.mcPathChart(tryMc.run, state.mc.shown, text.fmt.decimal), { wide: true, tip: view.tips.mcPath(tryMc.run, text.tips), items: view.legends.mcPath(text) });
+  tryMc.fig = figure('tryMc/path', T.chartTitle(text.functionNames[state.mc.key]), hw.drawLineChart, view.mcPathChart(tryMc.run, state.mc.shown, text.fmt.decimal), { tip: view.tips.mcPath(tryMc.run, text.tips), items: view.legends.mcPath(text) });
   return h(
     'div',
     { class: 'try' },
     title('hw5-try-mc', 2, text.sections.tryMc),
     paras(T.intro),
-    choices(T.chooseLabel, hw.FUNCTIONS.map((k) => [k, text.functionNames[k]]), state.mc.key, (k) => {
+    choices('mc-path-function', T.chooseLabel, hw.FUNCTIONS.map((k) => [k, text.functionNames[k]]), state.mc.key, (k) => {
       state.mc.key = k;
       resetMc();
     }),
@@ -1494,7 +1416,7 @@ function updateTryMc() {
   const T = text.tryMc;
   const run = tryMc.run;
   const shown = state.mc.shown;
-  refreshFigure(tryMc.fig, T.chartTitle(text.functionNames[state.mc.key]), view.mcPathChart(run, shown, text.fmt.decimal), view.tips.mcPath(run, text.tips));
+  refresh(tryMc.fig, T.chartTitle(text.functionNames[state.mc.key]), view.mcPathChart(run, shown, text.fmt.decimal), view.tips.mcPath(run, text.tips));
   tryMc.play.textContent = state.mc.playing ? T.pause : T.play;
   tryMc.line.setAttribute('aria-live', state.mc.playing ? 'off' : 'polite');
   tryMc.line.textContent = T.status(shown > 0 ? run.path[shown - 1] : null, run.exact);

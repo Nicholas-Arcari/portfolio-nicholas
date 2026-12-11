@@ -101,6 +101,7 @@ export const HOMEWORK = [
     zip: 'homework5',
     anchors: ['hw5-conclusion'],
     charts: 24,
+    guides: true,
     players: 6,
     checks: 43,
     steps: [
@@ -109,6 +110,10 @@ export const HOMEWORK = [
       { type: 'wheel', title: 'la campana', section: 'hw5-area', chart: 0, tip: true },
       { type: 'wheel', title: 'le strisce di Riemann', section: 'hw5-riemann', chart: 0, tip: true },
       { type: 'wheel', title: 'gli strati di Lebesgue', section: 'hw5-lebesgue', chart: 0, tip: true },
+      { type: 'sketch', title: 'per quanto spazio la curva arriva a ogni altezza', section: 'hw5-lebesgue', chart: 1 },
+      { type: 'sketch', title: 'le altezze rimesse in ordine', section: 'hw5-lebesgue', chart: 2 },
+      { type: 'sketch', title: 'Simpson al crescere dei pezzi', section: 'hw5-convergence', chart: 0 },
+      { type: 'sketch', title: 'i passi di Newton', section: 'hw5-quantiles', chart: 0 },
     ],
   },
   {

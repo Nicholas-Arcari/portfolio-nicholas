@@ -19,6 +19,12 @@ export const TALLER = ['Più è alta, più sono.', 'The taller, the more there a
 export const HIGHEST_BAR = ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'];
 /** A logarithmic scale from the bottom up. */
 export const POWERS = ['Ogni riga della griglia vale 10 volte quella sotto.', 'Every line of the grid is worth 10 times the one below.'];
+/** The same, when a line may be worth more than 10 times the one below: it looks at the grid of the chart. */
+export const gridOf = (c) => {
+  const [low, next] = c.data.yTicks;
+  const times = c.F.int(next / low);
+  return [`Ogni riga della griglia vale ${times} volte quella sotto.`, `Every line of the grid is worth ${times} times the one below.`];
+};
 /** A time axis. */
 export const THE_TIME = ['il tempo che passa', 'time goes by'];
 

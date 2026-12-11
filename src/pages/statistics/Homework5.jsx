@@ -11,8 +11,9 @@
 // simulati; poi verifiche, test, contesto storico e conclusioni.
 //
 // Qui c'e' solo la pagina React. Le regole, gli integrali, i generatori, la
-// statistica e i grafici stanno in hw5/homework5.js, i testi in hw5/texts.js
-// e la logica di presentazione in hw5/view.js: sono gli stessi file da cui la
+// statistica e i grafici stanno in hw5/homework5.js, i testi in hw5/texts.js,
+// le guide dei grafici in hw5/guides.js (un grafico trova la sua dal nome) e
+// la logica di presentazione in hw5/view.js: sono gli stessi file da cui la
 // build ricava il programma scaricabile (build/homework-standalone.js), cosi'
 // la pagina e il download non possono raccontare due cose diverse.
 import React, { useEffect, useMemo, useState } from 'react';
@@ -21,6 +22,8 @@ import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { useHidden } from './legendState';
 import { ChartFigure } from './chartkit/ChartFigure';
+import { Choices, Slider } from './chartkit/PageControls';
+import { GUIDES } from './hw5/guides';
 import * as hw from './hw5/homework5';
 import * as view from './hw5/view';
 import { HW5_TEXTS, originalAssignment } from './hw5/texts';
@@ -75,28 +78,10 @@ const Formulas = ({ title = null, children }) => (
 
 // Un grafico interattivo (chartkit/ChartFigure.jsx): disegnato da homework5.js,
 // con l'etichetta sotto il puntatore, la legenda a pulsanti, la tabella
-// legata (link) e lo zoom su ogni grafico, anche sulle figure degli
-// integrali; `animation` e `handles` aggiungono il lettore e le linee da
-// trascinare.
+// legata (link), lo zoom su ogni grafico, anche sulle figure degli integrali,
+// e la sua guida, trovata dal nome ('sezione/grafico': hw5/guides.js);
+// `animation` e `handles` aggiungono il lettore e le linee da trascinare.
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
-
-// Una scelta fra pochi valori: il pulsante premuto e' quello attivo
-const Choices = ({ label, options, value, onChange }) => (
-  <div className="hw3-choices" role="group" aria-label={label}>
-    <span className="hw3-choices-label">{label}</span>
-    {options.map(([key, name]) => (
-      <button key={key} type="button" className="button alt" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>
-    ))}
-  </div>
-);
-
-// Un cursore su indici interi da 0 a max
-const Slider = ({ id, label, valueText, max, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <input id={id} type="range" min={0} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-valuetext={valueText} />
-  </div>
-);
 
 /**
  * Plays an index from its current value to `last`, one step every `delay`
@@ -222,7 +207,7 @@ const Area = React.memo(function Area({ text, palette }) {
       <Paras list={A.intro} />
       <Formulas>{text.formulas.cdf}</Formulas>
       <div className="hw1-charts">
-        <Figure title={A.chartTitle} draw={hw.drawQuadrature} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="area/bell" title={A.chartTitle} draw={hw.drawQuadrature} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
     </>
   );
@@ -248,16 +233,16 @@ const TryArea = ({ text, palette }) => {
     <div className="hw4-try">
       <Title id="hw5-try-area" level={2}>{text.sections.tryArea}</Title>
       <Paras list={T.intro} />
-      <Choices label={T.muLabel} options={view.AREA.mus.map((m) => [m, F.plain(m)])} value={mu} onChange={setMu} />
-      <Choices label={T.sigmaLabel} options={view.AREA.sigmas.map((v) => [v, F.plain(v)])} value={sigma} onChange={setSigma} />
-      <Choices label={T.ruleLabel} options={hw.RULES.map((r) => [r, text.ruleNames[r]])} value={rule} onChange={setRule} />
-      <Choices label={T.strategyLabel} options={view.AREA.strategies.map((s) => [s, T.strategies[s]])} value={strategy} onChange={setStrategy} />
+      <Choices name="area-mu" label={T.muLabel} options={view.AREA.mus.map((m) => [m, F.plain(m)])} value={mu} onChange={setMu} />
+      <Choices name="area-sigma" label={T.sigmaLabel} options={view.AREA.sigmas.map((v) => [v, F.plain(v)])} value={sigma} onChange={setSigma} />
+      <Choices name="area-rule" label={T.ruleLabel} options={hw.RULES.map((r) => [r, text.ruleNames[r]])} value={rule} onChange={setRule} />
+      <Choices name="area-strategy" label={T.strategyLabel} options={view.AREA.strategies.map((s) => [s, T.strategies[s]])} value={strategy} onChange={setStrategy} />
       <div className="hw3-slider-row">
-        <Slider id="hw5-area-z" label={T.zLabel(state.x, z)} valueText={T.zLabel(state.x, z)} max={view.Z_STEPS} value={zIndex} onChange={setZIndex} />
-        <Slider id="hw5-area-n" label={T.nLabel(state.n, rule)} valueText={T.nLabel(state.n, rule)} max={view.AREA.nMax - 1} value={n - 1} onChange={(v) => setN(v + 1)} />
+        <Slider id="hw5-area-z" label={T.zLabel(state.x, z)} max={view.Z_STEPS} value={zIndex} onChange={setZIndex} />
+        <Slider id="hw5-area-n" label={T.nLabel(state.n, rule)} max={view.AREA.nMax - 1} value={n - 1} onChange={(v) => setN(v + 1)} />
       </div>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle(state, rule)} draw={hw.drawQuadrature} data={state.chart} palette={palette} tip={tip} wide legend={legend} handles={handles} />
+        <Figure name="tryArea/area" title={T.chartTitle(state, rule)} draw={hw.drawQuadrature} data={state.chart} palette={palette} tip={tip} wide legend={legend} handles={handles} />
       </div>
       <p className="hw1-caption hw4-line" aria-live="polite">{T.result(state, rule)}</p>
     </div>
@@ -320,7 +305,7 @@ const MinusInfinity = React.memo(function MinusInfinity({ text }) {
     <>
       <Paras list={I.intro} />
       <Formulas title={I.formulasTitle}>{text.formulas.strategies}</Formulas>
-      <Choices label={I.chooseLabel} options={hw.STRATEGY_RULES.map((r) => [r.rule, text.ruleNames[r.rule]])} value={rule} onChange={setRule} />
+      <Choices name="infinity-rule" label={I.chooseLabel} options={hw.STRATEGY_RULES.map((r) => [r.rule, text.ruleNames[r.rule]])} value={rule} onChange={setRule} />
       <p className="hw1-table-title"><strong>{I.tableTitle(rule, n)}</strong></p>
       <table className="hw1-table hw1-discussion-table hw5-strategies">
         <thead>
@@ -357,7 +342,7 @@ const Convergence = React.memo(function Convergence({ text, palette }) {
     <>
       <Paras list={C.intro} />
       <div className="hw1-charts">
-        <Figure title={C.chartTitle(study.z)} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} link={view.links.convergence} wide legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
+        <Figure name="convergence/errors" title={C.chartTitle(study.z)} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} link={view.links.convergence} wide legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
       </div>
       <p className="hw1-table-title"><strong>{C.tableTitle}</strong></p>
       <div tabIndex={0} className="hw1-scroll">
@@ -455,7 +440,7 @@ const Quantiles = React.memo(function Quantiles({ text, palette }) {
         </table>
       </div>
       <div className="hw1-charts">
-        <Figure title={Q.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} link={view.links.newton} wide animation={animation} />
+        <Figure name="quantiles/newton" title={Q.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} link={view.links.newton} wide animation={animation} />
       </div>
       <Paras list={Q.after(rows)} />
     </>
@@ -507,7 +492,7 @@ const Tails = React.memo(function Tails({ text, palette }) {
         </table>
       </div>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} link={view.links.tails} wide legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
+        <Figure name="tails/errors" title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} link={view.links.tails} wide legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
       </div>
       <Paras list={T.after(facts)} />
       <Paras list={T.alarmIntro} />
@@ -548,10 +533,10 @@ const TryAlarm = ({ text, palette }) => {
     <div className="hw4-try">
       <Title id="hw5-try-alarm" level={2}>{text.sections.tryAlarm}</Title>
       <Paras list={T.intro} />
-      <Choices label={T.eventsLabel} options={view.ALARM_EVENTS.map((e) => [e, F.events(e)])} value={events} onChange={setEvents} />
-      <Choices label={T.rateLabel} options={Object.keys(view.ALARM_RATES).map((r) => [r, T.rates[r]])} value={rate} onChange={setRate} />
+      <Choices name="alarm-events" label={T.eventsLabel} options={view.ALARM_EVENTS.map((e) => [e, F.events(e)])} value={events} onChange={setEvents} />
+      <Choices name="alarm-rate" label={T.rateLabel} options={Object.keys(view.ALARM_RATES).map((r) => [r, T.rates[r]])} value={rate} onChange={setRate} />
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={view.legends.alarm(text)} handles={handles} />
+        <Figure name="tryAlarm/tails" title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={view.legends.alarm(text)} handles={handles} />
       </div>
       <p className="hw1-caption hw4-line" aria-live="polite">{T.result(state)}</p>
     </div>
@@ -604,8 +589,8 @@ const DataSection = ({ run, text, palette }) => {
       ) : (
         <>
           <div className="hw1-charts">
-            <Figure title={D.normalTitle(s.normal.n)} draw={hw.drawLineChart} data={normal} palette={palette} tip={normalTip} legend={legend} />
-            <Figure title={D.heavyTitle(s.heavy.n)} draw={hw.drawLineChart} data={heavy} palette={palette} tip={heavyTip} legend={legend} />
+            <Figure name="data/normal" title={D.normalTitle(s.normal.n)} draw={hw.drawLineChart} data={normal} palette={palette} tip={normalTip} legend={legend} />
+            <Figure name="data/heavy" title={D.heavyTitle(s.heavy.n)} draw={hw.drawLineChart} data={heavy} palette={palette} tip={heavyTip} legend={legend} />
           </div>
           <Tests group="model" s={s} text={text} />
           <Paras list={D.after(s)} />
@@ -725,7 +710,7 @@ const Functions = ({ fnKey, setFnKey, custom, setCustom, customRead, text }) => 
           })}
         </tbody>
       </table>
-      <Choices label={Fn.chooseLabel} options={view.FUNCTION_KEYS.map((k) => [k, text.functionNames[k]])} value={fnKey} onChange={setFnKey} />
+      <Choices name="function" label={Fn.chooseLabel} options={view.FUNCTION_KEYS.map((k) => [k, text.functionNames[k]])} value={fnKey} onChange={setFnKey} />
       {fnKey === hw.CUSTOM && (
         <div className="hw5-custom">
           <p className="hw1-table-title"><strong>{Fn.customTitle}</strong></p>
@@ -767,7 +752,7 @@ const RiemannSection = ({ spec, reference, fnKey, text, palette }) => {
   const F = text.fmt;
   const [kind, setKind] = useState('midpoint');
   const name = text.functionNames[fnKey];
-  const chart = useMemo(() => view.integralChart(spec, 'riemann', { n: 10, kind }, F.decimal), [spec, kind, F]);
+  const chart = useMemo(() => view.integralChart(spec, 'riemann', { n: 10, kind, exact: reference.value }, F.decimal), [spec, kind, reference, F]);
   const tip = useMemo(() => view.tips.strip(chart.chart, text.tips), [chart, text]);
   const rows = useMemo(() => view.riemannRows(spec), [spec]);
   const shown = useMemo(() => rows.map((r) => ({ ...r, format: (v, k) => (k === 'gap' ? F.err(v) : F.sig(v, 9)) })), [rows, F]);
@@ -776,9 +761,9 @@ const RiemannSection = ({ spec, reference, fnKey, text, palette }) => {
     <>
       <Paras list={R.intro} />
       <Formulas title={R.formulasTitle}>{text.formulas.riemann}</Formulas>
-      <Choices label={R.kindLabel} options={hw.RIEMANN_KINDS.map((k) => [k, R.kinds[k]])} value={kind} onChange={setKind} />
+      <Choices name="strip-height" label={R.kindLabel} options={hw.RIEMANN_KINDS.map((k) => [k, R.kinds[k]])} value={kind} onChange={setKind} />
       <div className="hw1-charts">
-        <Figure title={R.chartTitle(name, 10, kind)} draw={hw.drawIntegral} data={chart.chart} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="riemann/strips" title={R.chartTitle(name, 10, kind)} draw={hw.drawIntegral} data={chart.chart} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw1-table-title"><strong>{R.tableTitle(reference)}</strong></p>
       <SumsTable rows={shown} cols={R.cols} first="n" keys={['left', 'right', 'midpoint', 'lower', 'upper', 'gap']} className="hw5-riemann" />
@@ -792,7 +777,7 @@ const LebesgueSection = ({ spec, reference, fnKey, text, palette }) => {
   const L = text.lebesgue;
   const F = text.fmt;
   const name = text.functionNames[fnKey];
-  const chart = useMemo(() => view.integralChart(spec, 'lebesgue', { K: 10 }, F.decimal), [spec, F]);
+  const chart = useMemo(() => view.integralChart(spec, 'lebesgue', { K: 10, exact: reference.value }, F.decimal), [spec, reference, F]);
   const tip = useMemo(() => view.tips.level(chart.chart, text.tips), [chart, text]);
   const rows = useMemo(() => view.lebesgueRows(spec), [spec]);
   const shown = useMemo(() => rows.map((r) => ({ ...r, format: (v, k) => (k === 'gap' ? F.err(v) : F.sig(v, 9)) })), [rows, F]);
@@ -807,14 +792,14 @@ const LebesgueSection = ({ spec, reference, fnKey, text, palette }) => {
       <Paras list={L.intro} />
       <Formulas title={L.formulasTitle}>{text.formulas.lebesgue}</Formulas>
       <div className="hw1-charts">
-        <Figure title={L.chartTitle(name, 10)} draw={hw.drawIntegral} data={chart.chart} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="lebesgue/layers" title={L.chartTitle(name, 10)} draw={hw.drawIntegral} data={chart.chart} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw1-table-title"><strong>{L.tableTitle(reference)}</strong></p>
       <SumsTable rows={shown} cols={L.cols} first="K" keys={['lower', 'upper', 'midpoint', 'gap']} className="hw5-lebesgue" />
       {fnKey === 'unbounded' && <p className="hw1-note">{L.capNote(spec.cap, 2 - 1 / spec.cap)}</p>}
       <div className="hw1-charts">
-        <Figure title={L.distributionTitle} draw={hw.drawLineChart} data={dist} palette={palette} tip={distTip} />
-        <Figure title={L.rearrangementTitle} draw={hw.drawLineChart} data={rear.chart} palette={palette} tip={rearTip} legend={rearLegend} />
+        <Figure name="lebesgue/measures" title={L.distributionTitle} draw={hw.drawLineChart} data={dist} palette={palette} tip={distTip} />
+        <Figure name="lebesgue/rearranged" title={L.rearrangementTitle} draw={hw.drawLineChart} data={rear.chart} palette={palette} tip={rearTip} legend={rearLegend} />
       </div>
       <Paras list={L.after(rows, fnKey)} />
     </>
@@ -848,8 +833,8 @@ const TrySlices = ({ spec, reference, text, palette }) => {
     }
     setPlaying(!playing);
   };
-  const r = useMemo(() => view.integralChart(spec, 'riemann', { n, kind: 'midpoint' }, F.decimal), [spec, n, F]);
-  const l = useMemo(() => view.integralChart(spec, 'lebesgue', { K }, F.decimal), [spec, K, F]);
+  const r = useMemo(() => view.integralChart(spec, 'riemann', { n, kind: 'midpoint', exact: reference.value }, F.decimal), [spec, n, reference, F]);
+  const l = useMemo(() => view.integralChart(spec, 'lebesgue', { K, exact: reference.value }, F.decimal), [spec, K, reference, F]);
   const rTip = useMemo(() => view.tips.strip(r.chart, text.tips), [r, text]);
   const lTip = useMemo(() => view.tips.level(l.chart, text.tips), [l, text]);
   const rLegend = useMemo(() => view.legends.riemann(text), [text]);
@@ -859,13 +844,13 @@ const TrySlices = ({ spec, reference, text, palette }) => {
       <Title id="hw5-try-slices" level={2}>{text.sections.trySlices}</Title>
       <Paras list={T.intro} />
       <div className="hw3-slider-row">
-        <Slider id="hw5-slices-n" label={T.nLabel(n)} valueText={T.nLabel(n)} max={SLICES_MAX - 1} value={n - 1} onChange={(v) => { setPlaying(false); setN(v + 1); }} />
-        <Slider id="hw5-slices-k" label={T.kLabel(K)} valueText={T.kLabel(K)} max={SLICES_MAX - 1} value={K - 1} onChange={(v) => { setPlaying(false); setK(v + 1); }} />
-        <button type="button" className="button" onClick={toggle}>{playing ? T.pause : T.play}</button>
+        <Slider id="hw5-slices-n" label={T.nLabel(n)} max={SLICES_MAX - 1} value={n - 1} onChange={(v) => { setPlaying(false); setN(v + 1); }} />
+        <Slider id="hw5-slices-k" label={T.kLabel(K)} max={SLICES_MAX - 1} value={K - 1} onChange={(v) => { setPlaying(false); setK(v + 1); }} />
+        <button type="button" className="button" data-control="slices-play" onClick={toggle}>{playing ? T.pause : T.play}</button>
       </div>
       <div className="hw1-charts">
-        <Figure title={T.riemannTitle(n)} draw={hw.drawIntegral} data={r.chart} palette={palette} tip={rTip} legend={rLegend} />
-        <Figure title={T.lebesgueTitle(K)} draw={hw.drawIntegral} data={l.chart} palette={palette} tip={lTip} legend={lLegend} />
+        <Figure name="trySlices/strips" title={T.riemannTitle(n)} draw={hw.drawIntegral} data={r.chart} palette={palette} tip={rTip} legend={rLegend} />
+        <Figure name="trySlices/layers" title={T.lebesgueTitle(K)} draw={hw.drawIntegral} data={l.chart} palette={palette} tip={lTip} legend={lLegend} />
       </div>
       <p className="hw1-caption hw4-line" aria-live={playing ? 'off' : 'polite'}>{T.values(r.sums, l.sums, reference)}</p>
     </div>
@@ -898,6 +883,7 @@ const Compare = ({ s, job, fnKey, customStudy, text, palette }) => {
         <>
           <div className="hw1-charts">
             <Figure
+              name="compare/errors"
               title={C.chartTitle(name)}
               draw={hw.drawLineChart}
               data={data}
@@ -984,7 +970,7 @@ const Traffic = React.memo(function Traffic({ text, palette }) {
     <>
       <Paras list={T.intro} />
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawIntegral} data={chart} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="traffic/day" title={T.chartTitle} draw={hw.drawIntegral} data={chart} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw1-table-title"><strong>{T.tableTitle}</strong></p>
       <table className="hw1-table hw1-discussion-table hw5-traffic">
@@ -1003,7 +989,7 @@ const Traffic = React.memo(function Traffic({ text, palette }) {
         </tbody>
       </table>
       <div className="hw1-charts">
-        <Figure title={T.durationTitle} draw={hw.drawLineChart} data={duration} palette={palette} tip={durationTip} wide legend={durationLegend} />
+        <Figure name="traffic/duration" title={T.durationTitle} draw={hw.drawLineChart} data={duration} palette={palette} tip={durationTip} wide legend={durationLegend} />
       </div>
       <Paras list={T.after(report)} />
     </>
@@ -1052,9 +1038,9 @@ const MonteCarlo = ({ run, text, palette }) => {
               ))}
             </tbody>
           </table>
-          <Choices label={M.chooseLabel} options={hw.FUNCTIONS.map((k) => [k, text.functionNames[k]])} value={histKey} onChange={setHistKey} />
+          <Choices name="mc-function" label={M.chooseLabel} options={hw.FUNCTIONS.map((k) => [k, text.functionNames[k]])} value={histKey} onChange={setHistKey} />
           <div className="hw1-charts">
-            <Figure title={M.histogramTitle(text.functionNames[histKey], s)} draw={hw.drawHistogram} data={hist} palette={palette} tip={tip} wide legend={view.legends.estimates(text)} />
+            <Figure name="montecarlo/hist" title={M.histogramTitle(text.functionNames[histKey], s)} draw={hw.drawHistogram} data={hist} palette={palette} tip={tip} wide legend={view.legends.estimates(text)} />
           </div>
           <Tests group="coverage" s={s} text={text} />
           <Paras list={M.after(s)} />
@@ -1082,15 +1068,15 @@ const TryMc = ({ seed, text, palette }) => {
     <div className="hw4-try">
       <Title id="hw5-try-mc" level={2}>{text.sections.tryMc}</Title>
       <Paras list={T.intro} />
-      <Choices label={T.chooseLabel} options={hw.FUNCTIONS.map((k) => [k, text.functionNames[k]])} value={key} onChange={(k) => restart(() => setKey(k))} />
+      <Choices name="mc-path-function" label={T.chooseLabel} options={hw.FUNCTIONS.map((k) => [k, text.functionNames[k]])} value={key} onChange={(k) => restart(() => setKey(k))} />
       <div className="hw3-slider-row">
         <span className="hw1-buttons">
-          <button type="button" className="button" onClick={toggle}>{playing ? T.pause : T.play}</button>
+          <button type="button" className="button" data-control="mc-play" onClick={toggle}>{playing ? T.pause : T.play}</button>
           <button type="button" className="button alt" onClick={() => restart(() => setDraw((v) => v + 1))}>{T.again}</button>
         </span>
       </div>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle(text.functionNames[key])} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={view.legends.mcPath(text)} />
+        <Figure name="tryMc/path" title={T.chartTitle(text.functionNames[key])} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={view.legends.mcPath(text)} />
       </div>
       <p className="hw1-caption hw4-line" aria-live={playing ? 'off' : 'polite'}>{T.status(shown > 0 ? run.path[shown - 1] : null, run.exact)}</p>
     </div>
@@ -1159,7 +1145,7 @@ const Efficiency = ({ s, job, spec, fnKey, customStudy, text, palette }) => {
         <Pending text={text} result={job} />
       ) : (
         <div className="hw1-charts">
-          <Figure title={E.chartTitle(text.functionNames[fnKey])} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
+          <Figure name="efficiency/cost" title={E.chartTitle(text.functionNames[fnKey])} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
         </div>
       )}
       {rows && (
@@ -1226,7 +1212,7 @@ const Pathological = React.memo(function Pathological({ text, palette }) {
       </table>
       <p>{P.thomaeIntro}</p>
       <div className="hw1-charts">
-        <Figure title={P.chartTitle(upper)} draw={hw.drawHistogram} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="pathological/threads" title={P.chartTitle(upper)} draw={hw.drawHistogram} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw1-table-title"><strong>{P.tableTitle}</strong></p>
       <div tabIndex={0} className="hw1-scroll">
@@ -1355,9 +1341,9 @@ const Series = React.memo(function Series({ text, palette }) {
           </tbody>
         </table>
       </div>
-      <Choices label={S.chooseLabel} options={view.SERIES_CHOICES.map((v) => [v, F.plain(v)])} value={z} onChange={setZ} />
+      <Choices name="series-z" label={S.chooseLabel} options={view.SERIES_CHOICES.map((v) => [v, F.plain(v)])} value={z} onChange={setZ} />
       <div className="hw1-charts">
-        <Figure title={S.chartTitle(z)} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
+        <Figure name="series/errors" title={S.chartTitle(z)} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} animation={animation} />
       </div>
       <Paras list={S.after(rows)} />
     </>
@@ -1374,7 +1360,7 @@ const Approximations = React.memo(function Approximations({ text, palette }) {
     <>
       <Paras list={A.intro} />
       <div className="hw1-charts">
-        <Figure title={A.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={view.legends.approximation(text)} />
+        <Figure name="approximations/errors" title={A.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={view.legends.approximation(text)} />
       </div>
       <Paras list={A.after(facts)} />
     </>
@@ -1464,7 +1450,7 @@ const Methods = ({ s, job, text, palette }) => {
       </div>
       {!s && <Pending text={text} result={job} />}
       <div className="hw1-charts">
-        <Figure title={M.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} />
+        <Figure name="methods/errors" title={M.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} />
       </div>
       <Paras list={M.after(facts)} />
     </>
@@ -1618,7 +1604,7 @@ const Homework5 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-5" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-5" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* ESERCIZIO 1: Riemann e Lebesgue */}
