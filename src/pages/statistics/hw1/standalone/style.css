@@ -523,7 +523,7 @@ canvas.anim {
   margin: 0 0 1rem;
 }
 
-/* i valori della barra o della cella sotto il puntatore (attachChartTooltip) */
+/* i valori della barra o della cella sotto il puntatore (attachPointerLabel, shared/canvas.js) */
 canvas.has-tip {
   cursor: crosshair;
 }

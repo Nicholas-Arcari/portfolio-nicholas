@@ -471,7 +471,7 @@ export function testSummary(s) {
 
 /**
  * What the label over each chart says for the bar or the point under the
- * pointer (hw.attachChartTooltip), from the same data the chart draws. P
+ * pointer (attachPointerLabel), from the same data the chart draws. P
  * is the `tips` part of the texts.
  */
 // ---------------------------------------------------------------------------
@@ -543,7 +543,7 @@ export const LINKED_TABLES = Object.freeze({ candidates: 'hw2a-candidates-table'
 const tableById = (id) => () => document.getElementById(id);
 
 /**
- * The links of hw.attachChartTooltip, { table, row, point }: the bar or
+ * The links of the charts (chartkit/kitChart.js), { table, row, point }: the bar or
  * the point under the pointer marks its row of the table, and a row under
  * the pointer outlines its bar or point.
  */

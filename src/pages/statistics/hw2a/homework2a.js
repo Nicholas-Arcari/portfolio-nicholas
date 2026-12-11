@@ -28,6 +28,8 @@
  * protect anything.
  */
 import { CHAPTERS, CORPUS_SHA256 } from './corpus.js';
+import { attachPointerLabel as pointerLabel, chartNumber, setupCanvas } from '../shared/canvas.js';
+import { BARS } from '../shared/barCharts.js';
 
 // ---------------------------------------------------------------------------
 // 0. Input validation and bytes
@@ -1913,26 +1915,6 @@ export const DEFAULT_PALETTE = {
   series: ['#5c6bc0', '#d52349', '#2e7d6b', '#f0a500', '#8e24aa', '#00838f', '#777777'],
 };
 
-/**
- * Sizes a canvas for drawing at the device's pixel density. `knownWidth`,
- * when given (for example by a ResizeObserver), avoids reading clientWidth,
- * which right after another canvas has been resized would force the browser
- * to lay out the whole page again.
- */
-function setupCanvas(canvas, aspect, knownWidth = 0) {
-  const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-  const width = knownWidth > 0 ? knownWidth : canvas.clientWidth || 480;
-  const height = Math.round(width * aspect);
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-  canvas.style.height = `${height}px`;
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, width, height };
-}
-
-const chartNumber = (text, decimal) => (decimal === '.' ? text : text.replace('.', decimal));
-
 /** About `count` round values covering [lo, hi], for the ticks of an axis in a zoomed view. */
 function niceTicks(lo, hi, count = 5) {
   if (!(hi > lo)) return [lo];
@@ -1961,117 +1943,12 @@ export function axisTicks(lo, hi, log = false) {
   for (let k = first; k <= last; k++) for (const f of [1, 2, 5]) if (inside(f * 10 ** k)) steps.push(Number((f * 10 ** k).toPrecision(12)));
   return steps.length >= 2 ? steps : niceTicks(lo, hi, 4);
 }
-const BAR_ASPECT = 0.42;
-const BAR_MARGIN = { left: 34, right: 8, top: 10, bottom: 22 };
+
 const LINE_ASPECT = 0.56;
 const LINE_MARGIN = { left: 40, right: 12, top: 10, bottom: 24 };
 
-/**
- * Where the bars of drawBarChart lie on a canvas of this width: the plot
- * area and its pixel columns, each showing perColumn bars (more than one
- * when there are more bars than pixels).
- */
-function barLayout(bars, width) {
-  const height = Math.round(width * BAR_ASPECT);
-  const w = width - BAR_MARGIN.left - BAR_MARGIN.right;
-  const h = height - BAR_MARGIN.top - BAR_MARGIN.bottom;
-  const columns = Math.min(bars, Math.max(1, Math.floor(w)));
-  return { margin: BAR_MARGIN, w, h, height, columns, perColumn: bars / columns, colW: w / columns };
-}
-
-/** The bars a chart shows: all of them, or the whole bars of a zoomed view (xMin and xMax in bars, counted from 0). */
-function barRange(data) {
-  const n = data.values.length;
-  if (data.xMin === undefined || data.xMin === null) return { first: 0, last: n };
-  const first = Math.max(0, Math.min(n - 1, Math.floor(data.xMin + 1e-9)));
-  const last = Math.max(first + 1, Math.min(n, Math.ceil(data.xMax - 1e-9)));
-  return { first, last };
-}
-
-/** The top of the bars' axis: `max`, or 10% above the tallest bar or reference. */
-function barTop({ values, expected = null, max = null }) {
-  const refs = expected === null ? [] : Array.isArray(expected) ? expected : values.map(() => expected);
-  return max ?? Math.max(1e-9, ...values, ...refs) * 1.1;
-}
-
-/** Which of the bars on screen have their label under them: the first, the middle and the last one or, with `all`, as many as fit without touching, one every so many. */
-function labelsUnder(ctx, texts, barW, all) {
-  const last = texts.length - 1;
-  if (!all) return [...new Set([0, Math.floor(last / 2), last])];
-  const widths = texts.map((text) => ctx.measureText(text).width);
-  const touch = (step) => widths.some((w, i) => i % step === 0 && i + step <= last && (w + widths[i + step]) / 2 + 2 > step * barW);
-  let step = 1;
-  while (touch(step)) step++;
-  return texts.map((_, i) => i).filter((i) => i % step === 0);
-}
-
-/**
- * Bar chart of `values` with an optional dashed reference (`expected`, one
- * value per bar or a single number), labels under the first, the middle
- * and the last bar (or, with `allLabels`, under every bar, or under one
- * every few where they would touch), and the bars of `highlight` in another
- * colour. With more bars than pixels each pixel column shows the largest of
- * its bars, so that no value disappears.
- */
-export function drawBarChart(canvas, { values, expected = null, labels = null, allLabels = false, highlight = [], max = null, xMin = null, xMax = null, yMin = 0, hidden = [], decimal = '.', width: knownWidth = 0 }, palette = DEFAULT_PALETTE) {
-  const pal = { ...DEFAULT_PALETTE, ...palette };
-  const { ctx, width, height } = setupCanvas(canvas, BAR_ASPECT, knownWidth);
-  // a zoomed view shows the whole bars from `first` to `last` and the heights from yMin to `top`
-  const { first, last } = barRange({ values, xMin, xMax });
-  const count = last - first;
-  const { margin, w, h, columns, perColumn, colW } = barLayout(count, width);
-  const refs = expected === null ? [] : Array.isArray(expected) ? expected : values.map(() => expected);
-  const top = barTop({ values, expected, max });
-  const span = top - yMin;
-  ctx.fillStyle = pal.background;
-  ctx.fillRect(0, 0, width, height);
-  ctx.strokeStyle = pal.grid;
-  ctx.strokeRect(margin.left, margin.top, w, h);
-  const gap = columns === count ? colW * 0.12 : 0;
-  for (let c = 0; c < columns; c++) {
-    const from = first + Math.floor(c * perColumn);
-    const to = Math.max(first + Math.floor((c + 1) * perColumn), from + 1);
-    let v = 0;
-    let marked = false;
-    for (let i = from; i < to; i++) {
-      v = Math.max(v, values[i] ?? 0);
-      if (highlight.includes(i)) marked = true;
-    }
-    const bh = Math.min(h, Math.max(0, ((v - yMin) / span) * h));
-    // the legend can hide the bars and the highlighted ones apart; a highlight hidden leaves an ordinary bar
-    const asHighlight = marked && !hidden.includes('highlight');
-    if (!asHighlight && hidden.includes('bars')) continue;
-    ctx.fillStyle = asHighlight ? pal.highlight : pal.bars;
-    ctx.fillRect(margin.left + c * colW + gap, margin.top + h - bh, Math.max(0.6, colW - 2 * gap), bh);
-  }
-  if (refs.length && !hidden.includes('expected')) {
-    ctx.strokeStyle = pal.reference;
-    ctx.setLineDash([5, 4]);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    for (let c = 0; c < columns; c++) {
-      const ref = refs[first + Math.floor(c * perColumn)] ?? 0;
-      // a reference outside the heights of a zoomed view is left out
-      if (ref < yMin || ref > top) continue;
-      const y = margin.top + h - ((ref - yMin) / span) * h;
-      ctx.moveTo(margin.left + c * colW, y);
-      ctx.lineTo(margin.left + (c + 1) * colW, y);
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-  ctx.fillStyle = pal.text;
-  ctx.font = '11px sans-serif';
-  ctx.textAlign = 'right';
-  const fmt = (v) => chartNumber(top <= 1.5 ? v.toFixed(2) : String(Math.round(v)), decimal);
-  ctx.fillText(fmt(top), margin.left - 4, margin.top + 9);
-  ctx.fillText(fmt(yMin), margin.left - 4, margin.top + h);
-  if (labels) {
-    ctx.textAlign = 'center';
-    const barW = w / count;
-    for (const i of labelsUnder(ctx, labels.slice(first, last), barW, allLabels)) ctx.fillText(labels[first + i], margin.left + (i + 0.5) * barW, margin.top + h + 15);
-  }
-}
+/** Bars, with the expected heights dashed and some of them in another colour (shared/barCharts.js, which says what the data may hold). */
+export const drawBarChart = (canvas, data, palette = DEFAULT_PALETTE) => BARS.draw(canvas, data, { ...DEFAULT_PALETTE, ...palette });
 
 /** Where the plot of drawLineChart lies on a canvas of this width, and the pixel of every x value. */
 function lineLayout(data, width) {
@@ -2166,22 +2043,13 @@ export function drawLineChart(canvas, { x, series, logX = false, xMin = null, xM
   if (zoomed) ctx.restore();
 }
 
-/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
-export const chartFamilies = new Map([[drawBarChart, 'bars'], [drawLineChart, 'lines']]);
+// the point `index` of the lines, if it is in the plot (a zoomed view leaves some outside)
+const pointAt = ({ margin, w, h, xs }, index) => (index >= 0 && index < xs.length && xs[index] >= margin.left - 1 && xs[index] <= margin.left + w + 1 ? { kind: 'point', index, rect: { x: xs[index] - 3, y: margin.top, width: 6, height: h } } : null);
 
-/** The height that a chart function gives a canvas of this width, to reserve the space before drawing. */
-export function chartHeight(draw, data, width) {
-  return draw === drawLineChart ? lineLayout(data, width).height : barLayout(data.values.length, width).height;
-}
-
-/**
- * Where the plot of a chart lies on a canvas of this width, and the values
- * it shows, for the interactive charts (chartkit): { plot: { x, y, w, h }
- * in CSS pixels, x: { min, max, log } (for bars, the bars counted from 0,
- * whole ones in a zoomed view), y: { min, max, log }, zoom: 'xy' }.
- */
-export function chartFrame(draw, data, width) {
-  if (draw === drawLineChart) {
+/** The lines as a kind of drawing, with the functions of those of shared/barCharts.js. */
+const LINES = Object.freeze({
+  height: (data, width) => lineLayout(data, width).height,
+  frame(data, width) {
     const L = lineLayout(data, width);
     return {
       plot: { x: L.margin.left, y: L.margin.top, w: L.w, h: L.h },
@@ -2189,304 +2057,41 @@ export function chartFrame(draw, data, width) {
       y: { min: data.yMin ?? 0, max: data.yMax ?? 1, log: false },
       zoom: 'xy',
     };
-  }
-  const { first, last } = barRange(data);
-  const L = barLayout(last - first, width);
-  return { plot: { x: L.margin.left, y: L.margin.top, w: L.w, h: L.h }, x: { min: first, max: last, log: false }, y: { min: data.yMin || 0, max: barTop(data), log: false }, zoom: 'xy' };
-}
-
-/**
- * The same data drawn in another view, { x: [lo, hi] or null, y: [lo, hi]
- * or null } in the units of the axes: the range (and for lines the ticks)
- * of every axis given, the rest unchanged.
- */
-export function withView(draw, data, view) {
-  if (!view || (!view.x && !view.y)) return data;
-  if (draw === drawLineChart) {
+  },
+  view(data, { x, y }) {
     const out = { ...data, zoomed: true };
-    if (view.x) Object.assign(out, { xMin: view.x[0], xMax: view.x[1], xTicks: axisTicks(view.x[0], view.x[1], data.logX) });
-    if (view.y) Object.assign(out, { yMin: view.y[0], yMax: view.y[1], yTicks: axisTicks(view.y[0], view.y[1]) });
+    if (x) Object.assign(out, { xMin: x[0], xMax: x[1], xTicks: axisTicks(x[0], x[1], data.logX) });
+    if (y) Object.assign(out, { yMin: y[0], yMax: y[1], yTicks: axisTicks(y[0], y[1]) });
     return out;
-  }
-  const out = { ...data };
-  if (view.x) Object.assign(out, { xMin: view.x[0], xMax: view.x[1] });
-  if (view.y) Object.assign(out, { yMin: view.y[0], max: view.y[1] });
-  return out;
-}
-
-/**
- * The bar or the x value under the point (x, y) of a chart drawn at this
- * width, in CSS pixels from its top left corner; null outside the plot.
- * For bars, the values [from, to) of the pixel column (more than one when
- * there are more bars than pixels); for lines, the index of the nearest x.
- * `rect` is the rectangle to outline.
- */
-export function chartHitTest(draw, data, width, x, y) {
-  if (draw === drawLineChart) {
-    const { margin, h, w, xs } = lineLayout(data, width);
+  },
+  hit(data, width, x, y) {
+    const L = lineLayout(data, width);
+    const { margin, w, h, xs } = L;
     if (x < margin.left - 6 || x > margin.left + w + 6 || y < margin.top || y > margin.top + h) return null;
-    // the nearest point among those in the plot (a zoomed view leaves some outside)
-    let index = -1;
-    xs.forEach((X, i) => {
-      if (X < margin.left - 1 || X > margin.left + w + 1) return;
-      if (index < 0 || Math.abs(X - x) < Math.abs(xs[index] - x)) index = i;
-    });
-    if (index < 0) return null;
-    return { kind: 'point', index, rect: { x: xs[index] - 3, y: margin.top, width: 6, height: h } };
-  }
-  const { first, last } = barRange(data);
-  const { margin, w, h, columns, perColumn, colW } = barLayout(last - first, width);
-  if (x < margin.left || x >= margin.left + w || y < margin.top || y > margin.top + h) return null;
-  const column = Math.min(columns - 1, Math.floor((x - margin.left) / colW));
-  const from = first + Math.floor(column * perColumn);
-  const to = Math.max(first + Math.floor((column + 1) * perColumn), from + 1);
-  // a bar hidden from the legend is not under the pointer
-  const off = data.hidden || [];
-  const marked = (data.highlight || []).some((i) => i >= from && i < to);
-  if (off.includes('bars') && !(marked && !off.includes('highlight'))) return null;
-  return { kind: 'bar', from, to, rect: { x: margin.left + column * colW, y: margin.top, width: colW, height: h } };
-}
+    const near = xs.map((X, i) => pointAt(L, i) && { i, away: Math.abs(X - x) }).filter(Boolean);
+    return near.length ? pointAt(L, near.reduce((best, p) => (p.away < best.away ? p : best)).i) : null;
+  },
+  at: (data, width, index) => pointAt(lineLayout(data, width), index),
+});
 
-/**
- * The reverse of chartHitTest: what the pointer would hit on the bar or
- * the point `index`; null if the chart has no such bar or point. A row of
- * a table uses it to outline its bar or point.
- */
-export function chartHitAt(draw, data, width, index) {
-  if (draw === drawLineChart) {
-    const { margin, w, h, xs } = lineLayout(data, width);
-    if (!(index >= 0 && index < xs.length) || xs[index] < margin.left - 1 || xs[index] > margin.left + w + 1) return null;
-    return { kind: 'point', index, rect: { x: xs[index] - 3, y: margin.top, width: 6, height: h } };
-  }
-  // a bar outside the view (zoomed) has nothing to outline
-  const { first, last } = barRange(data);
-  if (!(index >= first && index < last)) return null;
-  const { margin, h, columns, perColumn, colW } = barLayout(last - first, width);
-  // the pixel column of the bar: the last one that starts at or before it
-  const k = index - first;
-  let column = Math.min(columns - 1, Math.floor(k / perColumn));
-  while (column + 1 < columns && Math.floor((column + 1) * perColumn) <= k) column += 1;
-  const from = first + Math.floor(column * perColumn);
-  const to = Math.max(first + Math.floor((column + 1) * perColumn), from + 1);
-  return { kind: 'bar', from, to, rect: { x: margin.left + column * colW, y: margin.top, width: colW, height: h } };
-}
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+export const chartFamilies = new Map([[drawBarChart, 'bars'], [drawLineChart, 'lines']]);
 
-/**
- * Explains a chart under the pointer: the bar or the point below the
- * mouse, or below the finger after a tap, gets an outline and a label with
- * the text describe(hit), inserted as plain text. Both stay inside the
- * canvas's parent, which must be positioned. `link` ties the chart to a
- * table, as { table() (the element, or null), row(hit) (the index of the
- * row in the body, -1 for none), point(row) (the index of its bar or
- * point) }: the row of what is under the pointer gets the outline too, and
- * a row under the pointer, or tapped, outlines its bar or point. Returns the function
- * that removes them.
- */
-export const attachChartTooltip = (canvas, { draw, data, describe: explain, link = null }) =>
-  attachPointerLabel(
-    canvas,
-    (x, y, width) => {
-      const hit = chartHitTest(draw, data, width, x, y);
-      const text = hit && explain(hit);
-      return text ? { rect: hit.rect, text, row: link ? link.row(hit) : -1 } : null;
-    },
-    link && {
-      table: link.table,
-      locate: (row, width) => {
-        const hit = chartHitAt(draw, data, width, link.point(row));
-        return hit && hit.rect;
-      },
-    },
-  );
+// what the interactive charts (chartkit) ask of a library: each question goes to the kind of the drawing
+const KINDS = new Map([[drawBarChart, BARS], [drawLineChart, LINES]]);
+/** The height, in CSS pixels, that a drawing takes on a canvas of this width: a page reserves the space before drawing. */
+export const chartHeight = (draw, data, width) => KINDS.get(draw).height(data, width);
+/** Where the plot lies on a canvas of this width and the values of its axes: { plot: { x, y, w, h }, x: { min, max, log }, y: { min, max, log }, zoom }. */
+export const chartFrame = (draw, data, width) => KINDS.get(draw).frame(data, width);
+/** The same data in another view, { x: [lo, hi] or null, y: [lo, hi] or null } in the units of chartFrame. */
+export const withView = (draw, data, view) => (view && (view.x || view.y) ? KINDS.get(draw).view(data, view) : data);
+/** What is under the point (x, y) of a chart drawn at this width, in CSS pixels from its top left corner, with the rectangle to outline; null outside the plot. */
+export const chartHitTest = (draw, data, width, x, y) => KINDS.get(draw).hit(data, width, x, y);
+/** The reverse: what the pointer would hit on the bar or the point number `index`, or null. */
+export const chartHitAt = (draw, data, width, index) => KINDS.get(draw).at(data, width, index);
 
-/**
- * The same label for any canvas: locate(x, y, width) says what is under
- * the point, as { rect, text, row? }, or null. With `link`, { table(),
- * locate(row, width) }, the row `row` of the table's body is marked (class
- * is-marked) while its point is under the pointer, and the other way round:
- * locate(row, width) gives the rectangle of a row on the canvas, or null.
- */
-export function attachPointerLabel(canvas, locate, link = null) {
-  const box = canvas.parentElement;
-  // where the element lies inside its box: the offsets of an HTML element (a canvas), the
-  // difference of the rectangles for the others (an SVG drawing), which have no offsets
-  const offset = () => {
-    if (typeof canvas.offsetLeft === 'number') return { left: canvas.offsetLeft, top: canvas.offsetTop };
-    const a = canvas.getBoundingClientRect();
-    const b = box.getBoundingClientRect();
-    return { left: a.left - b.left - box.clientLeft, top: a.top - b.top - box.clientTop };
-  };
-  const mark = document.createElement('div');
-  const tip = document.createElement('div');
-  mark.className = 'chart-mark';
-  tip.className = 'chart-tip';
-  // the canvas already has its description; the label only repeats numbers on screen
-  mark.setAttribute('aria-hidden', 'true');
-  tip.setAttribute('aria-hidden', 'true');
-  mark.hidden = true;
-  tip.hidden = true;
-  box.append(mark, tip);
-  canvas.classList.add('has-tip');
-  let frame = 0;
-  let shown = null;
-  // where the pointer is while the label is on screen: refresh() asks again what is under it
-  let pointer = null;
-  // the marked row of the linked table, and whether the outline on the canvas comes from a row
-  let marked = null;
-  let fromRow = false;
-  // a row marked from the chart and hidden in the scrolling box of its table comes into view,
-  // just inside the edge; only the box scrolls, never the page, so the chart stays under the pointer
-  const revealRow = (row) => {
-    const table = row.closest('table');
-    const area = table && table.parentElement;
-    if (!area || !/auto|scroll/.test(getComputedStyle(area).overflowY)) return;
-    const a = area.getBoundingClientRect();
-    // the part of the box on screen, below the header that stays on top
-    const top = Math.max(a.top + area.clientTop + (table.tHead ? table.tHead.offsetHeight : 0), 0);
-    const bottom = Math.min(a.top + area.clientTop + area.clientHeight, window.innerHeight);
-    if (bottom <= top) return;
-    const r = row.getBoundingClientRect();
-    let by = 0;
-    if (r.top < top || r.height > bottom - top) by = r.top - top;
-    else if (r.bottom > bottom) by = r.bottom - bottom;
-    if (Math.abs(by) < 1) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    area.scrollTo({ top: area.scrollTop + by, behavior: reduced ? 'auto' : 'smooth' });
-  };
-  const markRow = (index, reveal = false) => {
-    const table = link && link.table();
-    const row = (table && index >= 0 && table.tBodies[0] && table.tBodies[0].rows[index]) || null;
-    if (row === marked) return;
-    if (marked) marked.classList.remove('is-marked');
-    if (row) row.classList.add('is-marked');
-    marked = row;
-    if (row && reveal) revealRow(row);
-  };
-  const hide = () => {
-    mark.hidden = true;
-    tip.hidden = true;
-    shown = null;
-    pointer = null;
-    fromRow = false;
-    markRow(-1);
-  };
-  const place = (rect) => {
-    const at = offset();
-    Object.assign(mark.style, {
-      left: `${at.left + rect.x}px`,
-      top: `${at.top + rect.y}px`,
-      width: `${Math.max(2, rect.width)}px`,
-      height: `${rect.height}px`,
-    });
-    mark.classList.toggle('is-thin', rect.width < 6);
-    mark.hidden = false;
-  };
-  const show = (clientX, clientY) => {
-    pointer = { clientX, clientY };
-    fromRow = false;
-    const r = canvas.getBoundingClientRect();
-    const x = clientX - r.left;
-    const y = clientY - r.top;
-    const hit = locate(x, y, r.width);
-    if (!hit) {
-      mark.hidden = true;
-      tip.hidden = true;
-      shown = null;
-      markRow(-1);
-      return;
-    }
-    const { text } = hit;
-    const { left, top } = offset();
-    place(hit.rect);
-    markRow(hit.row ?? -1, true);
-    if (text !== shown) {
-      tip.textContent = text;
-      shown = text;
-    }
-    tip.hidden = false;
-    // above and to the right of the pointer, flipped near the edges of the figure
-    let tx = left + x + 14;
-    if (tx + tip.offsetWidth > box.clientWidth) tx = Math.max(0, left + x - tip.offsetWidth - 14);
-    let ty = top + y - tip.offsetHeight - 12;
-    if (ty < 0) ty = top + y + 18;
-    tip.style.left = `${tx}px`;
-    tip.style.top = `${ty}px`;
-  };
-  // the other way round: a row of the linked table under the mouse, or tapped, outlines its point
-  const rowAt = (target) => {
-    const table = link && link.table();
-    const row = table && target instanceof Element ? target.closest('tr') : null;
-    return row && row.parentElement.tagName === 'TBODY' && row.parentElement.parentElement === table ? row : null;
-  };
-  const showRow = (row) => {
-    const rect = link.locate(row.sectionRowIndex, canvas.getBoundingClientRect().width);
-    tip.hidden = true;
-    shown = null;
-    pointer = null;
-    fromRow = true;
-    if (rect) place(rect);
-    else mark.hidden = true;
-    markRow(rect ? row.sectionRowIndex : -1);
-  };
-  // while a drag zooms or moves the chart (chartkit), the label waits
-  let suspended = false;
-  const onMove = (e) => {
-    if (e.pointerType === 'touch' || suspended) return;
-    const { clientX, clientY } = e;
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => show(clientX, clientY));
-  };
-  // a finger leaves the canvas as soon as it is lifted: the label stays until a tap elsewhere
-  const onLeave = (e) => {
-    if (e.pointerType === 'touch') return;
-    cancelAnimationFrame(frame);
-    hide();
-  };
-  const onDown = (e) => {
-    if (e.pointerType === 'touch') show(e.clientX, e.clientY);
-  };
-  const onDocumentDown = (e) => {
-    const row = rowAt(e.target);
-    if (row) showRow(row);
-    else if (e.target !== canvas) hide();
-  };
-  const onDocumentOver = (e) => {
-    if (e.pointerType === 'touch') return;
-    const row = rowAt(e.target);
-    if (row) showRow(row);
-    else if (fromRow) hide();
-  };
-  canvas.addEventListener('pointermove', onMove);
-  canvas.addEventListener('pointerleave', onLeave);
-  canvas.addEventListener('pointerdown', onDown);
-  document.addEventListener('pointerdown', onDocumentDown);
-  if (link) document.addEventListener('pointerover', onDocumentOver);
-  const detach = () => {
-    cancelAnimationFrame(frame);
-    canvas.removeEventListener('pointermove', onMove);
-    canvas.removeEventListener('pointerleave', onLeave);
-    canvas.removeEventListener('pointerdown', onDown);
-    document.removeEventListener('pointerdown', onDocumentDown);
-    document.removeEventListener('pointerover', onDocumentOver);
-    markRow(-1);
-    canvas.classList.remove('has-tip');
-    mark.remove();
-    tip.remove();
-  };
-  // a chart that changes under a still pointer calls it after every frame
-  detach.refresh = () => {
-    if (pointer && !suspended) show(pointer.clientX, pointer.clientY);
-  };
-  // a drag on the chart hides the label until it ends
-  detach.suspend = (on) => {
-    suspended = on;
-    if (on) {
-      cancelAnimationFrame(frame);
-      hide();
-    }
-  };
-  return detach;
-}
+/** The outline and the label of what is under the pointer, on any canvas of this homework (shared/canvas.js). */
+export const attachPointerLabel = pointerLabel;
 
 // ---------------------------------------------------------------------------
 // 10. Checks, printed report and command line

@@ -998,7 +998,7 @@ const rowPerPoint = (id) => Object.freeze({ table: tableById(id), row: (hit) => 
 const CANCELLATION_POWERS = hw.CANCELLATION_OFFSETS.map((c) => (c > 0 ? Math.round(Math.log10(c)) : 0));
 
 /**
- * The links of hw.attachChartTooltip, { table, row, point }: the point
+ * The links of the charts (chartkit/kitChart.js), { table, row, point }: the point
  * under the pointer marks its row of the table, and a row under the
  * pointer outlines its point.
  */

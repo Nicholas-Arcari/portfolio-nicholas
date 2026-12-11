@@ -264,7 +264,7 @@ export const barLegend = (labels) => [
 
 /**
  * What the label over each chart of chartData says for the bar or the cell
- * under the pointer (hw.attachChartTooltip), from the same statistics. P is
+ * under the pointer (attachPointerLabel), from the same statistics. P is
  * the `tips` part of the texts. A bar may stand for several values when
  * the chart has more of them than pixels: then the label gives the range.
  */

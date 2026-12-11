@@ -29,12 +29,12 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
  * cartella (homework1, homework2a, ...) e dell'indirizzo della pagina
  * (homework-1, homework-2a, ...), `name` il titolo; `library` e' il file dei
  * calcoli, che diventa lo script globale `global`; `inner` sono i moduli che
- * la libreria importa e che finiscono dentro di lei (i parametri della
- * consegna dell'Exercise 1, la lista di parole di BIP-39 dell'Exercise 2, il
- * corpus dell'Homework #2, l'animazione dei percorsi degli Homework #3 e #4
- * (shared/pathsAnimation.js), i record di NSL-KDD dell'Homework #6, gli SMS e
- * NSL-KDD dell'Homework #7, le colonne numeriche di NSL-KDD dell'Homework #8,
- * le due serie dell'Homework #10; l'Homework #5 non ne ha). `ui`
+ * la libreria importa e che finiscono dentro di lei, ognuno dopo quelli di
+ * cui ha bisogno: quelli comuni a piu' homework (shared/canvas.js per la tela
+ * e l'etichetta, shared/barCharts.js per le barre e le mappe degli Homework #1
+ * e #2, shared/pathsAnimation.js per i percorsi degli Homework #3 e #4) e i
+ * suoi dati (i parametri della consegna, la lista di parole di BIP-39, il
+ * corpus, NSL-KDD, gli SMS, il laboratorio, le due serie). `ui`
  * sono i moduli dell'interfaccia comuni a piu' homework, uniti ad app.js
  * prima di view.js: il kit dei grafici interattivi (chartkit), nell'ordine
  * in cui dipendono l'uno dall'altro. `guides: true` dice che l'homework ha le
@@ -62,7 +62,7 @@ export const HOMEWORKS = [
     source: 'hw1',
     library: 'homework1.js',
     global: 'Homework1',
-    inner: ['task.js'],
+    inner: ['../shared/canvas.js', '../shared/barCharts.js', 'task.js'],
     ui: CHARTKIT,
     contents: 'Computations: toy curve, point addition, scalar multiplication, statistics,\n * animation and command line (node homework1.js [k] [p]).',
     description: 'Homework #1 - Exercise 1 - Statistics: from a private key to a public key with elliptic-curve scalar multiplication, as in Ethereum.',
@@ -73,7 +73,7 @@ export const HOMEWORKS = [
     source: 'hw2',
     library: 'homework2.js',
     global: 'Homework2',
-    inner: ['wordlist.js'],
+    inner: ['../shared/canvas.js', '../shared/barCharts.js', 'wordlist.js'],
     ui: CHARTKIT,
     contents: 'The wallet pipeline (BIP-39, BIP-32, BIP-44, secp256k1, Keccak-256, EIP-55),\n * the official test vectors, statistics and command line (node homework2.js [options]).',
     description: 'Homework #1 - Exercise 2 - Statistics: from a wallet seed to an Ethereum address, with BIP-39, BIP-32, BIP-44, secp256k1, Keccak-256 and EIP-55.',
@@ -84,7 +84,7 @@ export const HOMEWORKS = [
     source: 'hw2a',
     library: 'homework2a.js',
     global: 'Homework2a',
-    inner: ['corpus.js'],
+    inner: ['../shared/canvas.js', '../shared/barCharts.js', 'corpus.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Computations: the toy EC-ElGamal scheme on secp256k1, the Caesar cipher, the corpus and its language models,\n * the statistical attack, the attacks on the private key, statistics and command line (node homework2a.js [options]).',
@@ -96,7 +96,7 @@ export const HOMEWORKS = [
     source: 'hw3',
     library: 'homework3.js',
     global: 'Homework3',
-    inner: ['../shared/pathsAnimation.js'],
+    inner: ['../shared/canvas.js', '../shared/pathsAnimation.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Computations: xoshiro128** and SplitMix64, the m attackers of the Bernoulli and Rademacher models, the exact laws,\n * distances from the normal, hypothesis tests, charts, the animation and command line (node homework3.js [options]).',
@@ -108,7 +108,7 @@ export const HOMEWORKS = [
     source: 'hw4',
     library: 'homework4.js',
     global: 'Homework4',
-    inner: ['../shared/pathsAnimation.js'],
+    inner: ['../shared/canvas.js', '../shared/pathsAnimation.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Computations: the recurrences of Knuth and Welford, xoshiro128** and SplitMix64, the four laws of the scores,\n * the m hackers, the sampling mean and variance, hypothesis tests, charts, the animation and command line (node homework4.js [options]).',
@@ -120,7 +120,7 @@ export const HOMEWORKS = [
     source: 'hw5',
     library: 'homework5.js',
     global: 'Homework5',
-    inner: [],
+    inner: ['../shared/canvas.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Computations: five quadrature rules, the normal CDF, its table, quantiles and tails, Riemann, Darboux and Lebesgue sums,\n * a formula reader, Monte Carlo, xoshiro128** and SplitMix64, Box-Muller, hypothesis tests, charts and command line (node homework5.js [options]).',
@@ -132,7 +132,7 @@ export const HOMEWORKS = [
     source: 'hw6',
     library: 'homework6.js',
     global: 'Homework6',
-    inner: ['nslkdd.js'],
+    inner: ['../shared/canvas.js', 'nslkdd.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Data and computations: the 22,544 connections of NSL-KDD (KDDTest+), contingency tables, marginal, conditional and expected frequencies,\n * chi-square, G, Fisher, Yates, residuals, Cramer\'s V, permutation and Cochran-Mantel-Haenszel tests, xoshiro128** and SplitMix64,\n * charts with labels and toggling legends, and command line (node homework6.js [options]).',
@@ -144,7 +144,7 @@ export const HOMEWORKS = [
     source: 'hw7',
     library: 'homework7.js',
     global: 'Homework7',
-    inner: ['smsspam.js', 'nslkdd.js'],
+    inner: ['../shared/canvas.js', 'smsspam.js', 'nslkdd.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Data and computations: the SMS Spam Collection (5,574 SMS) and four columns plus the source bytes of NSL-KDD (KDDTest+), the four kinds of convergence\n * with their counterexamples, exact Kolmogorov distances, Berry-Esseen, Slutsky, the delta method, Glivenko-Cantelli and the MLE, sqrt(n) and alarms in bursts,\n * heavy tails, conditional probability, Bayes on alarms, a Bayesian network, Wald\'s sequential test, Beta posteriors on a grid, coverage of intervals,\n * naive Bayes filters, Bernstein-von Mises, birthday collisions, xoshiro128** and SplitMix64, charts with labels and toggling legends,\n * and command line (node homework7.js [options]).',
@@ -156,7 +156,7 @@ export const HOMEWORKS = [
     source: 'hw8',
     library: 'homework8.js',
     global: 'Homework8',
-    inner: ['nslkdd.js'],
+    inner: ['../shared/canvas.js', 'nslkdd.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Data and computations: 14 numerical columns of NSL-KDD (KDDTest+), Anscombe\'s quartet and Galton\'s heights, covariance and r with compensated\n * two-pass sums, Welford and the plain sums, the exact check of r^2 = byx bxy with BigInt, Spearman and Kendall (Knight), the exact density of r\n * (Fisher, Hotelling) and Fisher\'s z, the t tests, the least squares functional and its level curves, regression towards the mean,\n * correlation power analysis on simulated AES traces, xoshiro128** and SplitMix64, charts with labels and toggling legends,\n * the points to drag, and command line (node homework8.js [options]).',
@@ -168,7 +168,7 @@ export const HOMEWORKS = [
     source: 'hw9',
     library: 'homework9.js',
     global: 'Homework9',
-    inner: ['../hw8/nslkdd.js', 'lab.js'],
+    inner: ['../shared/canvas.js', '../hw8/nslkdd.js', 'lab.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Data and computations: the connection arrivals of the laboratory of the thesis (Zeek conn.log of twenty benign hosts and of nmap -T4 and -T1),\n * 14 numerical columns of NSL-KDD (KDDTest+), Anscombe\'s quartet and Galton\'s heights; the Poisson process by exponential gaps, by a Poisson count\n * with uniform times and by a Bernoulli grid, its repetitions, superposition and thinning; Kolmogorov\'s exact law (Durbin\'s matrix), Lilliefors by\n * simulation, Ljung-Box, the index of dispersion and the chi-square fit; Cauchy-Schwarz, Lagrange and Cauchy-Binet in exact arithmetic, the law of r\n * under independence, Young, Hölder with its dual vectors, Minkowski and the power means, a linear detector and its worst l^p attacks; least squares polynomials by Householder QR on the centred x, orthogonal\n * polynomials, R^2 and r^2 with the partial correlation, the F test, exact rational checks with BigInt, condition numbers; xoshiro128** and\n * SplitMix64, charts with labels and toggling legends, the points to drag, and command line (node homework9.js [options]).',
@@ -180,7 +180,7 @@ export const HOMEWORKS = [
     source: 'hw10',
     library: 'homework10.js',
     global: 'Homework10',
-    inner: ['series.js'],
+    inner: ['../shared/canvas.js', 'series.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Data and computations: two real daily series of 730 days (the sources that probed port 22 of the DShield sensors, the price of Ethereum); Brownian\n * motion as the limit of the random walk and of the Poisson process, geometric Brownian motion and the Ornstein-Uhlenbeck process with their exact\n * steps and laws, the strong error of Euler-Maruyama and Milstein in closed form, estimates and the Dickey-Fuller test with its simulated law;\n * the multinomial against independent Poisson counts, their exact total variation and the bounds of Le Cam, Barbour and Hall; Markov, Chebyshev,\n * Cantelli, Chernoff and Gauss on discrete and continuous laws, the thresholds of an alarm; Kolmogorov\'s exact law, Ljung-Box and the chi-square;\n * xoshiro128** and SplitMix64, charts with labels and toggling legends, the handles to drag, and command line (node homework10.js [options]).',

@@ -1193,7 +1193,7 @@ const tableById = (id) => () => document.getElementById(id);
 const rowPerPoint = (id) => Object.freeze({ table: tableById(id), row: (hit) => hit.index, point: (row) => row });
 
 /**
- * The links of hw.attachChartTooltip, { table, row, point }: the point
+ * The links of the charts (chartkit/kitChart.js), { table, row, point }: the point
  * under the pointer marks its row of the table, and a row under the
  * pointer outlines its point.
  */

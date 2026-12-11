@@ -765,7 +765,7 @@ export const tips = {
 export const LINKED_TABLES = Object.freeze({ lln: 'hw3-lln-table' });
 
 /**
- * The links of hw.attachChartTooltip, { table, row, point }: the point
+ * The links of the charts (chartkit/kitChart.js), { table, row, point }: the point
  * under the pointer marks its row of the table, and a row under the
  * pointer outlines its point. The table of section 3 has one row per
  * point of both charts, in the same order.

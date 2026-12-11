@@ -40,7 +40,7 @@ const HEAVY = 14;
  *   frame(draw, data, width)   where the plot lies and what it shows (null: no zoom)
  *   withView(draw, data, view) the same data in another view
  *   height(draw, data, width)  the height of the canvas at this width
- *   hitTest, hitAt, pointerLabel   the label under the pointer (as attachChartTooltip)
+ *   hitTest, hitAt, pointerLabel   the label under the pointer (attachPointerLabel of shared/canvas.js)
  *   family                     the parts of the chart and where its curves are (kitFamilies.js)
  *   describe(hit, hidden)      its text, or null for none; link: the linked table, or null
  *   hidden                     the parts hidden by the legend
