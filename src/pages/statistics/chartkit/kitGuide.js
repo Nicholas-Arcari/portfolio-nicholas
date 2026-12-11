@@ -134,11 +134,12 @@ export const KINDS = {
     enter(step, m, stage) {
       if (m.done) return null;
       const { chart, pencil, labels } = stage;
-      const hide = [...new Set([...listOf(step.part), ...listOf(step.hide)])];
+      const own = listOf(step.part);
+      const hide = [...new Set([...own, ...listOf(step.hide)])];
       chart.resetView();
-      chart.setVeil(hide, step.given);
+      chart.setVeil(hide, step.given, own);
       // the pencil needs to know where the axes are, so it starts with the first drawing of the chart as it is now
-      const start = () => pencil.start({ points: chart.family.trace(chart.getData(), listOf(step.part)[0]), given: step.given, hint: labels.here, onChange: stage.refresh });
+      const start = () => pencil.start({ points: chart.family.trace(chart.getData(), own[0]), given: step.given, hint: labels.here, onChange: stage.refresh });
       let off = chart.on('render', () => {
         if (chart.isMoving() || !start()) return;
         off();
@@ -226,6 +227,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
   let waiting = 0; // a refresh asked for
   let card = null;
   let marked = '';
+  let before = null; // the view the reader had, { view }, while a step looks at the chart from closer
 
   const params = (key) => paramsNear(host, key);
   const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
@@ -273,7 +275,8 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     const own = kind().marks ? kind().marks(s, memory[index], stage) : [];
     // the edges of the plot where something is written already
     const names = chart.family.names(c.data);
-    const busy = { x: names.x, y: names.y || (!!handles && handles.onTop()) };
+    const knobs = handles ? handles.knobs() : { top: false, bottom: false };
+    const busy = { x: names.x || knobs.bottom, y: names.y || knobs.top };
     const list = [...listOf(given(s.marks, c)), ...own].map((m) => ({ ...m, busy: busy[m.axis], text: inWords(m.text, c) }));
     // marks that only follow the chart stay still; new ones beat
     const key = `${index}|${list.length}`;
@@ -316,6 +319,17 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     showMarks();
   }
 
+  // a step may look at one piece of the axes only: the chart glides there, and back where it was when no step needs it any more
+  const comeCloser = (range) => {
+    if (range) {
+      if (!before) before = { view: chart.getView() };
+      chart.setView(range, { glide: true });
+    } else if (before) {
+      chart.setView(before.view, { glide: true });
+      before = null;
+    }
+  };
+
   function leave() {
     if (undo) undo();
     undo = null;
@@ -328,6 +342,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     if (!memory[i]) memory[i] = {};
     const m = memory[i];
     chart.setLight(listOf(given(step().light, context())), 'guide');
+    comeCloser(given(step().closer, context()));
     undo = (kind().enter && kind().enter(step(), m, stage)) || null;
     if (kind().check) {
       const look = () => {
@@ -350,6 +365,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     leave();
     open = false;
     chart.setLight(null, 'guide');
+    comeCloser(null);
     marks.set([]);
     marked = '';
     show();

@@ -81,6 +81,7 @@ export const HOMEWORK = [
     zip: 'homework4',
     anchors: ['hw4-conclusion'],
     charts: 14,
+    guides: true,
     players: 3,
     checks: 36,
     steps: [
@@ -88,6 +89,8 @@ export const HOMEWORK = [
       { type: 'handle', title: '2.7, n', section: 'hw4-inference', chart: 0 },
       { type: 'wheel', title: 'gli intervalli', section: 'hw4-try-intervals', chart: 0 },
       { type: 'slider', title: '1.4', section: 'hw4-steps', chart: 0 },
+      { type: 'sketch', title: '1.5, la formula dei libri', section: 'hw4-stability', chart: 0 },
+      { type: 'sketch', title: '2.6, dieci volte i dati', section: 'hw4-spread', chart: 2 },
     ],
     sources: [
       { kind: 'animation', title: 'le traiettorie', section: 'hw4-trajectories', site: 'canvas.hw3-anim', zip: 'canvas.anim', tip: true },

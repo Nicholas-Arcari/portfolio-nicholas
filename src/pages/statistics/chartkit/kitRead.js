@@ -51,6 +51,14 @@ export function heightAt(points, x) {
   return x1 > x0 ? y0 + ((x - x0) / (x1 - x0)) * (y1 - y0) : y1;
 }
 
+// ---- i percorsi di un'animazione (shared/pathsAnimation.js)
+
+/** The piece of the axes where the paths are after k steps, for a step that comes closer: their mean, with some room above and below. Up close the band and the bars at the side have a shape. */
+export function aroundPaths(c, k) {
+  const { mean, sd } = c.data.theory(Math.max(2, Math.round(k)));
+  return { x: null, y: [mean - 3.2 * sd, mean + 3.2 * sd] };
+}
+
 // ---- i piani
 
 const LAYERS = ['points', 'curves', 'lines', 'segments', 'polygons', 'arrows', 'markers', 'cells'];

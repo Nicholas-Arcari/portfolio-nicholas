@@ -14,7 +14,10 @@
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
 //
 // Un passo che serve solo qualche volta ha `when: (c) => ...`: si decide
-// quando la guida si apre, e se non serve non si vede.
+// quando la guida si apre, e se non serve non si vede. Un passo che parla di
+// un particolare ha `closer: (c) => ({ x, y })`, il pezzo degli assi da
+// guardare ([da, a], o null per tutto): il grafico ci si avvicina da solo, e
+// torna com'era quando i passi parlano d'altro.
 import { glue } from './kitGlue.js';
 
 /** A guide: the question the chart answers, and the steps. */

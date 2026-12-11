@@ -22,11 +22,14 @@ const density = () => (typeof window !== 'undefined' && window.devicePixelRatio)
 
 /**
  * The painter of one chart. paint(canvas, scene) draws a frame; the scene is
- *   data, width, palette, frame   the chart as it must look, and where its plot lies (null: no axes)
+ *   data, width, palette, frame   the chart as it must look, and where its plot lies (null: no axes); a drawing whose parts
+ *                                 lie outside the plot too says where with frame.area, and the light reaches them there
  *   bare                          the same data without the names of the axes: what is drawn over those axes
  *   stamp                         a number that changes whenever the chart does: the pictures already made are used again until then
  *   parts, hidden                 the parts of the chart, and those the legend hides
- *   enter { k, how }, veil { parts, seen }, light { parts, k }, fade   the effects (k, seen, fade from 0 to 1)
+ *   enter { k, how }, veil { parts, begun, seen, lifted }, light { parts, k }, fade   the effects (k, seen, lifted, fade from 0 to 1):
+ *                                 of the parts under the veil, those in `begun` are there up to the share `seen` of the plot, the
+ *                                 others only as far as the veil is lifted
  * keep(canvas) remembers what is on the canvas now, for the next fade.
  */
 export function createPainter(draw) {
@@ -114,14 +117,17 @@ export function createPainter(draw) {
         ctx.fillRect(plot.x + plot.w * enter.k + 1, plot.y + 1, Math.max(0, plot.w * (1 - enter.k) - 2), plot.h - 2);
       }
       if (lit.length) {
+        const area = (frame && frame.area) || plot;
         const rest = [...hidden, ...veiled, ...lit];
-        over(ctx, picture('rest', key(rest), marks(rest), clear(palette)), width, plot, (c) => {
+        over(ctx, picture('rest', key(rest), marks(rest), clear(palette)), width, area, (c) => {
           c.globalAlpha = 1 - DIM * light.k;
         });
         const others = [...hidden, ...veiled, ...parts.filter((part) => !lit.includes(part))];
-        over(ctx, picture('lit', key(others), marks(others), clear(palette)), width, plot);
+        over(ctx, picture('lit', key(others), marks(others), clear(palette)), width, area);
       }
-      if (veiled.length && veil.seen > 0) over(ctx, picture('whole', key(hidden), show(hidden), palette), width, { ...plot, w: plot.w * veil.seen });
+      const unseen = veiled.filter((part) => !veil.begun.includes(part));
+      if (veiled.length && veil.seen > 0) over(ctx, picture('begun', key([...hidden, ...unseen]), show([...hidden, ...unseen]), palette), width, { ...plot, w: plot.w * veil.seen });
+      if (unseen.length && veil.lifted > 0) over(ctx, picture('whole', key(hidden), show(hidden), palette), width, { ...plot, w: plot.w * veil.lifted });
       if (old && fade < 1) {
         ctx.save();
         ctx.globalAlpha = 1 - fade;

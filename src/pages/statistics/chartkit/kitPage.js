@@ -66,6 +66,74 @@ export function select(id, label, options, value, onChange) {
   );
 }
 
+/**
+ * Something that goes on by itself: step() moves it on, once every `delay`
+ * milliseconds, and says whether it can still go further; update() shows it
+ * after every change; rewind(), if given, takes it back to the start when it
+ * is at the end and is started again. Returns { playing(), toggle(), stop() }.
+ */
+export function ticker({ delay, step, rewind = () => {}, update }) {
+  let timer = 0;
+  let playing = false;
+  const stop = () => {
+    playing = false;
+    clearTimeout(timer);
+  };
+  const next = () => {
+    timer = setTimeout(() => {
+      playing = step();
+      update();
+      if (playing) next();
+    }, delay);
+  };
+  return {
+    playing: () => playing,
+    stop,
+    toggle() {
+      const go = !playing;
+      stop();
+      if (go) {
+        rewind();
+        playing = true;
+        next();
+      }
+      update();
+    },
+  };
+}
+
+/**
+ * An index that runs by itself, as usePlayer.js does on the pages: the steps
+ * of a computation, the n of a simulation. last() is how far it goes and
+ * fallback() where it is until somebody moves it (the results may come
+ * later). Returns what ticker does, with index() and choose(value), which
+ * moves it by hand and stops it; choose(null) goes back to the fallback.
+ */
+export function indexPlayer({ last, fallback = last, delay = 1100, update }) {
+  let chosen = null;
+  const index = () => Math.max(0, Math.min(chosen === null ? fallback() : chosen, last()));
+  const run = ticker({
+    delay,
+    step() {
+      chosen = Math.min(index() + 1, last());
+      return chosen < last();
+    },
+    rewind() {
+      if (index() >= last()) chosen = 0;
+    },
+    update,
+  });
+  return {
+    ...run,
+    index,
+    choose(value) {
+      run.stop();
+      chosen = value;
+      update();
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // I grafici di un programma
 // ---------------------------------------------------------------------------
@@ -86,6 +154,7 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  *     the stage, when its region goes away, releases the source too
  *   shared(name, items, figures, onHide)   one legend for a group of charts: what it hides and lights, it does in all of them
  *   tie(name, items, table)   the options { items, onHide } of a chart whose legend hides the parts of a table too: those it hides already, at once
+ *   tieAll(table, { name: items, ... })   the same for several charts with one table, whose parts say of which chart they are ('section/figure part'): { name: { items, onHide } }
  */
 export function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const kept = new Map();
@@ -101,6 +170,12 @@ export function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
       const hide = (parts) => hideParts(table, parts);
       hide(partsOf(items, keep(name)));
       return { items, onHide: hide };
+    },
+    tieAll(table, legends) {
+      const names = Object.keys(legends);
+      const hide = () => hideParts(table, names.flatMap((name) => partsOf(legends[name], keep(name)).map((part) => `${name} ${part}`)));
+      hide();
+      return Object.fromEntries(names.map((name) => [name, { items: legends[name], onHide: hide }]));
     },
     source(name, { make, label, kind = '', items = null, attrs = EDITOR, zoom = OWN_GESTURES }) {
       const canvas = el('canvas', { class: kind ? `chart editor ${kind}` : 'chart editor', 'aria-label': label, ...attrs });

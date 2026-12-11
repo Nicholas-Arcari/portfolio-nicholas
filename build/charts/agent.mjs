@@ -288,6 +288,17 @@ export function agent() {
       const close = () => g.querySelector('.kit-close').click();
       // le domande con le loro risposte: il passo e quante sono
       const picks = [];
+      // una domanda, riaperta la scheda, si ritrova contando le domande: i passi prima di lei possono non
+      // servire piu', se intanto e' gia' stato mosso il comando che chiedevano
+      const reopenAt = async (nth) => {
+        ask.click();
+        for (let s = count(), met = 0; s > 0; s--) {
+          await frames(1);
+          if (taskOf(g) === 'pick' && met++ === nth) return true;
+          if (s > 1) next().click();
+        }
+        return false;
+      };
       const count = () => g.querySelectorAll('.kit-dots i').length;
       const before = await still(c);
       ask.click();
@@ -320,14 +331,13 @@ export function agent() {
       await frames(2);
       if (g.querySelector('.kit-card')) out.wrong.push('dopo l\'ultimo passo la scheda resta aperta');
       else if (!ask.classList.contains('is-read')) out.wrong.push('la domanda non e\' segnata come letta');
-      for (const [k, n] of picks) {
+      for (const [nth, [k, n]] of picks.entries()) {
         for (let j = 1; j < n; j++) {
-          ask.click();
-          for (let s = 0; s < k; s++) next().click();
-          await frames(2);
-          replies()[j].click();
-          await until(() => said(g, 'kit-after'), 1500);
-          check(said(g, 'kit-after'), `passo ${k + 1}, dopo la risposta ${j + 1}`, MOST.after);
+          if (await reopenAt(nth)) {
+            replies()[j].click();
+            await until(() => said(g, 'kit-after'), 1500);
+            check(said(g, 'kit-after'), `passo ${k + 1}, dopo la risposta ${j + 1}`, MOST.after);
+          } else out.wrong.push(`passo ${k + 1}: riaperta la scheda la domanda non c'e' piu'`);
           close();
         }
       }

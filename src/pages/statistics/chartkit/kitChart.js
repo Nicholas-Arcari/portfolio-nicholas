@@ -83,8 +83,9 @@ export function createChart(canvas, deps) {
   // the parts lit by the legend under the pointer, or else by the guide, and how strongly
   const lights = { legend: null, guide: null };
   const light = { parts: [], from: 0, to: 0 };
-  // the parts that the reader has still to guess, and how much of them is there
-  let veil = { parts: [], from: 0, to: 0 };
+  // the parts that the reader has still to guess, how much of them is there, and which ones have a beginning to go on from
+  const NO_VEIL = Object.freeze({ parts: [], begun: [], from: 0, to: 0 });
+  let veil = NO_VEIL;
   // a chart off the screen waits, with its axes only, and enters when it comes into view
   let onScreen = true;
   let waiting = false;
@@ -105,7 +106,8 @@ export function createChart(canvas, deps) {
 
   const emit = (name, payload) => (listeners[name] || []).forEach((fn) => fn(payload));
   const strength = () => light.from + (light.to - light.from) * tracks.at('light');
-  const seen = () => veil.from + (veil.to - veil.from) * tracks.at('veil');
+  const lifted = () => (veil.to === 1 ? tracks.at('veil') : 0);
+  const seen = () => veil.from + (veil.to - veil.from) * lifted();
   // a part that is lit is there, also when the legend hides it
   const hiddenNow = () => (light.to ? hidden.filter((part) => !light.parts.includes(part)) : hidden);
   const unread = () => [...hiddenNow(), ...(seen() < 1 ? veil.parts : [])];
@@ -170,12 +172,12 @@ export function createChart(canvas, deps) {
       parts: family.parts(picture),
       hidden: picture.hidden || [],
       enter: { k: waiting ? 0 : tracks.at('enter'), how: family.enter },
-      veil: { parts: veil.parts, seen: seen() },
+      veil: { parts: veil.parts, begun: veil.begun, seen: seen(), lifted: lifted() },
       light: { parts: light.parts, k: strength() },
       fade: tracks.at('fade'),
     });
     if (quiet) cost = cost ? cost * 0.7 + (clock() - now) * 0.3 : clock() - now;
-    if (!tracks.on('veil') && veil.to === 1) veil = { parts: [], from: 0, to: 0 };
+    if (!tracks.on('veil') && veil.to === 1) veil = NO_VEIL;
     if (!tracks.on('light') && !light.to) light.parts = [];
     if (!waiting && !tracks.on('enter')) canvas.classList.remove('is-entering');
     canvas.tabIndex = frame ? 0 : -1;
@@ -296,15 +298,15 @@ export function createChart(canvas, deps) {
       lights[who] = parts && parts.length ? parts : null;
       relight();
     },
-    /** Hides some parts that the reader has still to guess; `share` of the plot, from the left, shows them already. */
-    setVeil(parts, share = 0) {
+    /** Hides some parts that the reader has still to guess; `share` of the plot, from the left, shows already those of `begun`. */
+    setVeil(parts, share = 0, begun = parts) {
       if (!parts.length && !veil.parts.length) return;
       if (mayMove()) {
         painter.keep(canvas);
         move('fade');
       }
       tracks.stop('veil');
-      veil = { parts, from: share, to: share };
+      veil = { parts, begun, from: share, to: share };
       redraw();
     },
     /** Shows the hidden parts, from left to right. */

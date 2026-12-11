@@ -156,20 +156,21 @@ export const lawRows = (p) => hw.DISTRIBUTIONS.map((dist) => hw.scoreLaw(dist, p
  * share among all the simulated scores, against the probability of the law
  * (dashed); for the Beta law the density of the scores per unit interval,
  * against the probability of the interval and the density curve. Before the
- * simulation, the law alone.
+ * simulation, the law alone. `mu` is its mean, for the guides.
  */
 export function scoresChart(law, s, decimal = '.') {
   const sim = s && s.law.dist === law.dist && s.law.p === law.p ? s.pooled : null;
   const total = sim ? sim.total : 1;
   const xTicks = [0, 2, 4, 6, 8, 10];
+  const { mu } = law;
   if (law.discrete) {
     const bars = Array.from(law.pmf, (pr, k) => ({ from: k - 0.4, to: k + 0.4, value: sim ? sim.counts[k] / total : pr, share: sim ? sim.counts[k] / total : null, prob: pr, k }));
-    return { x0: -0.7, x1: 10.7, bars, expected: sim ? Array.from(law.pmf) : null, xTicks, decimal };
+    return { x0: -0.7, x1: 10.7, bars, expected: sim ? Array.from(law.pmf) : null, xTicks, mu, decimal };
   }
   const bars = law.classes.map((pr, i) => ({ from: i, to: i + 1, value: sim ? sim.counts[i] / total : pr, share: sim ? sim.counts[i] / total : null, prob: pr, k: i }));
   const curve = [];
   for (let i = 0; i <= 200; i++) curve.push([i / 20, law.density(i / 20)]);
-  return { x0: 0, x1: 10, bars, expected: sim ? [...law.classes] : null, curve, xTicks, decimal };
+  return { x0: 0, x1: 10, bars, expected: sim ? [...law.classes] : null, curve, xTicks, mu, decimal };
 }
 
 // ---------------------------------------------------------------------------
@@ -283,7 +284,7 @@ function rangeOf(values, spare = 0.08) {
   return { yMin: Math.min(lo, yTicks[0]), yMax: Math.max(hi, yTicks[yTicks.length - 1]), yTicks };
 }
 
-/** Section 2.4: the average of the sampling means against mu, with the 95% band in which it falls if M_n is unbiased. */
+/** Section 2.4: the average of the sampling means against mu, with the 95% band in which it falls if M_n is unbiased; for the guides, how many hackers they are and how far off one of them usually is (`alone`). */
 export function meansChart(s, decimal = '.') {
   const { law, m } = s;
   const half = s.points.map((pt) => Z95 * pt.theory.sdMean / Math.sqrt(m));
@@ -291,6 +292,8 @@ export function meansChart(s, decimal = '.') {
   return {
     ...nAxis(s),
     ...rangeOf([...values, ...half.map((h) => law.mu + h), ...half.map((h) => law.mu - h)]),
+    hackers: m,
+    alone: s.points.map((pt) => pt.theory.sdMean),
     decimal,
     series: [
       { values: s.points.map(() => law.mu), band: half.map((h) => [law.mu - h, law.mu + h]), colorIndex: 2, dashed: true, fixed: true },
@@ -309,6 +312,7 @@ export function variancesChart(s, decimal = '.') {
   return {
     ...nAxis(s),
     ...rangeOf([...unbiased, ...biased, ...theory, ...half.map((h) => law.variance + h), ...half.map((h) => law.variance - h)], 0.05),
+    hackers: m,
     decimal,
     series: [
       { values: s.points.map(() => law.variance), band: half.map((h) => [law.variance - h, law.variance + h]), colorIndex: 2, dashed: true, fixed: true },
@@ -457,7 +461,8 @@ function varianceAxis(s) {
  * ('variance') at checkpoint g, with the normal law of the theory: N(mu,
  * sigma^2/n) or N(sigma^2, Var(s_n^2)). For discrete scores the means lie
  * on a lattice of step 1/n and the variances of step 1/(n (n - 1)), since
- * n SS_n = n sum x^2 - (sum x)^2 is an integer.
+ * n SS_n = n sum x^2 - (sum x)^2 is an integer. For the guides, the n on
+ * screen and the largest one.
  */
 export function spreadHistogram(s, g, quantity, mode, decimal = '.') {
   const pt = s.points[g];
@@ -472,7 +477,7 @@ export function spreadHistogram(s, g, quantity, mode, decimal = '.') {
   const spacing = law.discrete ? (isMean ? 1 / pt.n : 1 / (pt.n * (pt.n - 1))) : 0;
   const { bars, width } = latticeBins(isMean ? pt.means : pt.variances, range, spacing);
   const normal = { mean: center, sd };
-  return { x0: range[0], x1: range[1], bars, curve: normalCurve(center, sd, width, range), normal, xTicks: hw.niceTicks(range[0], range[1], 6), decimal };
+  return { x0: range[0], x1: range[1], bars, curve: normalCurve(center, sd, width, range), normal, xTicks: hw.niceTicks(range[0], range[1], 6), n: pt.n, most: s.points[s.points.length - 1].n, decimal };
 }
 
 // ---------------------------------------------------------------------------
@@ -526,7 +531,7 @@ export function inferenceFacts(s) {
   };
 }
 
-/** The scatter plot of section 2.7: every hacker as (M_n, s_n^2) at checkpoint g, with the theoretical regression line of slope mu3/sigma^2. */
+/** The scatter plot of section 2.7: every hacker as (M_n, s_n^2) at checkpoint g, with the theoretical regression line of slope mu3/sigma^2; for the guides, the n and the correlation of the theory (`link`). */
 export function scatterData(s, g, decimal = '.') {
   const pt = s.points[g];
   const { law } = s;
@@ -553,6 +558,8 @@ export function scatterData(s, g, decimal = '.') {
     yTicks: hw.niceTicks(Math.max(y0, 0), y1, 5),
     center: [law.mu, law.variance],
     slope: law.mu3 / law.variance,
+    n: pt.n,
+    link: pt.theory.corr,
     decimal,
   };
 }
@@ -708,6 +715,8 @@ export function besselChart(state, decimal = '.') {
     logX: true,
     xTicks: logTicks(end),
     ...range,
+    n: state.n,
+    count: state.count,
     decimal,
     series: [
       { values: x.map(() => law.variance), band: x.map((c) => [law.variance - half(c), law.variance + half(c)]), colorIndex: 2, dashed: true },
@@ -769,7 +778,7 @@ export function intervalChart(batch, decimal = '.') {
   const pad = (x1 - x0) * 0.04 || 1;
   x0 = param === 'mean' ? Math.max(0, x0 - pad) : x0;
   x1 += pad;
-  return { rows, x0, x1, truth, xTicks: hw.niceTicks(x0, x1, 6), decimal };
+  return { rows, x0, x1, truth, xTicks: hw.niceTicks(x0, x1, 6), n: batch.n, level: batch.level, misses: batch.misses, decimal };
 }
 
 // ---------------------------------------------------------------------------

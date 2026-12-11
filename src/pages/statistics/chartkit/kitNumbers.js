@@ -26,6 +26,13 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
   };
   /** As it is, without digits that say nothing. */
   const plain = (v) => (missing(v) || !Number.isFinite(v) ? num(v) : local(String(Number(v.toPrecision(12)))));
+  /** Roughly: two digits that count, or as many as asked, and no zeros at the end: "1", "0.57", "12,000". */
+  const about = (v, digits = 2) => {
+    if (missing(v) || !Number.isFinite(v)) return num(v);
+    const round = Number(v.toPrecision(digits));
+    const counting = round.toExponential().split('e')[0].replace(/[-.]/g, '').length;
+    return sig(round, counting);
+  };
   /** A share as a number out of 100, which needs no article before it. */
   const hundred = (v) => {
     if (missing(v)) return na;
@@ -38,6 +45,7 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
     sig,
     sig3: (v) => sig(v, 3),
     plain,
+    about,
     hundred,
     /** How many times as much: "1.4", "6", "25". */
     fold: (v) => plain(Number(v.toFixed(v < 10 ? 1 : 0))),
@@ -55,5 +63,5 @@ const NUMBERS = Object.freeze({
   en: numbers({ decimal: '.', thousands: ',', na: 'n/a', times: '×', outOf: (n) => `${n} times out of 100`, one: (n) => `1 time in ${n}`, always: 'almost always', never: 'less than 1 time in a million' }),
 });
 
-/** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, hundred, fold, often. */
+/** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, about(v, digits), hundred, fold, often. */
 export const numbersIn = (lang) => NUMBERS[lang === 'it' ? 'it' : 'en'];

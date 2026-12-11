@@ -23,6 +23,7 @@ import HomeworkShell from './HomeworkShell';
 import { useHidden } from './legendState';
 import { ChartFigure } from './chartkit/ChartFigure';
 import { Choices, Slider } from './chartkit/PageControls';
+import { usePlayer } from './chartkit/usePlayer';
 import { GUIDES } from './hw5/guides';
 import * as hw from './hw5/homework5';
 import * as view from './hw5/view';
@@ -82,40 +83,6 @@ const Formulas = ({ title = null, children }) => (
 // e la sua guida, trovata dal nome ('sezione/grafico': hw5/guides.js);
 // `animation` e `handles` aggiungono il lettore e le linee da trascinare.
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
-
-/**
- * Plays an index from its current value to `last`, one step every `delay`
- * milliseconds: [index, playing, toggle, choose]. Until somebody moves it the
- * index is `fallback`; `choose` moves it by hand and stops playing,
- * choose(null) goes back to the fallback.
- */
-function usePlayer(last, fallback, delay = 1100) {
-  const [chosen, setChosen] = useState(null);
-  const [playing, setPlaying] = useState(false);
-  const index = Math.min(chosen === null ? fallback : chosen, last);
-  const active = playing && index < last;
-  useEffect(() => {
-    if (!active) return undefined;
-    const timer = setTimeout(() => {
-      setChosen(index + 1);
-      if (index + 1 >= last) setPlaying(false);
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [active, index, last, delay]);
-  const toggle = () => {
-    if (active) {
-      setPlaying(false);
-      return;
-    }
-    if (index >= last) setChosen(0);
-    setPlaying(true);
-  };
-  const choose = (value) => {
-    setPlaying(false);
-    setChosen(value);
-  };
-  return [index, active, toggle, choose];
-}
 
 // Un test d'ipotesi: l'ipotesi nulla, i numeri, l'esito e come leggerlo
 const TestRow = ({ label, test, text, expected = null }) => {

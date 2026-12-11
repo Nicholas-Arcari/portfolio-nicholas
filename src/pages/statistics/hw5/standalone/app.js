@@ -20,7 +20,7 @@ import * as view from '../view.js';
 import { GUIDES } from '../guides.js';
 import { HW5_TEXTS, originalAssignment } from '../texts.js';
 import { el as h } from '../../chartkit/kitEl.js';
-import { chartMaker, choices, fill, refresh, slider } from '../../chartkit/kitPage.js';
+import { chartMaker, choices, fill, indexPlayer, refresh, slider, ticker } from '../../chartkit/kitPage.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -79,14 +79,14 @@ const state = {
   custom: { ...view.DEFAULT_CUSTOM },
   validCustom: view.readCustom(view.DEFAULT_CUSTOM),
   riemannKind: 'midpoint',
-  slices: { n: 4, K: 4, playing: false },
+  slices: { n: 4, K: 4 },
   histKey: 'unbounded',
-  mc: { key: 'unbounded', draw: 0, shown: 0, playing: false },
+  mc: { key: 'unbounded', draw: 0 },
 };
 let text = HW5_TEXTS[state.lang];
 const regions = {};
 const controls = { fields: {}, custom: {} };
-const timers = { compute: null, slices: null, mc: null };
+let settling = null; // the fields have just changed: the simulation waits for them to stop
 
 // I risultati gia' calcolati (gli ultimi), quelli mostrati e il calcolo in corso
 const results = new Map();
@@ -516,8 +516,8 @@ function fieldError(r, key) {
 
 /** A new simulation when the parameters settle. */
 function scheduleComputation() {
-  clearTimeout(timers.compute);
-  timers.compute = setTimeout(() => {
+  clearTimeout(settling);
+  settling = setTimeout(() => {
     state.target = { ...state.params };
     startComputation();
     updateCoins();
@@ -1177,21 +1177,41 @@ function updateLebesgue() {
 }
 
 const trySlices = { riemann: null, lebesgue: null, n: null, K: null, play: null, line: null };
+const tryMc = { fig: null, play: null, line: null, run: null };
+
+/** What goes on by itself: the strips and the layers, one more of each at a time, and the path of the live estimate. */
+const players = {
+  slices: ticker({
+    delay: 380,
+    step() {
+      const { slices } = state;
+      slices.n = Math.min(SLICES_MAX, slices.n + 1);
+      slices.K = Math.min(SLICES_MAX, slices.K + 1);
+      return slices.n < SLICES_MAX || slices.K < SLICES_MAX;
+    },
+    rewind() {
+      const { slices } = state;
+      if (slices.n >= SLICES_MAX && slices.K >= SLICES_MAX) Object.assign(slices, { n: 1, K: 1 });
+    },
+    update: () => updateSlices(),
+  }),
+  mc: indexPlayer({ last: () => tryMc.run.path.length, fallback: () => 0, delay: 160, update: () => updateTryMc() }),
+};
 
 function trySlicesBlock() {
   const T = text.trySlices;
   regions.slicesCharts = h('div', { class: 'charts' });
   trySlices.n = slider('hw5-slices-n', T.nLabel(state.slices.n), SLICES_MAX - 1, state.slices.n - 1, (i) => {
-    stopSlices();
+    players.slices.stop();
     state.slices.n = i + 1;
     updateSlices();
   });
   trySlices.K = slider('hw5-slices-k', T.kLabel(state.slices.K), SLICES_MAX - 1, state.slices.K - 1, (i) => {
-    stopSlices();
+    players.slices.stop();
     state.slices.K = i + 1;
     updateSlices();
   });
-  trySlices.play = h('button', { type: 'button', class: 'btn', 'data-control': 'slices-play', text: T.play, onclick: toggleSlices });
+  trySlices.play = h('button', { type: 'button', class: 'btn', 'data-control': 'slices-play', text: T.play, onclick: players.slices.toggle });
   trySlices.line = h('p', { class: 'caption line', 'aria-live': 'polite' });
   trySlices.riemann = null;
   trySlices.lebesgue = null;
@@ -1223,40 +1243,9 @@ function updateSlices() {
   }
   trySlices.n.set(SLICES_MAX - 1, n - 1, T.nLabel(n));
   trySlices.K.set(SLICES_MAX - 1, K - 1, T.kLabel(K));
-  trySlices.play.textContent = state.slices.playing ? T.pause : T.play;
-  trySlices.line.setAttribute('aria-live', state.slices.playing ? 'off' : 'polite');
+  trySlices.play.textContent = players.slices.playing() ? T.pause : T.play;
+  trySlices.line.setAttribute('aria-live', players.slices.playing() ? 'off' : 'polite');
   trySlices.line.textContent = T.values(r.sums, l.sums, reference);
-}
-
-function stopSlices() {
-  state.slices.playing = false;
-  clearTimeout(timers.slices);
-}
-
-function toggleSlices() {
-  const sl = state.slices;
-  if (sl.playing) {
-    stopSlices();
-    updateSlices();
-    return;
-  }
-  if (sl.n >= SLICES_MAX && sl.K >= SLICES_MAX) {
-    sl.n = 1;
-    sl.K = 1;
-  }
-  sl.playing = true;
-  updateSlices();
-  const tick = () => {
-    timers.slices = setTimeout(() => {
-      if (!sl.playing) return;
-      sl.n = Math.min(SLICES_MAX, sl.n + 1);
-      sl.K = Math.min(SLICES_MAX, sl.K + 1);
-      if (sl.n >= SLICES_MAX && sl.K >= SLICES_MAX) sl.playing = false;
-      updateSlices();
-      if (sl.playing) tick();
-    }, 380);
-  };
-  tick();
 }
 
 function updateCompare() {
@@ -1372,15 +1361,13 @@ function updateMc() {
   );
 }
 
-const tryMc = { fig: null, play: null, line: null, run: null };
-
 function tryMcBlock() {
   const T = text.tryMc;
   regions.tryMcChoice = h('div');
-  tryMc.play = h('button', { type: 'button', class: 'btn', 'data-control': 'mc-play', text: T.play, onclick: toggleMc });
+  tryMc.play = h('button', { type: 'button', class: 'btn', 'data-control': 'mc-play', text: T.play, onclick: players.mc.toggle });
   tryMc.line = h('p', { class: 'caption line', 'aria-live': 'polite' });
   tryMc.run = view.mcPath(state.target.seed, state.mc.key, state.mc.draw);
-  tryMc.fig = figure('tryMc/path', T.chartTitle(text.functionNames[state.mc.key]), hw.drawLineChart, view.mcPathChart(tryMc.run, state.mc.shown, text.fmt.decimal), { tip: view.tips.mcPath(tryMc.run, text.tips), items: view.legends.mcPath(text) });
+  tryMc.fig = figure('tryMc/path', T.chartTitle(text.functionNames[state.mc.key]), hw.drawLineChart, view.mcPathChart(tryMc.run, players.mc.index(), text.fmt.decimal), { tip: view.tips.mcPath(tryMc.run, text.tips), items: view.legends.mcPath(text) });
   return h(
     'div',
     { class: 'try' },
@@ -1399,50 +1386,20 @@ function tryMcBlock() {
   );
 }
 
-function stopMc() {
-  state.mc.playing = false;
-  clearTimeout(timers.mc);
-}
-
 /** A new run of the live example: another function, another draw or another seed. */
 function resetMc() {
-  stopMc();
-  state.mc.shown = 0;
   tryMc.run = view.mcPath(state.target.seed, state.mc.key, state.mc.draw);
-  updateTryMc();
+  players.mc.choose(null);
 }
 
 function updateTryMc() {
   const T = text.tryMc;
   const run = tryMc.run;
-  const shown = state.mc.shown;
+  const shown = players.mc.index();
   refresh(tryMc.fig, T.chartTitle(text.functionNames[state.mc.key]), view.mcPathChart(run, shown, text.fmt.decimal), view.tips.mcPath(run, text.tips));
-  tryMc.play.textContent = state.mc.playing ? T.pause : T.play;
-  tryMc.line.setAttribute('aria-live', state.mc.playing ? 'off' : 'polite');
+  tryMc.play.textContent = players.mc.playing() ? T.pause : T.play;
+  tryMc.line.setAttribute('aria-live', players.mc.playing() ? 'off' : 'polite');
   tryMc.line.textContent = T.status(shown > 0 ? run.path[shown - 1] : null, run.exact);
-}
-
-function toggleMc() {
-  const mc = state.mc;
-  const last = tryMc.run.path.length;
-  if (mc.playing) {
-    stopMc();
-    updateTryMc();
-    return;
-  }
-  if (mc.shown >= last) mc.shown = 0;
-  mc.playing = true;
-  updateTryMc();
-  const tick = () => {
-    timers.mc = setTimeout(() => {
-      if (!mc.playing) return;
-      mc.shown = Math.min(last, mc.shown + 1);
-      if (mc.shown >= last) mc.playing = false;
-      updateTryMc();
-      if (mc.playing) tick();
-    }, 160);
-  };
-  tick();
 }
 
 // --- 2.8 Dirichlet ---------------------------------------------------------------------------------------
@@ -1670,8 +1627,7 @@ function renderChrome() {
 
 function render() {
   text = HW5_TEXTS[state.lang];
-  stopSlices();
-  stopMc();
+  Object.values(players).forEach((player) => player.stop());
   controls.fields = {};
   renderChrome();
   const app = document.getElementById('app');

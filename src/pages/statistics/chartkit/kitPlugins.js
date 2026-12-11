@@ -160,7 +160,8 @@ export function zoomPan({ drag = true, panKeys = 'arrows' } = {}) {
  * the axes. onChange(id, value) receives the new value while dragging; the
  * line itself moves when the spec gives the new value back (setSpecs).
  * call(id) makes the knob of a line beat, to say "take me" (null: no more);
- * onTop() says whether the knob of a vertical line stands along the top edge.
+ * knobs() says along which edges of the plot the knobs of the vertical lines
+ * stand, { top, bottom }.
  */
 export function handles({ onChange, onEnd = null }) {
   let chart = null;
@@ -181,6 +182,8 @@ export function handles({ onChange, onEnd = null }) {
     const inside = spec.axis === 'x' ? at >= f.plot.x - 1 && at <= f.plot.x + f.plot.w + 1 : at >= f.plot.y - 1 && at <= f.plot.y + f.plot.h + 1;
     return inside ? at : null;
   };
+  // the knob of a vertical line stands at its top, above the bars, or at its bottom when the line runs under the zoom buttons
+  const isLow = (f, spec, at) => spec.axis === 'x' && at > f.plot.x + f.plot.w - 96;
   const near = (p) => {
     const f = chart && chart.getFrame();
     if (!f || !inPlot(f, p.x, p.y, 8)) return null;
@@ -223,7 +226,11 @@ export function handles({ onChange, onEnd = null }) {
       specs = next || [];
       if (chart) chart.requestOverlay();
     },
-    onTop: () => specs.some((spec) => spec.axis === 'x'),
+    knobs() {
+      const f = chart && chart.getFrame();
+      const low = f ? specs.filter((spec) => spec.axis === 'x' && where(f, spec) !== null).map((spec) => isLow(f, spec, where(f, spec))) : [];
+      return { top: low.includes(false), bottom: low.includes(true) };
+    },
     call(id) {
       called = id === null || id === undefined ? null : { id, since: clock() };
       cancelAnimationFrame(calling);
@@ -277,9 +284,8 @@ export function handles({ onChange, onEnd = null }) {
         }
         ctx.stroke();
         // the knob to grab, with the label beside it: at the left of a horizontal line, away from
-        // the zoom buttons in the top right corner, and at the top of a vertical one, above the bars
-        // (at its bottom when the line runs under the zoom buttons)
-        const low = spec.axis === 'x' && at > f.plot.x + f.plot.w - 96;
+        // the zoom buttons in the top right corner, and at the top or at the bottom of a vertical one
+        const low = isLow(f, spec, at);
         const kx = spec.axis === 'x' ? at : f.plot.x + 9;
         let ky = at;
         if (spec.axis === 'x') ky = low ? f.plot.y + f.plot.h - 9 : f.plot.y + 9;

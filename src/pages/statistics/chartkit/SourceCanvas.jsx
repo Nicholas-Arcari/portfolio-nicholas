@@ -22,9 +22,10 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  *   follow    { setParams: params, ... }: the methods of the source that receive a value each time it changes
  *   legend, hidden, onToggle the legend under the canvas, as in ChartFigure
  *   zoom      the options of its zoomPan
+ *   scale     what its axes measure now: when it changes the view goes back to the whole
  *   attrs     anything else for the canvas (tabIndex, role, ...)
  */
-export const SourceCanvas = ({ name = null, lib, create, sourceRef, follow = {}, palette, label, className = 'hw1-canvas', zoom = OWN_GESTURES, schedule = null, legend = null, hidden = null, onToggle = null, attrs = {} }) => {
+export const SourceCanvas = ({ name = null, lib, create, sourceRef, follow = {}, palette, label, className = 'hw1-canvas', zoom = OWN_GESTURES, scale = null, schedule = null, legend = null, hidden = null, onToggle = null, attrs = {} }) => {
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
   const { attach, tools, plugins, point } = useChartTools(name);
@@ -64,6 +65,9 @@ export const SourceCanvas = ({ name = null, lib, create, sourceRef, follow = {},
       if (sourceRef.current) sourceRef.current[method](value);
     }
   });
+  useEffect(() => {
+    if (chartRef.current) chartRef.current.resetView();
+  }, [scale]);
   return (
     <>
       <div className="kit-stage kit-source">

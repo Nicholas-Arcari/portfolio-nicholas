@@ -11,7 +11,8 @@
 //
 // Qui c'e' solo la pagina React. Le formule, la simulazione, la statistica,
 // i grafici e l'animazione stanno in hw4/homework4.js, i testi in
-// hw4/texts.js e la logica di presentazione in hw4/view.js: sono gli stessi
+// hw4/texts.js, le guide dei grafici in hw4/guides.js (un grafico trova la
+// sua dal nome) e la logica di presentazione in hw4/view.js: sono gli stessi
 // file da cui la build ricava il programma scaricabile
 // (build/homework-standalone.js), cosi' la pagina e il download non possono
 // raccontare due cose diverse.
@@ -20,11 +21,12 @@ import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { ChartLegend } from './ChartLegend';
-import { hiddenParts, useHidden } from './legendState';
+import { hiddenParts, useHidden, useHiddenParts, useSharedLegend } from './legendState';
 import { ChartFigure } from './chartkit/ChartFigure';
-import { useChartTools } from './chartkit/ChartTools';
-import { createSourceChart } from './chartkit/kitSource';
-import { zoomPan } from './chartkit/kitPlugins';
+import { Choices, Slider } from './chartkit/PageControls';
+import { SourceCanvas } from './chartkit/SourceCanvas';
+import { usePlayer } from './chartkit/usePlayer';
+import { GUIDES } from './hw4/guides';
 import * as hw from './hw4/homework4';
 import * as view from './hw4/view';
 import { HW4_TEXTS, originalAssignment } from './hw4/texts';
@@ -79,63 +81,10 @@ const Formulas = ({ title = null, children }) => (
 
 // Un grafico interattivo (chartkit/ChartFigure.jsx): disegnato da homework4.js,
 // con l'etichetta sotto il puntatore, la legenda a pulsanti, la tabella
-// legata (link) e lo zoom su ogni grafico; con `off` la legenda e' fuori
-// dal grafico (un gruppo di grafici con una legenda sola); `animation` e
-// `handles` aggiungono il lettore e le linee da trascinare.
+// legata (link), lo zoom su ogni grafico e la sua guida, trovata dal nome
+// ('sezione/grafico': hw4/guides.js); `animation` e `handles` aggiungono il
+// lettore e le linee da trascinare.
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
-
-// Una scelta fra pochi valori: il pulsante premuto e' quello attivo
-const Choices = ({ label, options, value, onChange }) => (
-  <div className="hw3-choices" role="group" aria-label={label}>
-    <span className="hw3-choices-label">{label}</span>
-    {options.map(([key, name]) => (
-      <button key={key} type="button" className="button alt" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>
-    ))}
-  </div>
-);
-
-// Il cursore sui passi o sui punti di osservazione (n = 2, 5, 10, ...)
-const Slider = ({ id, label, valueText, max, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <input id={id} type="range" min={0} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-valuetext={valueText} />
-  </div>
-);
-
-/**
- * Plays an index from its current value to `last`, one step every `delay`
- * milliseconds: [index, playing, toggle, choose]. Until somebody moves it the
- * index is `fallback` (the results may arrive after the first render);
- * `choose` moves it by hand and stops playing, choose(null) goes back to the
- * fallback.
- */
-function usePlayer(last, fallback, delay = 1100) {
-  const [chosen, setChosen] = useState(null);
-  const [playing, setPlaying] = useState(false);
-  const index = Math.min(chosen === null ? fallback : chosen, last);
-  const active = playing && index < last;
-  useEffect(() => {
-    if (!active) return undefined;
-    const timer = setTimeout(() => {
-      setChosen(index + 1);
-      if (index + 1 >= last) setPlaying(false);
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [active, index, last, delay]);
-  const toggle = () => {
-    if (active) {
-      setPlaying(false);
-      return;
-    }
-    if (index >= last) setChosen(0);
-    setPlaying(true);
-  };
-  const choose = (value) => {
-    setPlaying(false);
-    setChosen(value);
-  };
-  return [index, active, toggle, choose];
-}
 
 // Un test d'ipotesi: l'ipotesi nulla, i numeri, l'esito e come leggerlo
 const TestRow = ({ label, test, text, expected = null }) => {
@@ -237,15 +186,16 @@ const Steps = ({ text, palette }) => {
       </div>
       {error && <p className="hw2-stale" role="status">{S.stale}</p>}
       <div className="hw3-slider-row">
-        <Slider id="hw4-step" label={S.chart(index + 1, rows.length)} valueText={S.chart(index + 1, rows.length)} max={last} value={index} onChange={choose} />
+        <Slider id="hw4-step" label={S.chart(index + 1, rows.length)} max={last} value={index} onChange={choose} />
         <span className="hw1-buttons">
-          <button type="button" className="button" onClick={toggle}>{playLabel}</button>
+          <button type="button" className="button" data-control="steps-play" onClick={toggle}>{playLabel}</button>
           <button type="button" className="button alt" onClick={() => choose(index >= last ? 0 : index + 1)}>{S.step}</button>
           <button type="button" className="button alt" onClick={() => choose(0)}>{S.reset}</button>
           <button type="button" className="button alt" onClick={() => choose(last)}>{S.end}</button>
         </span>
       </div>
       <Figure
+        name="steps/chart"
         title={S.chart(index + 1, rows.length)}
         draw={hw.drawWelfordChart}
         data={data}
@@ -323,6 +273,7 @@ const Stability = React.memo(function Stability({ text, palette }) {
       </div>
       <div className="hw1-charts">
         <Figure
+          name="stability/errors"
           title={S.chartTitle(text.fmt.int(curve.size))}
           draw={hw.drawLineChart}
           data={data}
@@ -395,7 +346,7 @@ const Scores = ({ params, setDist, s, text, palette }) => {
   return (
     <>
       <Paras list={S.intro(params.p)} />
-      <Choices label={S.chooseLabel} options={hw.DISTRIBUTIONS.map((d) => [d, text.distNames[d]])} value={params.dist} onChange={setDist} />
+      <Choices name="scores-law" label={S.chooseLabel} options={hw.DISTRIBUTIONS.map((d) => [d, text.distNames[d]])} value={params.dist} onChange={setDist} />
       <p className="hw1-table-title"><strong>{S.tableTitle(params.p)}</strong></p>
       <div tabIndex={0} className="hw1-scroll">
         <table className="hw1-table hw1-compact hw4-laws">
@@ -420,7 +371,7 @@ const Scores = ({ params, setDist, s, text, palette }) => {
       <Paras list={S.after} />
       <div className="hw1-charts">
         {/* la legenda cambia voci quando arriva la simulazione: si riparte con tutto visibile */}
-        <Figure key={simulated ? 'simulated' : 'law'} title={S.chartTitle(text.distNames[params.dist], simulated)} draw={hw.drawHistogram} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure key={simulated ? 'simulated' : 'law'} name="scores/hist" title={S.chartTitle(text.distNames[params.dist], simulated)} draw={hw.drawHistogram} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       {s && simulated && <Tests group="sim" s={s} text={text} />}
     </>
@@ -459,73 +410,19 @@ const Field = ({ id, label, value, onChange, maxLength, inputMode, error, hint, 
 // --- 2.3 Le traiettorie ---------------------------------------------------------------------------
 
 // L'animazione: il disegno e i calcoli passo per passo sono di homework4.js,
-// qui i controlli. Si ricrea quando cambiano i parametri; grandezza,
-// velocita', colori e lingua le arrivano senza ricrearla.
+// qui i controlli. La tela si rifa' quando cambiano i parametri; grandezza,
+// velocita', colori e lingua le arrivano senza rifarla.
 const Trajectories = ({ params, text, palette }) => {
   const T = text.trajectories;
-  const canvasRef = useRef(null);
-  const animRef = useRef(null);
+  const anim = useRef(null);
   const [quantity, setQuantity] = useState('mean');
-  const [speed, setSpeed] = useState(1);
+  const [speedAt, setSpeedAt] = useState(1);
+  const speed = view.ANIMATION.speeds[speedAt];
   const [status, setStatus] = useState(null);
-  // la legenda sotto l'animazione: le parti nascoste si ridisegnano dal primo punteggio
-  const [hidden, toggleHidden] = useHidden();
   const legend = useMemo(() => view.legends.trajectories(text), [text]);
-  const off = hiddenParts(legend, hidden).join(' ');
-  const settingsRef = useRef({ quantity, speed: view.ANIMATION.speeds[speed], palette, decimal: text.fmt.decimal, describe: view.tips.trajectory(text), hidden: [] });
-  // the canvas is a chart of the kit (chartkit/kitSource.js): zoom and panning while the attackers go on
-  const chartRef = useRef(null);
-  const { attach, tools } = useChartTools();
-
-  useEffect(() => {
-    settingsRef.current = { quantity, speed: view.ANIMATION.speeds[speed], palette, decimal: text.fmt.decimal, describe: view.tips.trajectory(text), hidden: off ? off.split(' ') : [] };
-  }, [quantity, speed, palette, text, off]);
-  useEffect(() => {
-    if (animRef.current) animRef.current.setHidden(off ? off.split(' ') : []);
-  }, [off]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const settings = settingsRef.current;
-    let chart = null;
-    const anim = hw.createScoreAnimation(canvas, { ...view.animationOptions(params), ...settings, onUpdate: setStatus , requestDraw: () => chart && chart.redraw() });
-    animRef.current = anim;
-    chart = createSourceChart(canvas, anim, { palette: settings.palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan()] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      anim.destroy();
-      animRef.current = null;
-      chartRef.current = null;
-    };
-  }, [params, attach]);
-
-  useEffect(() => {
-    if (animRef.current) animRef.current.setQuantity(quantity);
-    // another quantity has another range of values: the view goes back to the whole chart
-    if (chartRef.current) chartRef.current.resetView();
-  }, [quantity]);
-  useEffect(() => {
-    if (animRef.current) animRef.current.setSpeed(view.ANIMATION.speeds[speed]);
-  }, [speed]);
-  useEffect(() => {
-    if (animRef.current) animRef.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
-  useEffect(() => {
-    if (!animRef.current) return;
-    animRef.current.setDescribe(view.tips.trajectory(text));
-    animRef.current.setDecimal(text.fmt.decimal);
-  }, [text]);
-
+  const [hidden, toggleHidden, off] = useHiddenParts(legend);
+  const describe = useMemo(() => view.tips.trajectory(text), [text]);
+  const { decimal } = text.fmt;
   const sizes = view.animationOptions(params);
   const playing = Boolean(status && status.playing);
   let playLabel = T.play;
@@ -535,32 +432,41 @@ const Trajectories = ({ params, text, palette }) => {
     <>
       <Paras list={T.intro(sizes.shown, sizes.sample)} />
       <div className="hw3-anim-controls">
-        <Choices label={T.quantityLabel} options={hw.QUANTITIES.map((q) => [q, text.quantityNames[q]])} value={quantity} onChange={setQuantity} />
+        <Choices name="paths-quantity" label={T.quantityLabel} options={hw.QUANTITIES.map((q) => [q, text.quantityNames[q]])} value={quantity} onChange={setQuantity} />
         <div className="hw1-controls hw3-anim-buttons">
           <label>
             {T.speedLabel}
-            <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+            <select value={speedAt} onChange={(e) => setSpeedAt(Number(e.target.value))}>
               {T.speeds.map((name, i) => <option key={name} value={i}>{name}</option>)}
             </select>
           </label>
           <span className="hw1-buttons">
-            <button type="button" className="button" onClick={() => (playing ? animRef.current.pause() : animRef.current.play())}>{playLabel}</button>
-            <button type="button" className="button alt" onClick={() => animRef.current.step()}>{T.step}</button>
-            <button type="button" className="button alt" onClick={() => animRef.current.reset()}>{T.reset}</button>
-            <button type="button" className="button alt" onClick={() => animRef.current.toEnd()}>{T.end}</button>
+            <button type="button" className="button" data-control="paths-play" onClick={() => (playing ? anim.current.pause() : anim.current.play())}>{playLabel}</button>
+            <button type="button" className="button alt" onClick={() => anim.current.step()}>{T.step}</button>
+            <button type="button" className="button alt" onClick={() => anim.current.reset()}>{T.reset}</button>
+            <button type="button" className="button alt" onClick={() => anim.current.toEnd()}>{T.end}</button>
           </span>
         </div>
       </div>
-      {/* posizionato: ci stanno dentro l'evidenziazione e l'etichetta sotto il puntatore */}
       <div className="hw1-figure">
-        <div className="kit-stage kit-source">
-          <div className="kit-plot">
-            <canvas ref={canvasRef} className="hw1-canvas hw3-anim" role="img" aria-label={text.sections.trajectories} />
-          </div>
-          {tools}
-        </div>
+        <SourceCanvas
+          key={view.paramsKey(params)}
+          name="trajectories/paths"
+          lib={hw}
+          create={(canvas, requestDraw) => hw.createScoreAnimation(canvas, { ...view.animationOptions(params), quantity, speed, palette, decimal, describe, hidden: off, onUpdate: setStatus, requestDraw })}
+          sourceRef={anim}
+          follow={{ setQuantity: quantity, setSpeed: speed, setDescribe: describe, setDecimal: decimal, setHidden: off }}
+          scale={quantity}
+          palette={palette}
+          label={text.sections.trajectories}
+          className="hw1-canvas hw3-anim"
+          zoom={{}}
+          attrs={{ role: 'img' }}
+          legend={legend}
+          hidden={hidden}
+          onToggle={toggleHidden}
+        />
       </div>
-      <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={toggleHidden} />
       <p className="hw1-caption" aria-live={playing ? 'off' : 'polite'}>{status ? T.caption(status, text.quantityNames[status.quantity]) : ''}</p>
       <Paras list={T.after} />
     </>
@@ -619,8 +525,9 @@ const Averages = React.memo(function Averages({ s, job, text, palette }) {
             </table>
           </div>
           <div className="hw1-charts">
-            <Figure title={A.meansChart(s.m)} draw={hw.drawLineChart} data={charts.means.data} palette={palette} tip={charts.means.tip} link={view.links.averages} legend={meansLegend} hidden={meansHidden} onToggle={toggleMeans} animation={charts.means.animation} />
+            <Figure name="averages/means" title={A.meansChart(s.m)} draw={hw.drawLineChart} data={charts.means.data} palette={palette} tip={charts.means.tip} link={view.links.averages} legend={meansLegend} hidden={meansHidden} onToggle={toggleMeans} animation={charts.means.animation} />
             <Figure
+              name="averages/variances"
               title={A.variancesChart(s.m)}
               draw={hw.drawLineChart}
               data={charts.variances.data}
@@ -672,9 +579,7 @@ const Spread = React.memo(function Spread({ s, job, text, palette }) {
   }, [s, g, mode, F, text]);
   const rows = useMemo(() => (s ? view.spreadRows(s) : null), [s]);
   // una legenda per i due istogrammi; le cinque curve del grafico sono cinque colonne della tabella
-  const [histHidden, toggleHist] = useHidden();
-  const histLegend = useMemo(() => view.legends.histograms(text), [text]);
-  const histOff = hiddenParts(histLegend, histHidden);
+  const shared = useSharedLegend(useMemo(() => view.legends.histograms(text), [text]));
   const [seriesHidden, toggleSeries] = useHidden();
   const legend = useMemo(() => view.legends.spread(text), [text]);
   const keys = ['varMean', 'varMeanTheory', 'varVariance', 'varVarianceTheory', 'normalVariance'].filter((_, i) => !seriesHidden.has(i));
@@ -689,19 +594,20 @@ const Spread = React.memo(function Spread({ s, job, text, palette }) {
       ) : (
         <>
           <div className="hw3-sweep-controls">
-            <Choices label={S.axisLabel} options={view.AXIS_MODES.map((m) => [m, S.axisNames[m]])} value={mode} onChange={setMode} />
+            <Choices name="spread-axis" label={S.axisLabel} options={view.AXIS_MODES.map((m) => [m, S.axisNames[m]])} value={mode} onChange={setMode} />
             <div className="hw3-slider-row">
-              <Slider id="hw4-spread-n" label={S.nLabel(s.points[g].n)} valueText={S.nLabel(s.points[g].n)} max={last} value={g} onChange={choose} />
-              <button type="button" className="button alt" onClick={toggle}>{playing ? S.pause : S.play}</button>
+              <Slider id="hw4-spread-n" label={S.nLabel(s.points[g].n)} max={last} value={g} onChange={choose} />
+              <button type="button" className="button alt" data-control="spread-play" onClick={toggle}>{playing ? S.pause : S.play}</button>
             </div>
           </div>
           <div className="hw1-charts">
-            <Figure title={S.histMean(s.points[g].n, s.m)} draw={hw.drawHistogram} data={charts.mean.data} palette={palette} tip={charts.mean.tip} off={histOff} note={S.histNote(s.points[g].meanStats, s.points[g].theory, 'mean')} />
-            <Figure title={S.histVariance(s.points[g].n, s.m)} draw={hw.drawHistogram} data={charts.variance.data} palette={palette} tip={charts.variance.tip} off={histOff} note={S.histNote(s.points[g].varStats, s.points[g].theory, 'variance')} />
+            <Figure name="spread/means" title={S.histMean(s.points[g].n, s.m)} draw={hw.drawHistogram} data={charts.mean.data} palette={palette} tip={charts.mean.tip} {...shared.chart} note={S.histNote(s.points[g].meanStats, s.points[g].theory, 'mean')} />
+            <Figure name="spread/variances" title={S.histVariance(s.points[g].n, s.m)} draw={hw.drawHistogram} data={charts.variance.data} palette={palette} tip={charts.variance.tip} {...shared.chart} note={S.histNote(s.points[g].varStats, s.points[g].theory, 'variance')} />
           </div>
-          <ChartLegend items={histLegend} palette={palette} hidden={histHidden} onToggle={toggleHist} />
+          <ChartLegend {...shared.legend} palette={palette} />
           <div className="hw1-charts">
             <Figure
+              name="spread/chart"
               title={S.chartTitle}
               draw={hw.drawLineChart}
               data={charts.spread.data}
@@ -776,10 +682,11 @@ const Inference = React.memo(function Inference({ s, job, text, palette }) {
       ) : (
         <>
           <div className="hw3-slider-row">
-            <Slider id="hw4-scatter-n" label={I.nLabel(s.points[g].n)} valueText={I.nLabel(s.points[g].n)} max={last} value={g} onChange={setChosen} />
+            <Slider id="hw4-scatter-n" label={I.nLabel(s.points[g].n)} max={last} value={g} onChange={setChosen} />
           </div>
           <div className="hw1-charts">
             <Figure
+              name="inference/coverage"
               title={I.coverageTitle}
               draw={hw.drawLineChart}
               data={charts.coverage.data}
@@ -791,7 +698,7 @@ const Inference = React.memo(function Inference({ s, job, text, palette }) {
               onToggle={toggleCoverage}
               handles={handles}
             />
-            <Figure title={I.scatterTitle(s.points[g].n, s.m)} draw={hw.drawScatter} data={charts.scatter.data} palette={palette} tip={charts.scatter.tip} legend={scatterLegend} hidden={scatterHidden} onToggle={toggleScatter} />
+            <Figure name="inference/scatter" title={I.scatterTitle(s.points[g].n, s.m)} draw={hw.drawScatter} data={charts.scatter.data} palette={palette} tip={charts.scatter.tip} legend={scatterLegend} hidden={scatterHidden} onToggle={toggleScatter} />
           </div>
           <p className="hw1-table-title"><strong>{I.tableTitle}</strong></p>
           <div tabIndex={0} className="hw1-scroll">
@@ -824,82 +731,49 @@ const Inference = React.memo(function Inference({ s, job, text, palette }) {
 // --- Gli esempi interattivi ("Prova") -----------------------------------------------------
 
 // 1.2: i dati da trascinare. Il disegno e i conti sono di homework4.js
-// (createWelfordDrag), qui i pulsanti, il cursore e la didascalia.
+// (createWelfordDrag), qui i pulsanti, il cursore e la didascalia. Il mouse e
+// un dito spostano i punti; lo zoom della riga dei valori e' nei pulsanti,
+// nella rotella e in due dita.
 const TryDrag = ({ text, palette }) => {
   const D = text.tryDrag;
   const F = text.fmt;
-  const canvasRef = useRef(null);
-  const dragRef = useRef(null);
+  const drag = useRef(null);
   const [stats, setStats] = useState(null);
   // la legenda: le parti nascoste non si disegnano, e un punto nascosto non si trascina
-  const [hidden, toggleHidden] = useHidden();
   const legend = useMemo(() => view.legends.drag(text), [text]);
-  const off = hiddenParts(legend, hidden).join(' ');
-  const settingsRef = useRef({ palette, decimal: F.decimal, hidden: [] });
-  // the canvas is a chart of the kit (chartkit/kitSource.js): the zoom of the line of the values, while the
-  // mouse and one finger still drag the points
-  const chartRef = useRef(null);
-  const { attach, tools } = useChartTools();
-  useEffect(() => {
-    settingsRef.current = { palette, decimal: F.decimal, hidden: off ? off.split(' ') : [] };
-  }, [palette, F, off]);
-  useEffect(() => {
-    if (dragRef.current) dragRef.current.setHidden(off ? off.split(' ') : []);
-  }, [off]);
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    let chart = null;
-    const drag = hw.createWelfordDrag(canvas, { ...view.DRAG, ...settingsRef.current, onChange: setStats, requestDraw: () => chart && chart.redraw() });
-    dragRef.current = drag;
-    chart = createSourceChart(canvas, drag, { palette: settingsRef.current.palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false })] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      drag.destroy();
-      dragRef.current = null;
-      chartRef.current = null;
-    };
-  }, [attach]);
-  useEffect(() => {
-    if (dragRef.current) dragRef.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
-  useEffect(() => {
-    if (dragRef.current) dragRef.current.setDecimal(F.decimal);
-  }, [F]);
+  const [hidden, toggleHidden, off] = useHiddenParts(legend);
   const k = stats ? stats.k : view.DRAG.values.length;
   const x = stats ? stats.x : view.DRAG.values[view.DRAG.values.length - 1];
-  const call = (action, ...args) => dragRef.current && dragRef.current[action](...args);
+  const call = (action, ...args) => drag.current && drag.current[action](...args);
   return (
     <div className="hw4-try">
       <Title id="hw4-try-drag" level={2}>{text.sections.tryDrag}</Title>
       <Paras list={D.intro} />
       <div className="hw3-slider-row">
-        <Slider id="hw4-drag-x" label={D.sliderLabel(k, F.sig(x, 3))} valueText={D.sliderLabel(k, F.sig(x, 3))} max={10 * (view.DRAG.hi - view.DRAG.lo)} value={Math.round(10 * (x - view.DRAG.lo))} onChange={(v) => call('setValue', k - 1, view.DRAG.lo + v / 10)} />
+        <Slider id="hw4-drag-x" label={D.sliderLabel(k, F.sig(x, 3))} max={10 * (view.DRAG.hi - view.DRAG.lo)} value={Math.round(10 * (x - view.DRAG.lo))} onChange={(v) => call('setValue', k - 1, view.DRAG.lo + v / 10)} />
         <span className="hw1-buttons">
           <button type="button" className="button alt" onClick={() => call('add', view.DRAG.lo + Math.round(Math.random() * 10 * (view.DRAG.hi - view.DRAG.lo)) / 10)} disabled={k >= hw.DATA_MAX}>{D.add}</button>
           <button type="button" className="button alt" onClick={() => call('removeLast')} disabled={k <= 2}>{D.remove}</button>
           <button type="button" className="button alt" onClick={() => call('reset')}>{D.reset}</button>
         </span>
       </div>
-      {/* posizionato, come gli altri grafici */}
       <div className="hw1-figure">
-        <div className="kit-stage kit-source">
-          <div className="kit-plot">
-            <canvas ref={canvasRef} className="hw1-canvas hw4-drag" role="img" aria-label={text.sections.tryDrag} />
-          </div>
-          {tools}
-        </div>
+        <SourceCanvas
+          name="tryDrag/data"
+          lib={hw}
+          create={(canvas, requestDraw) => hw.createWelfordDrag(canvas, { ...view.DRAG, palette, decimal: F.decimal, hidden: off, onChange: setStats, requestDraw })}
+          sourceRef={drag}
+          follow={{ setDecimal: F.decimal, setHidden: off }}
+          palette={palette}
+          label={text.sections.tryDrag}
+          className="hw1-canvas hw4-drag"
+          zoom={{ drag: false }}
+          attrs={{ role: 'img' }}
+          legend={legend}
+          hidden={hidden}
+          onToggle={toggleHidden}
+        />
       </div>
-      <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={toggleHidden} />
       <p className="hw1-caption hw4-line" aria-live="polite">{stats ? D.caption(stats) : ''}</p>
       <Paras list={D.after} />
     </div>
@@ -916,9 +790,9 @@ const TryDigits = ({ text }) => {
     <div className="hw4-try">
       <Title id="hw4-try-digits" level={2}>{text.sections.tryDigits}</Title>
       <Paras list={D.intro} />
-      <Choices label={D.datasetLabel} options={view.DIGIT_DATASETS.map((d) => [d, D.datasets[d]])} value={dataset} onChange={setDataset} />
+      <Choices name="digits-data" label={D.datasetLabel} options={view.DIGIT_DATASETS.map((d) => [d, D.datasets[d]])} value={dataset} onChange={setDataset} />
       <div className="hw3-slider-row">
-        <Slider id="hw4-digits-c" label={D.powerLabel(power)} valueText={D.powerLabel(power)} max={view.DIGIT_POWERS[1]} value={power} onChange={setPower} />
+        <Slider id="hw4-digits-c" label={D.powerLabel(power)} max={view.DIGIT_POWERS[1]} value={power} onChange={setPower} />
       </div>
       <p className="hw1-note">{D.exact(report.exact)}</p>
       <div className="hw4-digits">
@@ -980,9 +854,9 @@ const TryBessel = ({ params, text, palette }) => {
       <Title id="hw4-try-bessel" level={2}>{text.sections.tryBessel}</Title>
       <Paras list={B.intro} />
       <div className="hw3-slider-row">
-        <Slider id="hw4-bessel-n" label={B.nLabel(n)} valueText={B.nLabel(n)} max={view.BESSEL_N[1] - view.BESSEL_N[0]} value={n - view.BESSEL_N[0]} onChange={(v) => setN(view.BESSEL_N[0] + v)} />
+        <Slider id="hw4-bessel-n" label={B.nLabel(n)} max={view.BESSEL_N[1] - view.BESSEL_N[0]} value={n - view.BESSEL_N[0]} onChange={(v) => setN(view.BESSEL_N[0] + v)} />
         <span className="hw1-buttons">
-          <button type="button" className="button" onClick={() => setRun((r) => ({ ...r, playing: !r.playing }))} disabled={full}>{playing ? B.pause : B.play}</button>
+          <button type="button" className="button" data-control="bessel-play" onClick={() => setRun((r) => ({ ...r, playing: !r.playing }))} disabled={full}>{playing ? B.pause : B.play}</button>
           <button type="button" className="button alt" onClick={() => advance(1)} disabled={full}>{B.one}</button>
           <button type="button" className="button alt" onClick={() => advance(100)} disabled={full}>{B.hundred}</button>
           <button type="button" className="button alt" onClick={() => advance(1000)} disabled={full}>{B.thousand}</button>
@@ -991,6 +865,7 @@ const TryBessel = ({ params, text, palette }) => {
       </div>
       <div className="hw1-charts">
         <Figure
+          name="tryBessel/averages"
           title={B.chartTitle(n)}
           draw={hw.drawLineChart}
           data={data}
@@ -1035,15 +910,16 @@ const TryIntervals = ({ params, text, palette }) => {
     <div className="hw4-try">
       <Title id="hw4-try-intervals" level={2}>{text.sections.tryIntervals}</Title>
       <Paras list={I.intro} />
-      <Choices label={I.paramLabel} options={['mean', 'variance'].map((v) => [v, I.params[v]])} value={param} onChange={setParam} />
-      <Choices label={I.levelLabel} options={view.LEVELS.map((l) => [l, F.pct(l, 0)])} value={level} onChange={setLevel} />
-      <Choices label={I.lawLabel} options={hw.DISTRIBUTIONS.map((d) => [d, text.distNames[d]])} value={dist} onChange={setChosenLaw} />
+      <Choices name="intervals-what" label={I.paramLabel} options={['mean', 'variance'].map((v) => [v, I.params[v]])} value={param} onChange={setParam} />
+      <Choices name="intervals-level" label={I.levelLabel} options={view.LEVELS.map((l) => [l, F.pct(l, 0)])} value={level} onChange={setLevel} />
+      <Choices name="intervals-law" label={I.lawLabel} options={hw.DISTRIBUTIONS.map((d) => [d, text.distNames[d]])} value={dist} onChange={setChosenLaw} />
       <div className="hw3-slider-row">
-        <Slider id="hw4-intervals-n" label={I.nLabel(n)} valueText={I.nLabel(n)} max={view.INTERVAL_NS.length - 1} value={g} onChange={setG} />
-        <button type="button" className="button" onClick={() => setDraws({ key, batch: batch + 1 })} disabled={batch >= 99}>{I.newBatch}</button>
+        <Slider id="hw4-intervals-n" label={I.nLabel(n)} max={view.INTERVAL_NS.length - 1} value={g} onChange={setG} />
+        <button type="button" className="button" data-control="intervals-new" onClick={() => setDraws({ key, batch: batch + 1 })} disabled={batch >= 99}>{I.newBatch}</button>
       </div>
       <div className="hw1-charts">
         <Figure
+          name="tryIntervals/intervals"
           title={I.chartTitle(current, text.distNames[dist])}
           draw={hw.drawIntervals}
           data={data}
@@ -1196,7 +1072,7 @@ const Homework4 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-4" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-4" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* PART 1: le formule ricorsive di Welford */}

@@ -31,9 +31,10 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
  * calcoli, che diventa lo script globale `global`; `inner` sono i moduli che
  * la libreria importa e che finiscono dentro di lei (i parametri della
  * consegna dell'Exercise 1, la lista di parole di BIP-39 dell'Exercise 2, il
- * corpus dell'Homework #2, i record di NSL-KDD dell'Homework #6, gli SMS e
+ * corpus dell'Homework #2, l'animazione dei percorsi dell'Homework #4
+ * (shared/pathsAnimation.js), i record di NSL-KDD dell'Homework #6, gli SMS e
  * NSL-KDD dell'Homework #7, le colonne numeriche di NSL-KDD dell'Homework #8,
- * le due serie dell'Homework #10; gli Homework #3, #4 e #5 non ne hanno). `ui`
+ * le due serie dell'Homework #10; gli Homework #3 e #5 non ne hanno). `ui`
  * sono i moduli dell'interfaccia comuni a piu' homework, uniti ad app.js
  * prima di view.js: il kit dei grafici interattivi (chartkit), nell'ordine
  * in cui dipendono l'uno dall'altro. `guides: true` dice che l'homework ha le
@@ -105,8 +106,9 @@ export const HOMEWORKS = [
     source: 'hw4',
     library: 'homework4.js',
     global: 'Homework4',
-    inner: [],
+    inner: ['../shared/pathsAnimation.js'],
     ui: CHARTKIT,
+    guides: true,
     contents: 'Computations: the recurrences of Knuth and Welford, xoshiro128** and SplitMix64, the four laws of the scores,\n * the m hackers, the sampling mean and variance, hypothesis tests, charts, the animation and command line (node homework4.js [options]).',
     description: 'Homework #4 - Statistics: Welford\'s recurrence formulas, and the sampling mean and variance of m hackers on n systems.',
   },
