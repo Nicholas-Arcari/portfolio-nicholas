@@ -1715,14 +1715,26 @@ const BUSY = 15;
 
 const clamp = (v, lo, hi) => Math.min(Math.max(lo, hi), Math.max(lo, v));
 
-/** A short text on a pill, kept inside the plot; (x, y) is its middle. */
-function pill(ctx, pal, plot, text, x, y) {
+/** The corner taken by the buttons of the zoom, { left, bottom } in the pixels of the overlay, or null without them. */
+function cornerOf({ overlay }) {
+  const stage = overlay.closest('.kit-stage, .kit-source');
+  const tools = stage && stage.querySelector('.kit-tools');
+  if (!tools || tools.hidden) return null;
+  const [box, taken] = [overlay.getBoundingClientRect(), tools.getBoundingClientRect()];
+  return { left: taken.left - box.left, bottom: taken.bottom - box.top };
+}
+
+/** A short text on a pill, kept inside the plot and out of the corner of the buttons; (x, y) is its middle. */
+function pill(ctx, pal, { plot, corner }, text, x, y) {
   if (!text) return;
   ctx.font = FONT;
   const w = ctx.measureText(text).width + 14;
   const h = 20;
+  const lowest = plot.y + plot.h - h - 2;
   const left = clamp(x - w / 2, plot.x + 2, plot.x + plot.w - w - 2);
-  const top = clamp(y - h / 2, plot.y + 2, plot.y + plot.h - h - 2);
+  const free = clamp(y - h / 2, plot.y + 2, lowest);
+  const under = corner && left + w > corner.left - 4 && free < corner.bottom + 4;
+  const top = under ? Math.min(corner.bottom + 5, lowest) : free;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(left, top, w, h, 10);
   else ctx.rect(left, top, w, h);
@@ -1763,11 +1775,11 @@ const SHAPES = {
     if (m.axis === 'x') {
       const at = y + h - 9 - inside;
       arrow(ctx, x + 22, at, x + w - 10, at);
-      pill(ctx, pal, f.plot, m.text, x + w * 0.56, at - 15);
+      pill(ctx, pal, f, m.text, x + w * 0.56, at - 15);
     } else {
       arrow(ctx, x + 11, y + h - 20, x + 11, y + 10 + inside);
       ctx.font = FONT;
-      pill(ctx, pal, f.plot, m.text, x + 26 + ctx.measureText(m.text || '').width / 2, y + 18 + inside);
+      pill(ctx, pal, f, m.text, x + 26 + ctx.measureText(m.text || '').width / 2, y + 18 + inside);
     }
   },
   /** A point: { x, y, text }. */
@@ -1776,7 +1788,7 @@ const SHAPES = {
     if (at.x === null) return;
     ring(ctx, at.x, at.y, beat);
     const above = at.y - 26 > f.plot.y;
-    pill(ctx, pal, f.plot, m.text, at.x, above ? at.y - 24 : at.y + 26);
+    pill(ctx, pal, f, m.text, at.x, above ? at.y - 24 : at.y + 26);
   },
   /** The rectangle of something under the pointer, in pixels: { rect, text }. */
   rect(ctx, f, pal, m, beat) {
@@ -1785,7 +1797,7 @@ const SHAPES = {
     ctx.fillRect(x - 2, y, Math.max(6, width) + 4, height);
     ctx.globalAlpha = 1;
     ctx.strokeRect(x - 2, y + 1, Math.max(6, width) + 4, height - 2);
-    if (f) pill(ctx, pal, f.plot, m.text, x + width / 2, y + 16);
+    if (f) pill(ctx, pal, f, m.text, x + width / 2, y + 16);
   },
   /** A vertical line at x: { x, text }. */
   here(ctx, f, pal, m) {
@@ -1797,7 +1809,7 @@ const SHAPES = {
     ctx.lineTo(at, f.plot.y + f.plot.h);
     ctx.stroke();
     ctx.setLineDash([]);
-    pill(ctx, pal, f.plot, m.text, at, f.plot.y + 16);
+    pill(ctx, pal, f, m.text, at, f.plot.y + 16);
   },
   /** A horizontal line at y: { y, text }. */
   level(ctx, f, pal, m) {
@@ -1808,7 +1820,7 @@ const SHAPES = {
     ctx.lineTo(f.plot.x + f.plot.w, at);
     ctx.stroke();
     ctx.setLineDash([]);
-    pill(ctx, pal, f.plot, m.text, f.plot.x + f.plot.w * 0.5, at - 14 > f.plot.y + 8 ? at - 14 : at + 14);
+    pill(ctx, pal, f, m.text, f.plot.x + f.plot.w * 0.5, at - 14 > f.plot.y + 8 ? at - 14 : at + 14);
   },
   /** A stretch of the x axis: { x0, x1, text }. */
   span(ctx, f, pal, m) {
@@ -1827,7 +1839,7 @@ const SHAPES = {
     }
     ctx.stroke();
     ctx.setLineDash([]);
-    pill(ctx, pal, f.plot, m.text, (a + b) / 2, f.plot.y + 16);
+    pill(ctx, pal, f, m.text, (a + b) / 2, f.plot.y + 16);
   },
   /** A stretch of the y axis: { y0, y1, text }. */
   strip(ctx, f, pal, m) {
@@ -1838,7 +1850,7 @@ const SHAPES = {
     ctx.globalAlpha = 0.13;
     ctx.fillRect(f.plot.x, a, f.plot.w, b - a);
     ctx.globalAlpha = 1;
-    pill(ctx, pal, f.plot, m.text, f.plot.x + f.plot.w * 0.5, (a + b) / 2);
+    pill(ctx, pal, f, m.text, f.plot.x + f.plot.w * 0.5, (a + b) / 2);
   },
   /** How far apart two heights are at x: { x, y0, y1, text }. */
   gap(ctx, f, pal, m) {
@@ -1857,7 +1869,7 @@ const SHAPES = {
     const right = a.x < f.plot.x + f.plot.w * 0.6;
     ctx.font = FONT;
     const half = ctx.measureText(m.text || '').width / 2 + 16;
-    pill(ctx, pal, f.plot, m.text, right ? a.x + half : a.x - half, (top + bottom) / 2);
+    pill(ctx, pal, f, m.text, right ? a.x + half : a.x - half, (top + bottom) / 2);
   },
 };
 
@@ -1910,13 +1922,14 @@ function marks() {
       step();
     },
     overlay(ctx, f, pal) {
+      const frame = f && list.length ? { ...f, corner: cornerOf(chart) } : f;
       for (const m of list) {
-        if (!f && m.type !== 'rect') continue;
+        if (!frame && m.type !== 'rect') continue;
         ctx.save();
         ctx.strokeStyle = pal.highlight;
         ctx.fillStyle = pal.highlight;
         ctx.lineWidth = 2;
-        SHAPES[m.type](ctx, f, pal, m, beat());
+        SHAPES[m.type](ctx, frame, pal, m, beat());
         ctx.restore();
       }
     },
@@ -2594,7 +2607,7 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
     hundred,
     /** How many times as much: "1.4", "6", "25". */
     fold: (v) => plain(Number(v.toFixed(v < 10 ? 1 : 0))),
-    /** How often something happens: "5 times out of 100", "1 time in 2,000", "almost never". */
+    /** How often something happens, after any verb: "5 times out of 100", "1 time in 2,000", "less than 1 time in a million". */
     often: (p) => {
       if (p >= 0.995) return always;
       if (p >= 0.0195) return outOf(hundred(p));
@@ -2604,8 +2617,8 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
 }
 
 const NUMBERS = Object.freeze({
-  it: numbers({ decimal: ',', thousands: '.', na: 'n/d', times: '×', outOf: (n) => `${n} volte su 100`, one: (n) => `1 volta su ${n}`, always: 'quasi sempre', never: 'quasi mai' }),
-  en: numbers({ decimal: '.', thousands: ',', na: 'n/a', times: '×', outOf: (n) => `${n} times out of 100`, one: (n) => `1 time in ${n}`, always: 'almost always', never: 'almost never' }),
+  it: numbers({ decimal: ',', thousands: '.', na: 'n/d', times: '×', outOf: (n) => `${n} volte su 100`, one: (n) => `1 volta su ${n}`, always: 'quasi sempre', never: 'meno di 1 volta su un milione' }),
+  en: numbers({ decimal: '.', thousands: ',', na: 'n/a', times: '×', outOf: (n) => `${n} times out of 100`, one: (n) => `1 time in ${n}`, always: 'almost always', never: 'less than 1 time in a million' }),
 });
 
 /** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, hundred, fold, often. */
@@ -3215,6 +3228,7 @@ function controlNode(control) {
  * of the actions of the step. update(view) shows a view:
  *   question, finished, open, labels (kitLabels(lang).guide)
  *   index, count, last       where the guide is
+ *   kind                     what the step asks for (the KINDS of kitGuide.js, or 'page' for something to do on the page): the tests read it
  *   text, so, note, after    the words: the step, whether it is the answer to the question, how to do it, what came of it
  *   answers [{ label, state: 'right', 'wrong' or null }], locked
  *   control { spec, read, change }, actions [{ id, label, main, off }]
@@ -3319,6 +3333,7 @@ function createCard(host, act) {
       const p = panel;
       const L = view.labels;
       ask.setAttribute('aria-controls', id);
+      p.node.dataset.step = view.kind;
       p.node.setAttribute('aria-label', L.region);
       p.close.setAttribute('aria-label', L.close);
       p.close.title = L.close;
@@ -3401,6 +3416,9 @@ function reached(hit, place, chart) {
   return at.x >= x - NEAR && at.x <= x + width + NEAR && at.y >= y - NEAR && at.y <= y + height + NEAR;
 }
 
+// whether the chart has an animation now: it may come later, with the first results
+const canPlay = (player) => !!player && player.state().frames > 1;
+
 /**
  * The kinds of steps. A kind has only the methods it needs; `m` is what the
  * step remembers while the guide is open (m.done: the reader did it), `stage`
@@ -3408,7 +3426,7 @@ function reached(hit, place, chart) {
  *   task                     the step asks for something
  *   enter(step, m, stage)    prepares the chart; may return the function that puts it back
  *   check(step, m, stage)    whether the thing asked for has happened, looked at every now and then
- *   view(step, m, stage)     what the card shows besides the words: { text, note, after, answers, control, actions }
+ *   view(step, m, stage)     what the card shows besides the words: { text, note, after, answers, control, actions, kind }
  *   act(id, value, step, m, stage)   the reader pressed something
  */
 const KINDS = {
@@ -3533,14 +3551,15 @@ const KINDS = {
     check: (step, m, { params, context }) => !!step.until(params(given(step.key, context())), context(), m.start),
     view(step, m, { control, context }) {
       const key = given(step.key, context());
-      return { control: key ? control(key) : null };
+      // without a key the thing to move is on the page, not in the card
+      return key ? { control: control(key) } : { kind: 'page' };
     },
   },
 
   watch: {
     task: true,
-    check: (step, m, { player }) => !!m.started && !!player && !player.state().playing && player.state().t >= player.state().frames - 1,
-    view: (step, m, { player, labels }) => ({ actions: player ? [{ id: 'play', label: player.state().playing ? labels.pause : m.done ? labels.replay : labels.play, main: !m.done }] : [] }),
+    check: (step, m, { player }) => !!m.started && canPlay(player) && !player.state().playing && player.state().t >= player.state().frames - 1,
+    view: (step, m, { player, labels }) => ({ actions: canPlay(player) ? [{ id: 'play', label: player.state().playing ? labels.pause : m.done ? labels.replay : labels.play, main: !m.done }] : [] }),
     act(id, value, step, m, { player, refresh }) {
       m.started = true;
       player.toggle();
@@ -3553,7 +3572,7 @@ const KINDS = {
  * The guide of a chart, inside `host` (an empty node under it). The tools:
  * chart (kitChart.js), marks and pencil (its plugins kitMarks.js and
  * kitSketch.js), handles (the plugin of its lines to drag) and player, when
- * the chart has them. set(guide, lang) gives the guide (kitSteps.js; null for
+ * the chart has them (its animation may come later, with the first results). set(guide, lang) gives the guide (kitSteps.js; null for
  * none) and the language of its words and numbers: called again, it changes
  * them where they are. destroy() takes everything away.
  */
@@ -3641,6 +3660,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
       finished,
       open: true,
       labels,
+      kind: s.kind,
       index,
       count: steps.length,
       last: index === steps.length - 1,
@@ -4154,7 +4174,7 @@ function createFigure(options) {
   bar.update(player.state());
 
   const guideHost = el('div', { class: 'kit-guide' });
-  const guide = attachGuide(guideHost, { chart, marks, pencil, handles, player: animation ? player : null });
+  const guide = attachGuide(guideHost, { chart, marks, pencil, handles, player });
   guide.set(options.guide || null, lang);
 
   const makeLegend = () => legend(
@@ -4273,14 +4293,14 @@ const REPLACED_MS = 1500;
 let releasedAt = -Infinity;
 const replacing = () => Date.now() - releasedAt < REPLACED_MS;
 
-/** Releases the charts and the controls of a region that is about to be replaced: those inside it, and itself if it is one. */
+/** Releases the charts, the controls and the drawings with a label of a region that is about to be replaced: those inside it, and itself if it is one. */
 function releaseFigures(region) {
   if (region.nodeType !== Node.ELEMENT_NODE) return;
   const within = (selector) => [...(region.matches(selector) ? [region] : []), ...region.querySelectorAll(selector)];
   const figures = within('figure.kit-figure');
   if (figures.length) releasedAt = Date.now();
   for (const figure of figures) if (figure.kit) figure.kit.destroy();
-  for (const box of within('.kit-controls, .kit-stage')) if (box.kitRelease) box.kitRelease();
+  for (const box of within('.kit-controls, .kit-stage, .kit-drawing')) if (box.kitRelease) box.kitRelease();
 }
 
 /**
@@ -4355,10 +4375,11 @@ var kitPage$ = (function () {
 
 // src/pages/statistics/chartkit/kitPage.js
 // I pezzi di pagina che i programmi scaricabili hanno in comune: i comandi
-// messi uno per uno (cursori, scelte, elenchi), chi costruisce i grafici di
-// un homework, e il modo in cui una regione cambia contenuto senza rifare i
-// grafici che ci sono gia'. La pagina React ha gli stessi comandi in
-// PageControls.jsx, e i suoi grafici restano al loro posto da soli.
+// messi uno per uno (cursori, scelte, elenchi, pulsanti), chi costruisce i
+// grafici di un homework, e il modo in cui una regione cambia contenuto
+// senza rifare i grafici che ci sono gia'. La pagina React ha gli stessi
+// comandi in PageControls.jsx, e i suoi grafici restano al loro posto da
+// soli.
 //
 // Un comando porta il suo nome in data-control: la guida di un grafico
 // (kitGuide.js) lo trova da li' e lo mostra anche nella sua scheda.
@@ -4405,6 +4426,9 @@ function choices(name, label, options, value, onChange) {
   node.set(value);
   return node;
 }
+
+/** A button that does something; its name, or null, is for the guide that asks to press it. */
+const action = (name, label, onclick, disabled = false) => el('button', { type: 'button', class: 'btn alt small', 'data-control': name, text: label, onclick, disabled });
 
 /** A choice from a long list, [value, name]. */
 function select(id, label, options, value, onChange) {
@@ -4540,7 +4564,7 @@ function fill(region, ...nodes) {
   graft(region, nodes.flat(Infinity).filter((node) => node !== null && node !== undefined && node !== false).map((node) => (node instanceof Node ? node : document.createTextNode(String(node)))));
 }
 
-return { slider, choices, select, chartMaker, refresh, fill };
+return { slider, choices, action, select, chartMaker, refresh, fill };
 })();
 
 var kitRuns$ = (function () {
