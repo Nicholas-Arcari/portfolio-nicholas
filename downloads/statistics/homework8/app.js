@@ -465,9 +465,9 @@ function special(points, goal) {
   return pick ? { x, y } : null;
 }
 
-// the same for a list of bars or cells, by their place in the list
+// the same for a list of bars or cells, by their place in the list; the values may be a typed array
 const specialIndex = (values, goal) => {
-  const at = special(values.map((v, i) => [i, v]).filter(([, v]) => finite(v)), goal);
+  const at = special(Array.from(values, (v, i) => [i, v]).filter(([, v]) => finite(v)), goal);
   return at && { index: at.x };
 };
 
@@ -491,9 +491,9 @@ const LINES = family({
 const BARS = family({
   parts: (d) => ['bars', ...(d.expected === null || d.expected === undefined ? [] : ['expected']), ...(d.highlight === undefined || d.highlight === null ? [] : ['highlight'])],
   trace(d, part = 'bars') {
-    if (part === 'bars') return d.values.map((v, i) => [i + 0.5, v]);
+    if (part === 'bars') return Array.from(d.values, (v, i) => [i + 0.5, v]);
     if (part !== 'expected' || d.expected === null || d.expected === undefined) return null;
-    return d.values.map((v, i) => [i + 0.5, Array.isArray(d.expected) ? d.expected[i] : d.expected]);
+    return Array.from(d.values, (v, i) => [i + 0.5, typeof d.expected === 'number' ? d.expected : d.expected[i]]);
   },
   place: (d, goal) => specialIndex(d.values, goal),
   enter: 'grow',
@@ -534,7 +534,7 @@ const GUESSES = family({
   enter: 'grow',
 });
 
-const ROWS = family({ parts: (d) => (d.rows[0] ? d.rows[0].values.map((v, j) => `seg:${j}`) : []) });
+const ROWS = family({ parts: (d) => (d.rows[0] ? Array.from(d.rows[0].values, (v, j) => `seg:${j}`) : []) });
 const GROUPS = family({
   parts: (d) => d.series.map((s, i) => `series:${i}`),
   enter: 'grow',
@@ -2680,6 +2680,9 @@ var kitSteps$ = (function () {
 // scrivono mai a mano, e seguono i comandi. Vale anche per le parti da
 // accendere e per i segni. Quello che si legge spesso da un grafico e' in
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
+//
+// Un passo che serve solo qualche volta ha `when: (c) => ...`: si decide
+// quando la guida si apre, e se non serve non si vede.
 const { glue } = kitGlue$;
 
 /** A guide: the question the chart answers, and the steps. */
@@ -2719,8 +2722,9 @@ const so = (text, more = {}) => tell(text, { so: true, ...more });
 /**
  * A place to find on the chart with the pointer or with a finger: 'max',
  * 'min', 'first', 'last' of a part (its family knows where), or a function
- * (c) => { x, y } or { index }. Once found, what the label of the chart says
- * there goes in the card, followed by `after`; with `quiet` only `after` does.
+ * (c) => { x, y } or { index }, or a list of them when any will do. Once
+ * found, what the label of the chart says there goes in the card, followed
+ * by `after`; with `quiet` only `after` does.
  */
 const find = (goal, { part = null, text = null, after = null, quiet = false, ...more } = {}) => ({ kind: 'find', goal, part, text, after, quiet, ...more });
 
@@ -2794,6 +2798,16 @@ const meanOf = (c) => {
   const total = c.data.bars.reduce((s, b) => s + b.count, 0);
   return total ? c.data.bars.reduce((s, b) => s + b.count * middleOf(b), 0) / total : 0;
 };
+/** Between which values lies the given share of what a histogram holds, with as much left out on one side as on the other: [from, to], at the edges of its bars. */
+function middleShare(c, share = 0.95) {
+  const { bars } = c.data;
+  const out = (bars.reduce((s, b) => s + b.count, 0) * (1 - share)) / 2;
+  const edge = (list) => {
+    let seen = 0;
+    return list.find((b) => (seen += b.count) > out) || list[list.length - 1];
+  };
+  return [edge(bars).from, edge([...bars].reverse()).to];
+}
 /** The height at x of a curve given by its points [x, y]. */
 function heightAt(points, x) {
   const k = points.findIndex((p) => p[0] >= x);
@@ -2813,20 +2827,41 @@ const layerOf = (c, part, kind = null) => {
   }
   return null;
 };
-/** How many arrivals, people or connections a cloud of points stands for. */
-const sizeOf = (layer) => (layer.weights ? Array.from(layer.weights).reduce((s, w) => s + w, 0) : layer.xs.length);
 /** The height at x of a line or of a curve of a plane. */
 const followed = (layer) => (layer.points ? (x) => heightAt(layer.points, x) : (x) => layer.a + layer.b * x);
-/** How much of the differences between the heights of some points a line or a curve accounts for: 0 nothing, 1 everything. */
+
+// ---- le nuvole di punti: un punto puo' valerne tanti uguali (weights)
+
+const weightOf = (cloud, i) => (cloud.weights ? cloud.weights[i] : 1);
+/** How many arrivals, people or connections a cloud of points stands for. */
+const sizeOf = (cloud) => (cloud.weights ? Array.from(cloud.weights).reduce((s, w) => s + w, 0) : cloud.xs.length);
+/** A sum over a cloud, every point counted as many times as it stands for. */
+const total = (cloud, value) => Array.from(cloud.xs).reduce((s, x, i) => s + weightOf(cloud, i) * value(x, cloud.ys[i]), 0);
+/** The centre of a cloud: the mean of each of the two measures. */
+const centreOf = (cloud) => ({ x: total(cloud, (x) => x) / sizeOf(cloud), y: total(cloud, (x, y) => y) / sizeOf(cloud) });
+/** How much the two measures of a cloud go together along a line: r, from -1 to 1; NaN when one of them never changes. */
+function linkOf(cloud) {
+  const { x: mx, y: my } = centreOf(cloud);
+  const [xx, yy, xy] = [(x) => (x - mx) ** 2, (x, y) => (y - my) ** 2, (x, y) => (x - mx) * (y - my)].map((value) => total(cloud, value));
+  return xx > 0 && yy > 0 ? Math.max(-1, Math.min(1, xy / Math.sqrt(xx * yy))) : NaN;
+}
+/** How much of the differences between the heights of a cloud a line or a curve accounts for: 0 nothing, 1 everything. */
 function explainedBy(cloud, layer) {
   const at = followed(layer);
-  const n = sizeOf(cloud);
-  const w = (i) => (cloud.weights ? cloud.weights[i] : 1);
-  const ys = Array.from(cloud.ys);
-  const mean = ys.reduce((s, y, i) => s + w(i) * y, 0) / n;
-  const left = ys.reduce((s, y, i) => s + w(i) * (y - at(cloud.xs[i])) ** 2, 0);
-  const all = ys.reduce((s, y, i) => s + w(i) * (y - mean) ** 2, 0);
-  return all > 0 ? Math.max(0, 1 - left / all) : 0;
+  const { y: mean } = centreOf(cloud);
+  const all = total(cloud, (x, y) => (y - mean) ** 2);
+  return all > 0 ? Math.max(0, 1 - total(cloud, (x, y) => (y - at(x)) ** 2) / all) : 0;
+}
+/** The size of a typical height of a cloud, above or below zero. */
+const typicalHeight = (cloud) => Math.sqrt(total(cloud, (x, y) => y * y) / sizeOf(cloud));
+/** The place in the cloud of the point for which value(x, y, weight) is largest. */
+const topOf = (cloud, value) => Array.from(cloud.xs, (x, i) => value(x, cloud.ys[i], weightOf(cloud, i))).reduce((best, v, i, list) => (v > list[best] ? i : best), 0);
+/** Where the point i of a cloud is. */
+const pointOf = (cloud, i) => ({ x: cloud.xs[i], y: cloud.ys[i] });
+/** The same cloud without the point i. */
+function without(cloud, i) {
+  const others = (list) => list && Array.from(list).filter((v, k) => k !== i);
+  return { xs: others(cloud.xs), ys: others(cloud.ys), weights: others(cloud.weights) };
 }
 /** The point of a cloud that lies furthest to the right and is still inside the chart. */
 const lastInside = (c, part = 'points') => {
@@ -2839,7 +2874,7 @@ const lastInside = (c, part = 'points') => {
   return best;
 };
 
-return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, heightAt, layerOf, sizeOf, followed, explainedBy, lastInside };
+return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, middleShare, heightAt, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
 })();
 
 var kitRecipes$ = (function () {
@@ -2850,7 +2885,7 @@ var kitRecipes$ = (function () {
 // un grafico di quella specie si spiega sempre con le stesse parole; chi
 // scrive la guida ci mette la domanda, che cosa sono i dati e la risposta. Una
 // ricetta restituisce una guida come quelle scritte a mano (kitSteps.js).
-const { lastInside, layerOf, sizeOf } = kitRead$;
+const { lastInside, layerOf, pointOf, sizeOf, topOf, typicalHeight } = kitRead$;
 const { find, guide, light, look, so } = kitSteps$;
 
 const on = (v, c) => (typeof v === 'function' ? v(c) : v);
@@ -2929,7 +2964,54 @@ const quantiles = ({ ask, what, x = ['quanto doveva essere', 'what it should be'
     so(answer),
   );
 
-return { join, TALLER, HIGHEST_BAR, POWERS, THE_TIME, byChance, largestGap, staircase, quantiles };
+// ---------------------------------------------------------------------------
+// Le nuvole di punti, con le rette e le curve che ci passano in mezzo
+// ---------------------------------------------------------------------------
+
+/** What a point of a cloud is. */
+const PAIRS = ['Ogni punto è una coppia di misure: una in orizzontale, l\'altra in verticale.', 'Each point is a pair of measures: one across, the other upwards.'];
+/** The same, when equal points are drawn once. */
+const pairs = (c) => (layerOf(c, 'points', 'points').weights ? join(PAIRS, ['I punti più grandi ne contano tanti uguali.', 'The larger points stand for many equal ones.'])(c) : PAIRS);
+/** The axes of a cloud whose measures have names of their own on the chart. */
+const TWO_MEASURES = { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] };
+
+/**
+ * The two ways to guess one measure from the other, as two lines or two
+ * curves of one cloud ('yx' and 'xy'). `what`: what they are, a line or a
+ * curve; `steps`: more steps before the answer.
+ */
+const bothWays = ({ ask, what, steps = [], answer }) =>
+  guide(
+    ask,
+    look(pairs, TWO_MEASURES),
+    light('yx', [`Questa ${what[0]} è fatta per indovinare l'altezza sapendo dove si è in orizzontale: rende piccoli gli errori in verticale.`, `This ${what[1]} is made to guess the height from the place across: it keeps the vertical errors small.`]),
+    light('xy', ['Questa fa il contrario: conosce l\'altezza e indovina il posto in orizzontale. Rende piccoli gli errori di lato.', 'This one does the opposite: it knows the height and guesses the place across. It keeps the sideways errors small.']),
+    ...steps,
+    so(answer),
+  );
+
+/** What is left after a prediction, point by point, around zero; `steps`: what to look at in it. */
+const leftOver = ({ ask, steps }) =>
+  guide(
+    ask,
+    look(['Ogni punto dice di quanto la previsione ha sbagliato. Sopra lo zero il valore vero era più alto, sotto più basso.', 'Each point says by how much the prediction was off. Above zero the true value was higher, below it lower.'], { x: TWO_MEASURES.x, y: ['di quanto si è sbagliato', 'how far off it was'] }),
+    ...steps,
+    so(['Se il modello è buono resta una nuvola senza forma. Se si vede ancora un disegno, una curva o un ventaglio, il modello non ha capito qualcosa.', 'If the model is good, a shapeless cloud is left. If a pattern still shows, a curve or a fan, the model has missed something.']),
+  );
+
+/** The point of a cloud of errors that is furthest from zero, to find, and how it compares with a typical one. */
+const worstError = (part = 'points') => {
+  const cloud = (c) => layerOf(c, part, 'points');
+  const worst = (c) => pointOf(cloud(c), topOf(cloud(c), (x, y) => Math.abs(y)));
+  return find(worst, {
+    part,
+    quiet: true,
+    text: ['Trovate l\'errore più grande, il punto più lontano dallo zero: passateci sopra, o toccatelo.', 'Find the largest error, the point furthest from zero: move over it, or tap it.'],
+    after: (c) => [`Qui si sbaglia di ${c.F.sig(Math.abs(worst(c).y), 3)}, ${c.F.fold(Math.abs(worst(c).y) / typicalHeight(cloud(c)))} volte il solito.`, `Here it is off by ${c.F.sig(Math.abs(worst(c).y), 3)}, ${c.F.fold(Math.abs(worst(c).y) / typicalHeight(cloud(c)))} times as much as usual.`],
+  });
+};
+
+return { join, TALLER, HIGHEST_BAR, POWERS, THE_TIME, byChance, largestGap, staircase, quantiles, PAIRS, pairs, TWO_MEASURES, bothWays, leftOver, worstError };
 })();
 
 var kitControls$ = (function () {
@@ -3296,14 +3378,22 @@ const LOOK_MS = 150;
 /** How close, in pixels, the pointer must come to the place to find. */
 const NEAR = 10;
 
-// the place a `find` step asks for: from its function, or from the family of the chart
-const placeOf = (step, stage) => (typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
+// the places that a `find` step accepts, from its function or from the family of the chart: any of them will do, and the first is the one to show
+const placesOf = (step, stage) => listOf(typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
 
-// whether the thing under the pointer is the one to find
+const centre = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
+
+// whether the thing under the pointer is the one to find, or so close to it that a hand cannot tell them apart
 function reached(hit, place, chart) {
-  if (!place) return false;
-  // many bars in one column of pixels: the pointer is on all of them
-  if (place.index !== undefined) return hit.index === undefined ? place.index >= hit.from && place.index < hit.to : hit.index === place.index;
+  if (place.index !== undefined) {
+    // many bars in one column of pixels: the pointer is on all of them
+    if (hit.index === undefined ? place.index >= hit.from && place.index < hit.to : hit.index === place.index) return true;
+    // bars thinner than a fingertip: one right next to it will do
+    const there = chart.read(place);
+    if (!there || !hit.rect) return false;
+    const [a, b] = [centre(hit.rect), centre(there.hit.rect)];
+    return Math.abs(a[0] - b[0]) < NEAR && Math.abs(a[1] - b[1]) < NEAR;
+  }
   const f = chart.getFrame();
   if (!f || !hit.rect) return false;
   const at = pixelAt(f, place.x, place.y);
@@ -3328,10 +3418,13 @@ const KINDS = {
     task: true,
     enter(step, m, stage) {
       return stage.chart.on('hit', (said) => {
-        const place = placeOf(step, stage);
-        if (m.done || !said || !reached(said.hit, place, stage.chart)) return;
+        if (m.done || !said) return;
+        const places = placesOf(step, stage);
+        const at = places.findIndex((place) => reached(said.hit, place, stage.chart));
+        if (at < 0) return;
+        m.at = at;
         // the words of the place itself: the pointer may be on the point next to it
-        m.said = (stage.chart.read(place) || said).text;
+        m.said = (stage.chart.read(places[at]) || said).text;
         stage.done();
       });
     },
@@ -3341,13 +3434,14 @@ const KINDS = {
       actions: m.done ? [] : [{ id: 'show', label: labels.show }],
     }),
     act(id, value, step, m, stage) {
-      const place = placeOf(step, stage);
+      const place = placesOf(step, stage)[0];
       const said = place && stage.chart.read(place);
+      m.at = 0;
       m.said = said && said.text;
       stage.done();
     },
     marks(step, m, stage) {
-      const place = m.done && placeOf(step, stage);
+      const place = m.done && placesOf(step, stage)[m.at];
       if (!place) return [];
       if (place.index === undefined) return [{ type: 'point', x: place.x, y: place.y }];
       const said = stage.chart.read(place);
@@ -3465,6 +3559,7 @@ const KINDS = {
  */
 function attachGuide(host, { chart, marks, pencil, handles = null, player = null }) {
   let now = null; // the guide
+  let steps = []; // its steps, chosen when it opens: some are there only if the chart is in a certain way
   let lang = 'en';
   let open = false;
   let finished = false;
@@ -3479,7 +3574,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   const params = (key) => paramsNear(host, key);
   const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
   const say = (text) => inWords(text, context());
-  const step = () => now.steps[index];
+  const step = () => steps[index];
   const kind = () => KINDS[step().kind];
 
   const stage = {
@@ -3547,8 +3642,8 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
       open: true,
       labels,
       index,
-      count: now.steps.length,
-      last: index === now.steps.length - 1,
+      count: steps.length,
+      last: index === steps.length - 1,
       so: s.so,
       answers: [],
       actions: [],
@@ -3589,6 +3684,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   const start = () => {
     open = true;
     memory = [];
+    steps = now.steps.filter((s) => !s.when || s.when(context()));
     enter(0);
   };
   const stop = () => {
@@ -3612,7 +3708,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
       leave();
       enter(Math.max(0, index - 1));
     } else if (action === 'next') {
-      if (index < now.steps.length - 1) {
+      if (index < steps.length - 1) {
         leave();
         enter(index + 1);
       } else {
@@ -4338,6 +4434,7 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  *   source(name, { make, label, kind, items, attrs, zoom })   a canvas that draws itself, with its legend under it:
  *     make(canvas, { palette, hidden, requestDraw }) gives the source (kitSource.js). Returns { source, chart, stage, legend };
  *     the stage, when its region goes away, releases the source too
+ *   shared(name, items, figures, onHide)   one legend for a group of charts: what it hides and lights, it does in all of them
  */
 function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const kept = new Map();
@@ -4362,6 +4459,21 @@ function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
         if (made.destroy) made.destroy();
       };
       return { source: made, chart, stage: box.stage, legend: items && legend(items, (parts) => made.setHidden(parts), hidden, palette(), (parts) => chart.setLight(parts)) };
+    },
+    shared(name, items, figures, onHide = null) {
+      const hidden = keep(name);
+      const hide = (parts) => figures.forEach((chart) => chart.kit.setHidden(parts));
+      hide(partsOf(items, hidden));
+      return legend(
+        items,
+        (parts) => {
+          hide(parts);
+          if (onHide) onHide(parts);
+        },
+        hidden,
+        palette(),
+        (parts) => figures.forEach((chart) => chart.kit.chart.setLight(parts)),
+      );
     },
   };
 }
@@ -4611,6 +4723,7 @@ function datasetLabel(choice, text) {
 
 /** Above this many points the residuals are not drawn: they would cover everything. */
 const RESIDUALS_LIMIT = 2500;
+const drawsResiduals = (points) => points.xs.length <= RESIDUALS_LIMIT;
 
 const residualSegments = (xs, ys, a, b) => {
   const list = new Float64Array(4 * xs.length);
@@ -4639,7 +4752,7 @@ function scatterData(points, m, names, { both = true, lines = true, residuals = 
   if (quadrants) data.quadrants = { x: m.meanX, y: m.meanY, part: 'quadrants' };
   if (lines && m.byx !== null) data.lines.push({ a: m.ayx, b: m.byx, along: 'x', color: 1, part: 'yx' });
   if (both && m.bxy !== null) data.lines.push({ a: m.axy, b: m.bxy, along: 'y', color: 2, dashed: true, part: 'xy' });
-  if (residuals && m.byx !== null && points.xs.length <= RESIDUALS_LIMIT) data.segments = [{ list: residualSegments(points.xs, points.ys, m.ayx, m.byx), part: 'residuals' }];
+  if (residuals && m.byx !== null && drawsResiduals(points)) data.segments = [{ list: residualSegments(points.xs, points.ys, m.ayx, m.byx), part: 'residuals' }];
   return { data, groups };
 }
 
@@ -4695,7 +4808,7 @@ function lineData(points, m, line, names, decimal = '.') {
     { a: line.a, b: line.b, along: 'x', color: 'highlight', part: 'line' },
     { a: m.ayx, b: m.byx, along: 'x', color: 1, dashed: true, width: 1.5, part: 'best' },
   ];
-  if (points.xs.length <= RESIDUALS_LIMIT) data.segments = [{ list: residualSegments(points.xs, points.ys, line.a, line.b), part: 'residuals', color: 'highlight', alpha: 0.55 }];
+  if (drawsResiduals(points)) data.segments = [{ list: residualSegments(points.xs, points.ys, line.a, line.b), part: 'residuals', color: 'highlight', alpha: 0.55 }];
   data.markers = [];
   return { data, groups };
 }
@@ -4887,12 +5000,14 @@ const legends = {
     { label: text.legends.fisher, color: 3, dashed: true, parts: ['fisher'] },
     { label: text.legends.rho, paletteKey: 'reference', dashed: true, parts: ['marker'] },
   ],
-  line: (text) => [
-    { label: text.legends.points, color: 0, box: true, parts: ['points'] },
-    { label: text.legends.yourLine, paletteKey: 'highlight', parts: ['line'] },
-    { label: text.legends.yourResiduals, paletteKey: 'highlight', box: true, parts: ['residuals'] },
-    { label: text.legends.best, color: 1, dashed: true, parts: ['best'] },
-  ],
+  // the residuals last: where there are too many to draw them, the other items keep their places
+  line: (text, { residuals = true } = {}) =>
+    [
+      { label: text.legends.points, color: 0, box: true, parts: ['points'] },
+      { label: text.legends.yourLine, paletteKey: 'highlight', parts: ['line'] },
+      { label: text.legends.best, color: 1, dashed: true, parts: ['best'] },
+      residuals && { label: text.legends.yourResiduals, paletteKey: 'highlight', box: true, parts: ['residuals'] },
+    ].filter(Boolean),
   functional: (text) => [
     { label: text.legends.levels, color: 6, parts: ['levels'] },
     { label: text.legends.currentLevel, paletteKey: 'highlight', dashed: true, parts: ['current'] },
@@ -5225,7 +5340,395 @@ function pageFacts() {
   };
 }
 
-return { SECTIONS, tocEntries, DATA_DEFAULT, datasetChoice, datasetKey, datasetNames, datasetLabel, RESIDUALS_LIMIT, scatterData, anscombeData, LINE_B_STEPS, LINE_C_STEPS, lineB, lineC, lineIndexB, lineIndexC, lineOf, lineStart, lineBest, lineData, functionalData, RHO_POINTS, rhoData, residualData, galtonData, meanData, heatmapData, barsData, evolutionData, legends, tips, LINKED_TABLES, links, RHO_DEFAULT, SAMPLING_START, samplingSlice, MEAN_START, CPA_START, MATRIX_START, IDENTITY_DATASETS, identityRow, identityRows, RANK_DATASETS, rankRows, cancellationRows, testRows, scheduleFrameJob, pParts, quadrantSums, linesAngle, stableFrom, pageFacts };
+return { SECTIONS, tocEntries, DATA_DEFAULT, datasetChoice, datasetKey, datasetNames, datasetLabel, RESIDUALS_LIMIT, drawsResiduals, scatterData, anscombeData, LINE_B_STEPS, LINE_C_STEPS, lineB, lineC, lineIndexB, lineIndexC, lineOf, lineStart, lineBest, lineData, functionalData, RHO_POINTS, rhoData, residualData, galtonData, meanData, heatmapData, barsData, evolutionData, legends, tips, LINKED_TABLES, links, RHO_DEFAULT, SAMPLING_START, samplingSlice, MEAN_START, CPA_START, MATRIX_START, IDENTITY_DATASETS, identityRow, identityRows, RANK_DATASETS, rankRows, cancellationRows, testRows, scheduleFrameJob, pParts, quadrantSums, linesAngle, stableFrom, pageFacts };
+})();
+
+var guides$ = (function () {
+'use strict';
+
+// src/pages/statistics/hw8/guides.js
+// Le guide dei grafici dell'Homework #8, per chi non conosce la statistica:
+// sotto ogni grafico la domanda a cui risponde, e in pochi passi la risposta,
+// con parole di tutti i giorni e qualcosa da fare con le proprie mani. Le
+// parole con cui si scrivono sono in chartkit/kitSteps.js, i grafici che
+// tornano in ogni homework in chartkit/kitRecipes.js, quello che si legge dai
+// dati in chartkit/kitRead.js. Ogni guida porta il nome del suo grafico,
+// 'sezione/grafico', lo stesso nella pagina e nel programma.
+//
+// I dati delle sezioni 1 e 2 li sceglie chi legge (cinque fonti, 14 colonne,
+// i punti scritti a mano): una guida non puo' sapere in anticipo quanto vanno
+// insieme, quindi lo legge dal grafico ogni volta.
+const hw = Homework8;
+const view = view$;
+const { centreOf, explainedBy, followed, last, layerOf, linkOf, middleShare, pointOf, sizeOf, topOf, typicalHeight, valuesOf, without } = kitRead$;
+const { TWO_MEASURES, bothWays, join, leftOver, pairs, worstError } = kitRecipes$;
+const { find, guide, light, look, move, pick, sketch, so, tell } = kitSteps$;
+
+// ---------------------------------------------------------------------------
+// I numeri che le guide citano
+// ---------------------------------------------------------------------------
+
+const cloudOf = (c) => layerOf(c, 'points', 'points');
+/** r of the points on the chart, and how it is written: "0.55", "-0.5", "1". */
+const linkNow = (c) => linkOf(cloudOf(c));
+const short = (c, v) => c.F.plain(Number(v.toFixed(2)));
+const R = (c) => short(c, linkNow(c));
+/** Which way the two measures go: 1 together, -1 one up and the other down. */
+const signOf = (c) => (linkNow(c) < 0 ? -1 : 1);
+const lineOf = (c, part) => layerOf(c, part, 'lines');
+
+// ---------------------------------------------------------------------------
+// 1. La correlazione
+// ---------------------------------------------------------------------------
+
+/** r by eye: the nearest of nothing, halfway and everything, with its sign. */
+const nearest = (c) => [0, 0.5, 1].reduce((best, v) => (Math.abs(v - Math.abs(linkNow(c))) < Math.abs(best - Math.abs(linkNow(c))) ? v : best));
+const about = (size) => [
+  (c) => [`Vicino a ${c.F.plain(size * signOf(c))}`, `Close to ${c.F.plain(size * signOf(c))}`],
+  (c) => nearest(c) === size,
+  (c) => [`Vale ${R(c)}. A 1 o -1 sarebbero tutti in fila su una retta, a 0 non ne seguirebbero nessuna.`, `It is ${R(c)}. At 1 or -1 they would all lie in a row along a line, at 0 they would follow none.`],
+];
+const scatter = guide(
+  ['Queste due misure vanno insieme?', 'Do these two measures go together?'],
+  look(pairs, TWO_MEASURES),
+  pick(['Quanto vanno insieme lo dice r: 0 per niente, 1 o -1 del tutto. Guardando solo i punti, quanto varrà?', 'How much they go together is what r says: 0 not at all, 1 or -1 completely. Looking only at the points, what will it be?'], [about(0), about(0.5), about(1)], { hide: ['yx', 'xy'] }),
+  light(['yx', 'xy'], ['Queste due rette riassumono la nuvola. Più sono vicine fra loro, più il legame è forte: con r uguale a 1 o -1 sarebbero una sola.', 'These two lines sum up the cloud. The closer they are to each other, the stronger the link: with r equal to 1 or -1 they would be a single one.']),
+  so((c) => {
+    const r = linkNow(c);
+    if (Math.abs(r) < 0.25) return ['Poco o niente, almeno lungo una retta: sapere una misura aiuta pochissimo a indovinare l\'altra. Ma una curva, a r, sfugge: guardate sempre anche i punti.', 'Hardly, at least along a line: knowing one measure helps very little to guess the other. But a curve escapes r: always look at the points too.'];
+    return r > 0
+      ? ['Sì: di solito, quando una è sopra la sua media, lo è anche l\'altra. Ma un numero solo non racconta tutto: guardate sempre anche i punti.', 'Yes: usually, when one is above its average, so is the other. But a single number does not tell everything: always look at the points too.']
+      : ['Sì, al contrario: di solito, quando una è sopra la sua media, l\'altra è sotto. Ma un numero solo non racconta tutto: guardate sempre anche i punti.', 'Yes, the opposite way: usually, when one is above its average, the other is below. But a single number does not tell everything: always look at the points too.'];
+  }),
+);
+
+const yourPoints = guide(
+  ['Un punto solo può rovinare tutto?', 'Can a single point spoil everything?'],
+  look(['Questi punti sono vostri: si trascinano, e con un clic nel vuoto se ne aggiunge uno. Le due rette li inseguono.', 'These points are yours: drag them, or click an empty place to add one. The two lines chase them.'], TWO_MEASURES),
+  light(['yx', 'xy'], (c) => [`Più le due rette sono vicine, più le due misure vanno insieme. Lo dice anche r, che va da -1 a 1: adesso vale ${R(c)}.`, `The closer the two lines, the more the two measures go together. So says r too, which goes from -1 to 1: now it is ${R(c)}.`]),
+  move(null, (p, c) => Math.abs(linkNow(c)) < 0.5, (c) => [`Trascinate un punto solo lontano dalla fila degli altri, finché r scende sotto ${c.F.plain(0.5)}.`, `Drag one point only, far from the row of the others, until r goes below ${c.F.plain(0.5)}.`], {
+    after: (c) => [`Adesso r vale ${R(c)}, e le due rette si sono aperte come una forbice.`, `Now r is ${R(c)}, and the two lines have opened like a pair of scissors.`],
+  }),
+  so(['Sì, se finisce lontano: in r ogni punto pesa secondo la sua distanza dal centro. Per questo, prima di credere al numero, si guardano i punti.', 'Yes, if it ends up far away: in r every point weighs by its distance from the centre. This is why one looks at the points before believing the number.']),
+);
+
+/** What every point adds to the covariance: its distance from the two averages, with a plus in the red boxes and a minus in the blue ones. */
+function pulls(c) {
+  const cloud = cloudOf(c);
+  const { x, y } = centreOf(cloud);
+  const list = Array.from(cloud.xs, (v, i) => (cloud.weights ? cloud.weights[i] : 1) * (v - x) * (cloud.ys[i] - y));
+  const [red, blue] = [1, -1].map((sign) => list.reduce((s, v) => s + Math.max(0, sign * v), 0));
+  return { red: red / (red + blue), blue: blue / (red + blue) };
+}
+/** The point that weighs most: where it is, its share of the whole weight, how many equal ones it stands for. */
+function heaviest(c) {
+  const cloud = cloudOf(c);
+  const { x: mx, y: my } = centreOf(cloud);
+  const weight = (x, y, w) => w * Math.abs((x - mx) * (y - my));
+  const i = topOf(cloud, weight);
+  const all = Array.from(cloud.xs).reduce((s, x, k) => s + weight(x, cloud.ys[k], cloud.weights ? cloud.weights[k] : 1), 0);
+  const count = cloud.weights ? cloud.weights[i] : 1;
+  return { ...pointOf(cloud, i), count, share: weight(cloud.xs[i], cloud.ys[i], count) / all };
+}
+const SHARES = (c) => {
+  const red = Math.round(100 * pulls(c).red);
+  return [`I rossi fanno ${c.F.int(red)} parti su 100 di tutto il peso, i blu ${c.F.int(100 - red)}.`, `The red ones make ${c.F.int(red)} parts out of 100 of the whole weight, the blue ones ${c.F.int(100 - red)}.`];
+};
+const quadrants = guide(
+  ['Come si vede se due misure crescono insieme?', 'How can you see that two measures grow together?'],
+  look(join(pairs, ['Il pallino al centro è la media di tutte e due.', 'The dot in the middle is the average of both.']), TWO_MEASURES),
+  light('quadrants', ['Nei riquadri rossi le due misure stanno dalla stessa parte della media: tutte e due sopra, o tutte e due sotto. Nei blu una è sopra e l\'altra sotto.', 'In the red boxes the two measures lie on the same side of their averages: both above, or both below. In the blue ones one is above and the other below.']),
+  find(heaviest, {
+    quiet: true,
+    text: ['Più un punto è lontano dalle due medie, più pesa; e se ne conta tanti uguali, pesa per tutti. Trovate quello che pesa di più.', 'The further a point is from the two averages, the more it weighs; and if it stands for many equal ones, it weighs for them all. Find the heaviest.'],
+    after: (c) => {
+      const { count, share } = heaviest(c);
+      const alone = [`Da solo fa ${c.F.hundred(share)} parti su 100 di tutto il peso.`, `Alone it makes ${c.F.hundred(share)} parts out of 100 of the whole weight.`];
+      return count > 1 ? join([`Ne conta ${c.F.int(count)} uguali.`, `It stands for ${c.F.int(count)} equal ones.`], alone)(c) : alone;
+    },
+  }),
+  pick(
+    ['Mettendo insieme tutti i punti, quali riquadri pesano di più?', 'Putting all the points together, which boxes weigh more?'],
+    [
+      [['I rossi', 'The red ones'], (c) => linkNow(c) >= 0, SHARES],
+      [['I blu', 'The blue ones'], (c) => linkNow(c) < 0, SHARES],
+    ],
+  ),
+  so((c) => {
+    if (Math.abs(pulls(c).red - pulls(c).blue) < 0.1) return ['Si guarda chi vince. Qui rossi e blu quasi si pareggiano: ogni misura va per conto suo. La differenza fra i due pesi si chiama covarianza.', 'See who wins. Here red and blue are almost even: each measure goes its own way. The difference between the two weights is called covariance.'];
+    return linkNow(c) > 0
+      ? ['Si guarda chi vince. Qui vincono i rossi: di solito le due misure stanno dalla stessa parte, cioè crescono insieme. La differenza fra i due pesi si chiama covarianza.', 'See who wins. Here the red ones do: the two measures usually lie on the same side, that is, they grow together. The difference between the two weights is called covariance.']
+      : ['Si guarda chi vince. Qui vincono i blu: di solito, se una misura sale, l\'altra scende. La differenza fra i due pesi si chiama covarianza, e qui è negativa.', 'See who wins. Here the blue ones do: usually, if one measure goes up, the other goes down. The difference between the two weights is called covariance, and here it is negative.'];
+  }),
+);
+
+// --- i quattro insiemi di Anscombe: stessi numeri, quattro storie
+
+const THE_SET = look(pairs, TWO_MEASURES);
+const LINK = (c) => c.F.num(linkNow(c), 2);
+const honest = guide(
+  ['Un numero può riassumere bene i punti?', 'Can a number sum up the points well?'],
+  THE_SET,
+  light('yx', (c) => [`r va da 0 (nessun legame) a 1 (tutti in fila), o a -1 se uno sale e l'altro scende. Qui vale ${LINK(c)}, e la retta passa in mezzo ai punti: qualcuno sopra, qualcuno sotto, senza un ordine.`, `r goes from 0 (no link) to 1 (all in a row), or to -1 if one rises while the other falls. Here it is ${LINK(c)}, and the line runs through the middle of the points: some above, some below, in no order.`]),
+  so((c) => [`Qui sì: il numero e la retta raccontano quello che si vede. Nei prossimi tre grafici r vale ancora ${LINK(c)} e la retta è la stessa: ma guardate i punti.`, `Here it can: the number and the line tell what one sees. In the next three charts r is still ${LINK(c)} and the line is the same: but look at the points.`]),
+);
+
+const curved = guide(
+  ['E se i punti seguissero una curva?', 'What if the points followed a curve?'],
+  THE_SET,
+  pick(
+    (c) => [`r vale ${LINK(c)}, come nel primo grafico. La retta racconta bene questi punti?`, `r is ${LINK(c)}, as in the first chart. Does the line tell these points well?`],
+    [
+      [['Sì, r è alto', 'Yes, r is high'], false, ['r è alto, ma i punti stanno su una curva: prima sale, poi comincia a scendere. La retta non può saperlo.', 'r is high, but the points lie on a curve: first it rises, then it begins to fall. The line cannot know.']],
+      [['No, seguono una curva', 'No, they follow a curve'], true, ['Prima sale, poi comincia a scendere. La retta non può saperlo, e r nemmeno.', 'First it rises, then it begins to fall. The line cannot know, and neither can r.']],
+    ],
+  ),
+  so(['r misura solo quanto i punti vanno lungo una retta. Di una curva, anche perfetta, non si accorge.', 'r only measures how well the points go along a line. A curve, even a perfect one, goes unnoticed.']),
+);
+
+/** The point that lies furthest from the line, up or down. */
+const strayed = (c) => topOf(cloudOf(c), (x, y) => Math.abs(y - followed(lineOf(c, 'yx'))(x)));
+const stray = guide(
+  ['Un punto fuori posto può spostare la retta?', 'Can one point out of place move the line?'],
+  THE_SET,
+  find((c) => pointOf(cloudOf(c), strayed(c)), {
+    quiet: true,
+    text: ['Tutti i punti sono in fila, tranne uno. Trovatelo: passateci sopra, o toccatelo.', 'All the points are in a row, except one. Find it: move over it, or tap it.'],
+    after: (c) => [`Senza di lui r varrebbe ${short(c, linkOf(without(cloudOf(c), strayed(c))))} invece di ${LINK(c)}, e la retta passerebbe per tutti gli altri.`, `Without it r would be ${short(c, linkOf(without(cloudOf(c), strayed(c))))} instead of ${LINK(c)}, and the line would go through all the others.`],
+  }),
+  so(['Sì, la tira verso di sé. Può essere un errore di misura, oppure la cosa più interessante di tutte: prima di cancellarlo, bisogna capire che cos\'è.', 'Yes, it pulls the line towards itself. It may be a mistake in the measure, or the most interesting thing of all: before deleting it, find out what it is.']),
+);
+
+const loner = guide(
+  ['Un punto solo può inventare un legame?', 'Can a single point make up a link?'],
+  THE_SET,
+  find((c) => pointOf(cloudOf(c), topOf(cloudOf(c), (x) => x)), {
+    quiet: true,
+    text: ['Trovate il punto che se ne sta da solo: passateci sopra, o toccatelo.', 'Find the point that stands alone: move over it, or tap it.'],
+    after: ['Tutti gli altri hanno la stessa prima misura. Senza di lui non ci sarebbe nessun legame da calcolare.', 'All the others have the same first measure. Without it there would be no link to compute at all.'],
+  }),
+  so((c) => [`Sì: r vale ${LINK(c)} soltanto per colpa sua. Quattro grafici così diversi hanno gli stessi numeri: per questo i dati vanno guardati, non solo riassunti.`, `Yes: r is ${LINK(c)} only because of it. Four charts as different as these have the same numbers: this is why data must be looked at, not only summed up.`]),
+);
+
+// --- quanto ci si puo' fidare di r
+
+const truth = (c) => c.F.plain(hw.SAMPLING_RHOS[c.params['sampling-rho']]);
+const howMany = (c) => hw.SAMPLING_SIZES[c.params['sampling-n']];
+const between = (c) => middleShare(c).map((v) => c.F.num(v, 2));
+const sampled = guide(
+  ['Con pochi dati, quanto ci si può fidare di r?', 'With few data, how far can r be trusted?'],
+  look((c) => [`r dice quanto due misure vanno insieme: 0 per niente, 1 o -1 del tutto. Qui quello vero è ${truth(c)}. Ogni volta si prendono ${c.F.int(howMany(c))} coppie e lo si ricalcola: ogni barra raccoglie le volte in cui è venuto così.`, `r says how much two measures go together: 0 not at all, 1 or -1 completely. Here the true one is ${truth(c)}. Each time ${c.F.int(howMany(c))} pairs are taken and it is worked out again: each bar collects the times it came out like that.`], { x: ['r calcolato', 'r computed'], y: ['quanto spesso', 'how often'] }),
+  light('marker', ['Questa linea è il valore vero. Quelli ricalcolati ci girano intorno, e ogni tanto lo mancano di parecchio.', 'This line is the true value. The ones worked out again move around it, and now and then miss it by far.']),
+  light(['curve', 'fisher'], ['Le due curve vengono da una formula, senza fare nessuna prova: quella continua è esatta, quella tratteggiata è una scorciatoia.', 'The two curves come from a formula, without a single trial: the solid one is exact, the dashed one is a shortcut.']),
+  move('sampling-n', (p) => hw.SAMPLING_SIZES[p['sampling-n']] >= 100, (c) => [`Prendete almeno ${c.F.int(100)} coppie alla volta.`, `Take at least ${c.F.int(100)} pairs at a time.`], {
+    after: (c) => [`Le barre si stringono intorno al valore vero: 95 volte su 100 r sta fra ${between(c)[0]} e ${between(c)[1]}.`, `The bars gather around the true value: 95 times out of 100 r lies between ${between(c)[0]} and ${between(c)[1]}.`],
+  }),
+  so((c) => [`Dipende da quanti sono. Con ${c.F.int(howMany(c))} coppie r cade fra ${between(c)[0]} e ${between(c)[1]}, 95 volte su 100. Meno coppie, più largo l'intervallo.`, `It depends on how many there are. With ${c.F.int(howMany(c))} pairs r falls between ${between(c)[0]} and ${between(c)[1]}, 95 times out of 100. The fewer the pairs, the wider the range.`]),
+);
+
+// ---------------------------------------------------------------------------
+// 2. La regressione
+// ---------------------------------------------------------------------------
+
+/** Whether the slope of the reader's line is the best one, within a few notches of its slider: as it opens the line is level, and nobody has touched it. */
+const steepEnough = (p, mine, best) => {
+  const k = p['line-b'] - view.LINE_B_STEPS / 2;
+  return k !== 0 && Math.abs(k * (best / mine) - k) <= 5;
+};
+const tryLine = guide(
+  ['Qual è la retta migliore?', 'Which line is the best?'],
+  look(join(pairs, ['La retta è vostra: decidete voi quanto è ripida e quanto è alta.', 'The line is yours: you decide how steep it is and how high.']), TWO_MEASURES),
+  light((c) => (layerOf(c, 'residuals') ? 'residuals' : 'line'), (c) => (layerOf(c, 'residuals') ? ['Ogni trattino è quanto la retta sbaglia su un punto: la distanza, in verticale, fra il punto e la retta.', 'Each dash is how much the line is off on one point: the distance, straight up or down, from the point to the line.'] : ['Su ogni punto la retta sbaglia di quanto gli sta lontana, in verticale. Qui i punti sono troppi per disegnare tutte le distanze.', 'On every point the line is off by how far it is from it, straight up or down. Here there are too many points to draw all the distances.'])),
+  move('line-b', (p, c) => steepEnough(p, lineOf(c, 'line').b, lineOf(c, 'best').b), ['Inclinate la retta fino a sovrapporla a quella tratteggiata.', 'Tilt the line until it lies on the dashed one.'], {
+    after: ['Ci siete: di qui in poi, inclinandola di più o di meno, il totale degli errori ricomincia a salire.', 'There you are: from here on, tilting it more or less, the total of the errors goes up again.'],
+  }),
+  so(['Quella con il totale degli errori al quadrato più piccolo. Ce n\'è una sola, e non serve cercarla a mano: la dà una formula.', 'The one with the smallest total of squared errors. There is only one, and no need to look for it by hand: a formula gives it.']),
+);
+
+const markerOf = (c, part) => layerOf(c, part, 'markers');
+/** Whether the reader's line has the best height too, on the plane of the lines. */
+const atTheBottom = (c) => Math.abs(markerOf(c, 'here').x - markerOf(c, 'minimum').x) < 0.04 * (c.data.x1 - c.data.x0);
+const tryPlane = guide(
+  ['E se ogni punto fosse una retta?', 'What if every point were a line?'],
+  look(['Questo foglio è una mappa delle rette: ogni suo punto è una retta intera, con la sua altezza e la sua pendenza.', 'This sheet is a map of the lines: every point of it is a whole line, with its height and its slope.'], { x: ['quanto è alta la retta', 'how high the line is'], y: ['quanto è ripida', 'how steep it is'] }),
+  light('here', ['Questo punto è la vostra retta, quella dell\'altro grafico.', 'This point is your line, the one of the other chart.']),
+  light(['levels', 'minimum'], ['Gli anelli sono come le curve di livello di una valle: lungo un anello le rette sbagliano tutte allo stesso modo, e più dentro si sbaglia meno. In fondo c\'è la migliore.', 'The rings are like the contour lines of a valley: along one ring all the lines err by the same amount, and further in they err less. At the bottom is the best one.']),
+  move('line-b', (p, c) => steepEnough(p, markerOf(c, 'here').y, markerOf(c, 'minimum').y), ['Scendete nella valle: cambiate la pendenza finché il vostro punto arriva in fondo.', 'Walk down the valley: change the slope until your point gets to the bottom.'], {
+    after: (c) => (atTheBottom(c) ? ['Siete in fondo: da qui, ogni passo in qualunque direzione fa salire gli errori.', 'You are at the bottom: from here, any step in any direction makes the errors grow.'] : ['La pendenza è quella giusta. Per arrivare proprio in fondo manca l\'altezza: è l\'altro cursore.', 'The slope is right. To get all the way down only the height is missing: it is the other slider.']),
+  }),
+  so(['Allora cercare la retta migliore vuol dire scendere in fondo a una valle. Il fondo è uno solo: da qualunque parte si parta, si arriva lì.', 'Then looking for the best line means walking down to the bottom of a valley. There is only one bottom: wherever you start, you end up there.']),
+);
+
+const lines = bothWays({
+  ask: ['Perché le rette sono due?', 'Why are there two lines?'],
+  what: ['retta', 'line'],
+  steps: [
+    pick(
+      ['Quando le due rette diventano una sola?', 'When do the two lines become one?'],
+      [
+        [['Quando i punti sono tantissimi', 'When there are very many points'], false, ['Con più punti le rette si conoscono meglio, ma restano due. Si uniscono solo se i punti sono tutti in fila.', 'With more points the lines are better known, but they stay two. They join only if the points are all in a row.']],
+        [['Quando i punti sono tutti in fila', 'When the points are all in a row'], true, ['Allora indovinare in un verso o nell\'altro è lo stesso, e r vale 1 o -1.', 'Then guessing one way or the other is the same, and r is 1 or -1.']],
+      ],
+    ),
+  ],
+  answer: ['Perché le domande sono due: indovinare la seconda misura dalla prima, o la prima dalla seconda. Le due pendenze, moltiplicate, danno r al quadrato.', 'Because there are two questions: guessing the second measure from the first, or the first from the second. The two slopes, multiplied together, give r squared.'],
+});
+
+const rhoOf = (p) => hw.RHOS[p.rho];
+const tryRho = guide(
+  ['Che aspetto ha un legame debole?', 'What does a weak link look like?'],
+  look((c) => [`${c.F.int(sizeOf(cloudOf(c)))} punti inventati. Quanto le due misure vanno insieme lo decidete voi: 0 per niente, 1 o -1 del tutto.`, `${c.F.int(sizeOf(cloudOf(c)))} made-up points. How much the two measures go together, you decide: 0 not at all, 1 or -1 completely.`], TWO_MEASURES),
+  move('rho', (p) => Math.abs(rhoOf(p)) >= 0.9, (c) => [`Cominciate da uno forte: portatelo a ${c.F.plain(0.9)} o più (oppure a ${c.F.plain(-0.9)}).`, `Start with a strong one: bring it to ${c.F.plain(0.9)} or more (or to ${c.F.plain(-0.9)}).`], {
+    after: ['I punti si stringono in una striscia, e le due rette quasi si toccano.', 'The points gather in a strip, and the two lines almost touch.'],
+  }),
+  move('rho', (p) => Math.abs(rhoOf(p)) >= 0.45 && Math.abs(rhoOf(p)) <= 0.55, (c) => [`Ora dimezzatelo: portatelo vicino a ${c.F.plain(0.5)} (o a ${c.F.plain(-0.5)}).`, `Now halve it: bring it close to ${c.F.plain(0.5)} (or to ${c.F.plain(-0.5)}).`], {
+    after: (c) => [`La nuvola è già quasi tonda: la retta spiega solo ${c.F.hundred(explainedBy(cloudOf(c), lineOf(c, 'yx')))} parti su 100 delle differenze fra i punti.`, `The cloud is almost round already: the line accounts for only ${c.F.hundred(explainedBy(cloudOf(c), lineOf(c, 'yx')))} parts out of 100 of the differences between the points.`],
+  }),
+  so(['Quasi quello di nessun legame. Quanto si spiega lo dice r al quadrato, e metà di r vuol dire un quarto della spiegazione.', 'Almost like no link at all. How much is accounted for is what r squared says, and half of r means a quarter of the explanation.']),
+);
+
+/** The points all lie on the line: the reader's own ones, or the simulated ones with r equal to 1 or -1. */
+const perfect = (c) => typicalHeight(cloudOf(c)) < 1e-9;
+const residuals = leftOver({
+  ask: ['Di quanto sbaglia la retta?', 'How far off is the line?'],
+  steps: [
+    light('zero', (c) => (perfect(c) ? ['Su questa linea la previsione è perfetta. Qui lo è sempre: i punti stanno tutti sulla retta.', 'On this line the prediction is perfect. Here it always is: the points all lie on the line.'] : [`Su questa linea la previsione è perfetta. In genere si sbaglia di ${c.F.sig(typicalHeight(cloudOf(c)), 2)}, un po' sopra e un po' sotto.`, `On this line the prediction is perfect. It is typically off by ${c.F.sig(typicalHeight(cloudOf(c)), 2)}, sometimes above and sometimes below.`])),
+    { ...worstError(), when: (c) => !perfect(c) },
+  ],
+});
+
+// --- la regressione verso la media
+
+const TALL = 3;
+const heirs = (c) => lineOf(c, 'yx').b;
+const galton = guide(
+  ['I genitori alti hanno figli alti come loro?', 'Do tall parents have children as tall as themselves?'],
+  look((c) => [`Le altezze di ${c.F.int(sizeOf(cloudOf(c)))} figli e dei loro genitori, in pollici. I punti più grandi sono coppie che si ripetono.`, `The heights of ${c.F.int(sizeOf(cloudOf(c)))} children and of their parents, in inches. The larger points are pairs that come up again and again.`], { x: ['altezza dei genitori', 'height of the parents'], y: ['altezza del figlio', 'height of the child'] }),
+  light('diagonal', ['Se in media i figli fossero alti proprio come i genitori, i punti starebbero intorno a questa linea.', 'If children were on average just as tall as their parents, the points would lie around this line.']),
+  light('yx', ['Invece, in media, stanno su questa. È meno ripida: genitori molto alti, figli alti, ma un po\' meno.', 'Instead, on average, they lie on this one. It is less steep: very tall parents, tall children, but a little less so.']),
+  pick(
+    (c) => [`I genitori superano la media di ${c.F.int(TALL)} pollici. I figli, in genere, di quanto la superano?`, `The parents are ${c.F.int(TALL)} inches above the average. How far above it are the children, typically?`],
+    [
+      [(c) => [`Di ${c.F.int(TALL)} pollici`, `By ${c.F.int(TALL)} inches`], false, (c) => [`Di meno: ${c.F.num(TALL * heirs(c), 1)}. Passa ai figli circa ${c.F.hundred(heirs(c))} parti su 100 della differenza.`, `By less: ${c.F.num(TALL * heirs(c), 1)}. About ${c.F.hundred(heirs(c))} parts out of 100 of the difference get through to the children.`]],
+      [(c) => [`Di circa ${c.F.num(TALL * heirs(c), 1)} pollici`, `By about ${c.F.num(TALL * heirs(c), 1)} inches`], true, (c) => [`Passa ai figli circa ${c.F.hundred(heirs(c))} parti su 100 della differenza. Il resto era il caso, che non si eredita.`, `About ${c.F.hundred(heirs(c))} parts out of 100 of the difference get through to the children. The rest was chance, which is not inherited.`]],
+    ],
+  ),
+  so(['Alti sì, ma un po\' meno: tornano in parte verso la media di tutti. Galton la chiamò regressione, e il nome è rimasto a queste rette.', 'Tall, but a little less: they go part of the way back to the average of everyone. Galton called it regression, and the name has stuck to these lines.']),
+);
+
+const dayOf = (c, part) => short(c, markerOf(c, part).y);
+const hosts = guide(
+  ['Il computer peggiore di oggi lo sarà anche domani?', 'Will today\'s worst computer be the worst tomorrow?'],
+  look((c) => [`Ogni punto è un computer: quanti allarmi ha fatto il primo giorno e quanti il secondo, rispetto agli altri. In rosso i ${c.F.int(layerOf(c, 'points').flags.reduce((s, v) => s + v, 0))} più rumorosi del primo giorno.`, `Each point is a computer: how many alarms it made on the first day and on the second, compared with the others. In red the ${c.F.int(layerOf(c, 'points').flags.reduce((s, v) => s + v, 0))} noisiest of the first day.`], { x: ['allarmi del primo giorno', 'alarms on the first day'], y: ['allarmi del secondo', 'alarms on the second'] }),
+  light(['day1', 'day2'], (c) => [`Il pallino in alto è dove starebbero i rossi, in media, se il secondo giorno fosse uguale al primo: ${dayOf(c, 'day1')}. Quello in basso è dove sono davvero: ${dayOf(c, 'day2')}.`, `The dot above is where the red ones would be, on average, if the second day were like the first: ${dayOf(c, 'day1')}. The one below is where they really are: ${dayOf(c, 'day2')}.`]),
+  move('mean-rho', (p) => hw.MEAN_RHOS[p['mean-rho']] <= 0.1, (c) => [`Fate in modo che un giorno non dica quasi niente dell'altro: portate il legame a ${c.F.plain(0.1)}.`, `Let one day say almost nothing about the other: bring the link down to ${c.F.plain(0.1)}.`], {
+    after: (c) => [`I più rumorosi del primo giorno passano in media da ${dayOf(c, 'day1')} a ${dayOf(c, 'day2')}, quasi come tutti gli altri. Nessuno li ha riparati.`, `The noisiest of the first day go on average from ${dayOf(c, 'day1')} to ${dayOf(c, 'day2')}, almost like all the others. Nobody has fixed them.`],
+  }),
+  so(['Di solito no: una giornata pessima è anche sfortuna, e la sfortuna non si ripete. Attenti a dare il merito a chi è intervenuto nel frattempo.', 'Usually not: a terrible day is also bad luck, and bad luck does not repeat itself. Beware of giving the credit to whoever stepped in meanwhile.']),
+);
+
+// ---------------------------------------------------------------------------
+// 3. Nei dati di sicurezza
+// ---------------------------------------------------------------------------
+
+/** The strongest pair of different columns in the matrix: its two cells, one on each side of the diagonal, and how strong it is. */
+const strongest = (c) => {
+  const [top] = hw.strongestPairs(c.data.values, 1);
+  return top ? { r: top.r, cells: [top.i * c.data.labels.length + top.j, top.j * c.data.labels.length + top.i].map((index) => ({ index })) } : { r: 0, cells: [] };
+};
+const empty = (c) => c.data.values.some((row, i) => row[i] === null);
+const matrix = guide(
+  ['Quali colonne dicono la stessa cosa?', 'Which columns say the same thing?'],
+  tell(join(['Ogni casella confronta due colonne dei dati. Più il colore è forte, più vanno insieme: in rosso nello stesso verso, in blu al contrario.', 'Each cell compares two columns of the data. The stronger the colour, the more they go together: red the same way, blue the opposite way.'], (c) => (empty(c) ? ['Grigio: una colonna che qui non cambia mai.', 'Grey: a column that never changes here.'] : null))),
+  pick(
+    ['Lungo la diagonale, dall\'angolo in alto a sinistra, il rosso è sempre pieno. Perché?', 'Along the diagonal, from the top left corner, the red is always full. Why?'],
+    [
+      [['Lì ogni colonna incontra se stessa', 'There each column meets itself'], true, ['Con se stessa ognuna va d\'accordo del tutto: non dice niente di nuovo. E sopra e sotto la diagonale ci sono le stesse coppie.', 'With itself each one agrees completely: it says nothing new. And above and below the diagonal there are the same pairs.']],
+      [['Quelle colonne contano di più', 'Those columns matter most'], false, ['Lì ogni colonna incontra se stessa, e con se stessa va d\'accordo del tutto.', 'There each column meets itself, and with itself it agrees completely.']],
+    ],
+  ),
+  find((c) => strongest(c).cells, {
+    text: ['Trovate la coppia di colonne diverse che va più insieme: la casella più colorata fuori dalla diagonale.', 'Find the two different columns that go together most: the most coloured cell off the diagonal.'],
+    after: (c) => (Math.abs(strongest(c).r) > 0.9 ? ['Misurano quasi la stessa cosa.', 'They measure almost the same thing.'] : ['Qui è il legame più forte, ma non vuol dire che misurino la stessa cosa.', 'It is the strongest link here, but it does not mean that they measure the same thing.']),
+  }),
+  move('method', (p) => p.method === 'spearman', ['Passate a Spearman, che non guarda i valori ma solo chi viene prima e chi dopo.', 'Switch to Spearman, which does not look at the values but only at what comes before and what after.'], {
+    after: ['I colori cambiano di più dove ci sono pochi valori enormi, come nei byte: prima comandavano quelli.', 'The colours change most where there are a few huge values, as in the bytes: before, those were in charge.'],
+  }),
+  so(['Quelle con la casella quasi piena. Due colonne così non raddoppiano le prove di un rivelatore: valgono quasi come una sola.', 'Those with an almost full cell. Two such columns do not double the evidence of a detector: they are worth little more than one.']),
+);
+
+// --- la chiave rubata dalla corrente
+
+const guessesOf = (c) => Array.from(c.data.values);
+/** Whether the right key has the highest bar of all. */
+const keyFound = (c) => guessesOf(c).every((v, k) => k === c.data.accent || v < c.data.values[c.data.accent]);
+const bars = guide(
+  ['Si può rubare una chiave misurando la corrente?', 'Can a key be stolen by measuring electric power?'],
+  look(['Un chip che cifra consuma un po\' di più o un po\' di meno, secondo i dati. Ogni barra è una chiave possibile per un pezzo del segreto: quanto il consumo che prevede somiglia a quello misurato.', 'A chip that encrypts uses a little more or a little less power, depending on the data. Each bar is a possible key for one piece of the secret: how well the power it predicts matches the one measured.'], { x: ['le 256 chiavi possibili', 'the 256 possible keys'], y: ['quanto somiglia', 'how well it matches'] }),
+  light('band', ['Fino a queste linee ci arriva anche il caso da solo. Solo una barra più alta merita attenzione.', 'Chance alone can get as far as these lines. Only a taller bar deserves attention.']),
+  find('max', {
+    part: 'others',
+    text: ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'],
+    after: (c) => (keyFound(c) ? ['È la chiave giusta: questo pezzo del segreto è scoperto.', 'It is the right key: this piece of the secret is out.'] : ['Non è quella giusta, segnata in rosso: con così poche misure, o con così tanto rumore, vince il caso.', 'It is not the right one, marked in red: with so few measurements, or so much noise, chance wins.']),
+  }),
+  move('cpa-traces', (p) => hw.CPA_SIZES[p['cpa-traces']] <= 30, (c) => [`Ora date a chi attacca poche misure: ${c.F.int(30)} o meno.`, `Now give the attacker few measurements: ${c.F.int(30)} or less.`], {
+    after: (c) => (keyFound(c) ? ['Qui bastano lo stesso, perché c\'è poco rumore.', 'Here they are enough all the same, because there is little noise.'] : ['La chiave giusta si perde fra le altre: il caso ne alza molte, e qualcuna ancora di più.', 'The right key gets lost among the others: chance lifts many of them, and some even higher.']),
+  }),
+  so(['Sì, un pezzo alla volta: per ognuno bastano 256 prove, mentre indovinare la chiave intera è impossibile. Per questo i chip sicuri nascondono il loro consumo.', 'Yes, one piece at a time: 256 tries are enough for each, while guessing the whole key is impossible. This is why secure chips hide how much power they use.']),
+);
+
+/** The first number of measurements from which the right key stays ahead of every wrong one, or null. */
+const aheadFrom = (c) => {
+  const [right, wrong] = [0, 1].map((i) => valuesOf(c, i));
+  const behind = right.reduce((at, v, i) => (v > wrong[i] ? at : i), -1);
+  return behind < right.length - 1 ? c.data.x[behind + 1] : null;
+};
+const evolution = guide(
+  ['Quante misure servono per trovarla?', 'How many measurements does it take to find it?'],
+  look(['A ogni misura in più si rifanno i conti: una linea è la chiave giusta, l\'altra la migliore fra le 255 sbagliate.', 'With every new measurement the sums are done again: one line is the right key, the other the best of the 255 wrong ones.'], { x: ['sempre più misure', 'more and more measurements'], y: ['quanto somiglia', 'how well it matches'] }),
+  move('cpa-traces', (p) => hw.CPA_SIZES[p['cpa-traces']] >= 1000, (c) => [`Adesso le misure sono poche, e le linee troppo corte: portatele ad almeno ${c.F.int(1000)}.`, `Now the measurements are few, and the lines too short: bring them to at least ${c.F.int(1000)}.`], {
+    when: (c) => c.data.x.length < 5,
+    after: ['Ecco: ora si vede come vanno le cose, misura dopo misura.', 'There: now one can see how things go, measurement after measurement.'],
+  }),
+  sketch('series:1', ['Disegnate la migliore fra le sbagliate: che cosa le succede con sempre più misure?', 'Draw the best of the wrong ones: what happens to it with more and more measurements?'], {
+    hide: ['series:2'],
+    after: ['All\'inizio il caso la porta in alto, poi scende: con tante misure fingere diventa difficile.', 'At first chance lifts it high, then it comes down: with many measurements it is hard to pretend.'],
+  }),
+  light('series:0', (c) => [`La chiave giusta invece si assesta: alla fine la somiglianza è ${c.F.num(last(valuesOf(c, 0)), 2)}, dove 1 sarebbe perfetta.`, `The right key settles instead: in the end it matches at ${c.F.num(last(valuesOf(c, 0)), 2)}, where 1 would be perfect.`]),
+  light('series:2', ['Questa linea è fin dove arriva il caso da solo, e scende con le misure. Chi resta sopra, quasi di sicuro, non ci è arrivato per fortuna.', 'This line is how far chance alone can get, and it comes down with the measurements. Whoever stays above it, almost certainly, has not got there by luck.']),
+  so((c) => {
+    const from = aheadFrom(c);
+    return from === null
+      ? ['Più di queste: qui la chiave giusta non è ancora davanti alle altre. Con più rumore ne servono di più.', 'More than these: here the right key is not ahead of the others yet. The more noise, the more it takes.']
+      : [`Qui la chiave giusta passa in testa a ${c.F.int(from)} misure, e ci resta. Con più rumore ne servono molte di più: il rumore è la prima difesa.`, `Here the right key takes the lead at ${c.F.int(from)} measurements, and keeps it. With more noise it takes many more: noise is the first defence.`];
+  }),
+);
+
+// ---------------------------------------------------------------------------
+
+/** The guides by the name of their chart: 'section/figure', the same in the page and in the program. */
+const GUIDES = Object.freeze({
+  'dataset/scatter': scatter,
+  'tryPoints/points': yourPoints,
+  'covariance/quadrants': quadrants,
+  'limits/anscombe1': honest,
+  'limits/anscombe2': curved,
+  'limits/anscombe3': stray,
+  'limits/anscombe4': loner,
+  'trySampling/hist': sampled,
+  'tryLine/line': tryLine,
+  'tryLine/plane': tryPlane,
+  'lines/scatter': lines,
+  'tryRho/scatter': tryRho,
+  'explained/residuals': residuals,
+  'mean/galton': galton,
+  'mean/hosts': hosts,
+  'nslkdd/matrix': matrix,
+  'tryCpa/bars': bars,
+  'tryCpa/evolution': evolution,
+});
+
+return { GUIDES };
 })();
 
 var texts$ = (function () {
@@ -6380,15 +6883,19 @@ return { originalAssignment, HW8_TEXTS };
 // doppio clic su index.html.
 //
 // I calcoli lenti (le verifiche, le tabelle su tutti i dataset) partono dopo
-// il primo disegno; la simulazione della legge di r avanza un poco a ogni
-// fotogramma, cosi' l'istogramma cresce sotto gli occhi.
+// il primo disegno; la simulazione della legge di r avanza a fette di pochi
+// millisecondi (chartkit/kitRuns.js), cosi' l'istogramma cresce sotto gli
+// occhi.
 //
 // Ogni testo entra nella pagina con textContent, mai come HTML: nemmeno
 // quello che si scrive nei campi puo' diventare markup.
 const hw = Homework8;
 const view = view$;
+const { GUIDES } = guides$;
 const { HW8_TEXTS, originalAssignment } = texts$;
-const kit = kitDom$;
+const { el: h } = kitEl$;
+const { chartMaker, choices, fill, refresh, select, slider } = kitPage$;
+const { createRun } = kitRuns$;
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -6456,75 +6963,32 @@ let facts = null;
 let identity = null;
 let ranks = null;
 let checkRows = null;
-// i risultati delle prove che entrano nel riepilogo e nelle conclusioni
-let samplingRun = null;
+// i risultati delle prove che entrano nel riepilogo e nelle conclusioni: la simulazione della legge di r, l'attacco, le coppie di colonne
+const sampling = createRun();
 let attack = null;
 let topPairs = null;
-// la simulazione della legge di r: il fotogramma in attesa
-const sampling = { frame: 0 };
 
 // ---------------------------------------------------------------------------
 // DOM: un aiutante minimo, i grafici e il loro ridisegno
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => (Array.isArray(list) ? list : [list]).filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
 const subtitle = (label) => h('p', { class: 'table-title' }, h('strong', { text: label }));
 const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad' }, h('strong', { text: label }));
 const formulas = (content) => h('pre', { text: content });
-const caption = (...children) => h('div', { class: 'caption line', 'aria-live': 'polite' }, children);
+const caption = (label, live = 'polite') => h('div', { class: 'caption line', 'aria-live': live }, h('p', null, h('strong', { text: label })));
+/** A new text for a caption, in place: the live region stays the same and announces it. */
+const setCaption = (box, label) => {
+  box.querySelector('strong').textContent = label;
+};
 const strong = (t) => h('p', null, h('strong', { text: t }));
 const note = (t) => h('p', { class: 'note', text: t });
 const tryBox = (id, label, ...children) => h('div', { class: 'try' }, title(id, 2, label), children);
+const charts = (...figures) => h('div', { class: 'charts' }, figures);
 
-// what the reader hid in the legends of the charts that are built again (another dataset, a slider)
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework8.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom on every chart with continuous axes. `keep` is the set of
- * hidden items that outlives the chart.
- */
-function figure(label, draw, chartData, { wide = true, tip = null, items = null, note: noteText = null, link = null, table: tableId = null, keep: hiddenItems = null } = {}) {
-  return kit.createFigure({ label, draw, data: chartData, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note: noteText, link, table: tableId, keep: hiddenItems, wide });
-}
-
-/** Redraws a chart in place, with new data, label and tip, without replacing its canvas. */
-function refreshFigure(fig, label, chartData, tip) {
-  fig.kit.setData(chartData);
-  fig.kit.setTip(tip);
-  fig.kit.setLabel(label);
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  if (!region) return;
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+// i grafici dell'homework (chartkit/kitPage.js): ognuno ha un nome, 'sezione/grafico', con cui trova la sua guida (guides.js) e resta al suo posto quando la sua regione si ridisegna
+const { figure, source, shared } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 /** A table: column headers, then rows of cells, each { text | node, class?, head? }; `id` for a table tied to a chart. */
 function table(className, headers, rows, id = null) {
@@ -6545,40 +7009,6 @@ function table(className, headers, rows, id = null) {
         )),
       ),
     ),
-  );
-}
-
-/** A choice among a few values: the pressed button is the active one. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => select(key) }));
-  function select(key) {
-    options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-    onChange(key);
-  }
-  return h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-}
-
-/** A slider on indices from 0 to max; label(text) changes its label. */
-function slider(id, label, max, value, onChange) {
-  const labelEl = h('label', { for: id, text: label });
-  const input = h('input', { id, type: 'range', min: 0, max, step: 1, value, 'aria-valuetext': label, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, labelEl, input),
-    input,
-    label(textLabel) {
-      labelEl.textContent = textLabel;
-      input.setAttribute('aria-valuetext', textLabel);
-    },
-  };
-}
-
-/** A choice from a long list (the variables of NSL-KDD, the bytes of the key). */
-function select(id, label, options, value, onChange) {
-  return h(
-    'div',
-    null,
-    h('label', { for: id, text: label }),
-    h('select', { id, onchange: (e) => onChange(e.target.value) }, options.map(([key, name]) => h('option', { value: key, text: name, selected: String(key) === String(value) }))),
   );
 }
 
@@ -6642,7 +7072,7 @@ function datasetControls() {
     if ('source' in patch) fill(regions.controls, datasetControls());
     changeDataset();
   };
-  const out = [choices(D.sourceLabel, hw.SOURCES.map((s) => [s, N.sources[s]]), c.source, (source) => set({ source }))];
+  const out = [choices('source', D.sourceLabel, hw.SOURCES.map((s) => [s, N.sources[s]]), c.source, (source) => set({ source }))];
   if (c.source === 'simulated') {
     const rho = slider('hw8-sim-rho', D.rhoLabel(hw.RHOS[c.rho]), hw.RHOS.length - 1, c.rho, (v) => {
       rho.label(D.rhoLabel(hw.RHOS[v]));
@@ -6657,11 +7087,11 @@ function datasetControls() {
     const variables = (other) => hw.NSL_VARIABLES.filter((v) => v !== other).map((v) => [v, v]);
     out.push(
       h('div', { class: 'selects' }, select('hw8-nsl-x', D.xLabel, variables(c.y), c.x, (x) => set({ x, source: 'nslkdd' })), select('hw8-nsl-y', D.yLabel, variables(c.x), c.y, (y) => set({ y, source: 'nslkdd' }))),
-      choices(D.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((k) => [k, N.classes[k]])], c.cls, (cls) => set({ cls })),
-      choices(D.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), c.transform, (transform) => set({ transform })),
+      choices('class', D.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((k) => [k, N.classes[k]])], c.cls, (cls) => set({ cls })),
+      choices('transform', D.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), c.transform, (transform) => set({ transform })),
     );
   } else if (c.source === 'anscombe') {
-    out.push(choices(D.setLabel, [0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]]), c.set, (s) => set({ set: s })));
+    out.push(choices('set', D.setLabel, [0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]]), c.set, (s) => set({ set: s })));
   } else if (c.source === 'yours') out.push(note(D.yoursNote));
   return out;
 }
@@ -6702,7 +7132,7 @@ function datasetChart() {
   const { points, m, names } = data;
   if (m.r === null) return h('p', { text: D.constant(m.constantX ? names.x : names.y) });
   const chart = view.scatterData(points, m, names, { decimal: F.decimal });
-  return h('div', { class: 'charts' }, figure(D.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.scatter(text), keep: keep('dataset'), note: chart.data.points[0].weights ? D.weightsNote : null }));
+  return charts(figure('dataset/scatter', D.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.scatter(text), note: chart.data.points[0].weights ? D.weightsNote : null }));
 }
 
 // ---------------------------------------------------------------------------
@@ -6714,7 +7144,7 @@ function pointsSummary() {
   const m = hw.bivariate(state.yours.xs, state.yours.ys);
   const out = [];
   if (state.yours.xs.length > hw.EDITOR_MAX) out.push(note(T.errors.editor(state.yours.xs.length)));
-  out.push(caption(h('p', null, h('strong', { text: m.r === null ? T.errors.constant : T.summary(m) }))));
+  out.push(caption(m.r === null ? T.errors.constant : T.summary(m)));
   return out;
 }
 
@@ -6728,37 +7158,29 @@ function tryPointsBlock() {
   const T = text.tryPoints;
   const F = text.fmt;
   if (state.draft === null) state.draft = { text: hw.formatPoints(state.yours.xs, state.yours.ys, F.decimal), header: false };
-  const canvas = h('canvas', { class: 'chart editor', tabindex: 0, role: 'application', 'aria-label': T.canvasLabel });
   const labels = { point: T.point, xName: state.yours.names ? state.yours.names.x : 'X', yName: state.yours.names ? state.yours.names.y : 'Y' };
   const shown = state.yours.xs.length <= hw.EDITOR_MAX ? state.yours : { xs: state.yours.xs.slice(0, hw.EDITOR_MAX), ys: state.yours.ys.slice(0, hw.EDITOR_MAX) };
-  let editorChart = null;
   const textarea = h('textarea', { id: 'hw8-points-input', rows: 8, ...PRIVATE_FIELD, 'aria-describedby': 'hw8-points-help' });
   textarea.value = state.draft.text;
   const help = h('p', { id: 'hw8-points-help', class: 'note', 'aria-live': 'polite' });
-  const editor = hw.attachPointsEditor(canvas, {
-    xs: shown.xs,
-    ys: shown.ys,
-    palette: palette(),
-    decimal: F.decimal,
-    labels,
-    onChange: (p) => {
-      state.yours = { ...state.yours, xs: p.xs, ys: p.ys };
-      state.draft = { text: hw.formatPoints(p.xs, p.ys, F.decimal), header: false };
-      textarea.value = state.draft.text;
-      header.checked = false;
-      textarea.removeAttribute('aria-invalid');
-      help.textContent = '';
-      help.className = 'note';
-      pointsChanged();
-    },
-    requestDraw: () => editorChart && editorChart.redraw(),
+  const header = h('input', { type: 'checkbox' });
+  header.checked = state.draft.header;
+  const onChange = (p) => {
+    state.yours = { ...state.yours, xs: p.xs, ys: p.ys };
+    state.draft = { text: hw.formatPoints(p.xs, p.ys, F.decimal), header: false };
+    textarea.value = state.draft.text;
+    header.checked = false;
+    textarea.removeAttribute('aria-invalid');
+    help.textContent = '';
+    help.className = 'note';
+    pointsChanged();
+  };
+  const points = source('tryPoints/points', {
+    label: T.canvasLabel,
+    items: view.legends.scatter(text),
+    make: (canvas, common) => hw.attachPointsEditor(canvas, { ...common, xs: shown.xs, ys: shown.ys, decimal: F.decimal, labels, onChange }),
   });
-  const { stage, chart } = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
-  editorChart = chart;
-  const items = view.legends.scatter(text);
-  const hidden = keep('points');
-  editor.setHidden(kit.partsOf(items, hidden));
-  const legendEl = kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette());
+  const editor = points.source;
   const typed = () => {
     state.draft = { text: textarea.value.slice(0, 2000000), header: header.checked };
     const r = hw.parsePoints(state.draft.text, { header: state.draft.header });
@@ -6778,8 +7200,7 @@ function tryPointsBlock() {
     pointsChanged();
   };
   textarea.addEventListener('input', typed);
-  const header = h('input', { type: 'checkbox', onchange: typed });
-  header.checked = state.draft.header;
+  header.addEventListener('change', typed);
   const reset = () => {
     state.yours = startPoints();
     state.draft = { text: hw.formatPoints(state.yours.xs, state.yours.ys, F.decimal), header: false };
@@ -6802,8 +7223,8 @@ function tryPointsBlock() {
     'hw8-try-points',
     text.sections.tryPoints,
     paras(T.intro),
-    stage,
-    legendEl,
+    points.stage,
+    points.legend,
     regions.pointsSummary,
     h('div', { class: 'pairs-input' }, h('label', { for: 'hw8-points-input', text: T.textLabel }), textarea, h('label', { class: 'checkbox' }, header, T.headerLabel), help),
     h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn alt', text: T.reset, onclick: reset }), useButton),
@@ -6826,38 +7247,34 @@ function covarianceBlock() {
     paras(C.paras),
     formulas(C.formulas),
     h('p', { text: C.after }),
-    h('div', { class: 'charts' }, figure(C.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.quadrants(text), keep: keep('quadrants') })),
+    charts(figure('covariance/quadrants', C.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.quadrants(text) })),
     subtitle(C.tableTitle),
     table(
       'compact num',
       [C.cols.quadrant, C.cols.count, C.cols.sum, C.cols.share],
       QUADRANTS.filter((k) => k !== 'axes' || q.axes.count > 0).map((k) => ({ cells: [{ head: true, text: text.names.quadrants[k] }, { text: F.int(q[k].count) }, { text: F.sig(q[k].sum, 5) }, { text: m.sxy !== 0 ? F.pct(q[k].sum / m.sxy) : F.na }] })),
     ),
-    caption(h('p', null, h('strong', { text: C.result(m, q) }))),
+    caption(C.result(m, q)),
   ];
 }
 
 function geometryBlock() {
   const G = text.geometry;
-  return [paras(G.paras), formulas(G.formulas), caption(h('p', null, h('strong', { text: G.result(data.m) }))), paras(G.after)];
+  return [paras(G.paras), formulas(G.formulas), caption(G.result(data.m)), paras(G.after)];
 }
 
 function limitsBlock() {
   const L = text.limits;
   const F = text.fmt;
   const sets = view.anscombeData(F.decimal);
-  const items = view.legends.anscombe(text);
-  const hidden = keep('anscombe');
-  const figs = sets.map((s, k) => figure(L.chartTitle(k), hw.drawPlane, s.data, { wide: false, tip: view.tips.anscombe(k, text.tips) }));
-  const parts = () => kit.partsOf(items, hidden);
-  figs.forEach((fig) => fig.kit.setHidden(parts()));
+  const figures = sets.map((s, k) => figure(`limits/anscombe${k + 1}`, L.chartTitle(k), hw.drawPlane, s.data, { wide: false, tip: view.tips.anscombe(k, text.tips) }));
   const b = facts.bytes;
   return [
     h('p', { text: L.intro }),
     subtitle(L.anscombeTitle),
     h('p', { text: L.anscombe(facts.anscombe) }),
-    h('div', { class: 'charts' }, figs),
-    kit.legend(items, (p) => figs.forEach((fig) => fig.kit.setHidden(p)), hidden, palette()),
+    charts(figures),
+    shared('limits/anscombe', view.legends.anscombe(text), figures),
     subtitle(L.tableTitle),
     table(
       'compact num',
@@ -6881,66 +7298,65 @@ function limitsBlock() {
 function samplingBlock() {
   const S = text.sampling;
   const mean = hw.rMean(hw.SAMPLING_DEFAULT.rho, hw.SAMPLING_DEFAULT.n);
-  return [paras(S.paras), formulas(S.formulas), h('p', { text: S.after(mean, hw.SAMPLING_DEFAULT.n, hw.SAMPLING_DEFAULT.rho) }), usable() && caption(h('p', null, h('strong', { text: S.result(data.m) })))];
+  return [paras(S.paras), formulas(S.formulas), h('p', { text: S.after(mean, hw.SAMPLING_DEFAULT.n, hw.SAMPLING_DEFAULT.rho) }), usable() && caption(S.result(data.m))];
+}
+
+const samplingParams = () => ({ n: hw.SAMPLING_SIZES[state.sampling.n], rho: hw.SAMPLING_RHOS[state.sampling.rho], B: hw.SAMPLING_COUNTS[state.sampling.B] });
+
+/** The histogram of the experiment and its caption: it grows while the samples come in, and until the first ones are there the chart of before stays. */
+function updateTrySampling() {
+  const T = text.trySampling;
+  const { n, rho, B } = samplingParams();
+  const { value, progress, last } = sampling;
+  const done = progress ? progress.done : 0;
+  const shown = value || (progress ? { rs: progress.rs, rho, n } : last);
+  if (shown) {
+    const chart = hw.samplingChart(shown, { decimal: text.fmt.decimal });
+    const label = T.chartTitle(n, rho, value ? B : done);
+    const tip = view.tips.sampling(chart, text.tips);
+    const fig = regions.samplingChart.firstChild;
+    if (fig) refresh(fig, label, chart, tip);
+    else regions.samplingChart.append(figure('trySampling/hist', label, hw.drawHistogram, chart, { tip, items: view.legends.sampling(text) }));
+  }
+  regions.samplingStatus.setAttribute('aria-live', value ? 'polite' : 'off');
+  setCaption(regions.samplingStatus, value ? T.result(value, hw.rMean(rho, n)) : T.running(done, B));
+}
+
+/** Starts the experiment of the chosen values, if it is not the one already going on or over. */
+function runSampling() {
+  const { n, rho, B } = samplingParams();
+  sampling.start(`${n}|${rho}|${B}|${state.sampling.replay}`, () => hw.samplingSteps(n, rho, B, hw.DEFAULT_SEED, { slice: reducedMotion() ? B + 1 : view.samplingSlice(n) }), () => {
+    updateTrySampling();
+    if (sampling.value) updateTests();
+  });
+  updateTrySampling();
 }
 
 function trySamplingBlock() {
   const T = text.trySampling;
   const F = text.fmt;
   const s = state.sampling;
-  const chartBox = h('div', { class: 'charts' });
-  const status = h('div', { class: 'caption line', 'aria-live': 'polite' });
-  let fig = null;
-  const params = () => ({ n: hw.SAMPLING_SIZES[s.n], rho: hw.SAMPLING_RHOS[s.rho], B: hw.SAMPLING_COUNTS[s.B] });
-  const draw = (rs, done, final) => {
-    const { n, rho, B } = params();
-    const chart = hw.samplingChart({ rs, rho, n }, { decimal: F.decimal });
-    const label = T.chartTitle(n, rho, final ? B : done);
-    const tip = view.tips.sampling(chart, text.tips);
-    if (fig) refreshFigure(fig, label, chart, tip);
-    else {
-      fig = figure(label, hw.drawHistogram, chart, { tip, items: view.legends.sampling(text), keep: keep('sampling') });
-      chartBox.replaceChildren(fig);
-    }
+  const set = (patch) => {
+    Object.assign(s, patch);
+    runSampling();
   };
-  const run = () => {
-    cancelAnimationFrame(sampling.frame);
-    const { n, rho, B } = params();
-    const mean = hw.rMean(rho, n);
-    const steps = hw.samplingSteps(n, rho, B, hw.DEFAULT_SEED, { slice: reducedMotion() ? B + 1 : view.samplingSlice(n) });
-    const tick = () => {
-      const step = steps.next();
-      if (step.done) {
-        samplingRun = step.value;
-        draw(step.value.rs, B, true);
-        status.replaceChildren(h('p', null, h('strong', { text: T.result(step.value, mean) })));
-        updateTests();
-      } else {
-        draw(step.value.rs, step.value.done, false);
-        status.replaceChildren(h('p', null, h('strong', { text: T.running(step.value.done, B) })));
-        sampling.frame = requestAnimationFrame(tick);
-      }
-    };
-    sampling.frame = requestAnimationFrame(tick);
-  };
-  const nSlider = slider('hw8-sampling-n', T.nLabel(params().n), hw.SAMPLING_SIZES.length - 1, s.n, (v) => {
-    s.n = v;
-    nSlider.label(T.nLabel(params().n));
-    run();
+  const nSlider = slider('hw8-sampling-n', T.nLabel(samplingParams().n), hw.SAMPLING_SIZES.length - 1, s.n, (v) => {
+    nSlider.label(T.nLabel(hw.SAMPLING_SIZES[v]));
+    set({ n: v });
   });
-  const rhoSlider = slider('hw8-sampling-rho', T.rhoLabel(params().rho), hw.SAMPLING_RHOS.length - 1, s.rho, (v) => {
-    s.rho = v;
-    rhoSlider.label(T.rhoLabel(params().rho));
-    run();
+  const rhoSlider = slider('hw8-sampling-rho', T.rhoLabel(samplingParams().rho), hw.SAMPLING_RHOS.length - 1, s.rho, (v) => {
+    rhoSlider.label(T.rhoLabel(hw.SAMPLING_RHOS[v]));
+    set({ rho: v });
   });
   const countBox = h('div');
-  const countChoices = () => choices(T.countLabel(params().B), hw.SAMPLING_COUNTS.map((v, i) => [i, F.int(v)]), s.B, (v) => {
-    s.B = v;
+  const countChoices = () => choices('samples', T.countLabel(samplingParams().B), hw.SAMPLING_COUNTS.map((v, i) => [i, F.int(v)]), s.B, (v) => {
+    set({ B: v });
     countBox.replaceChildren(countChoices());
-    run();
   });
   countBox.append(countChoices());
-  run();
+  regions.samplingChart = charts();
+  regions.samplingStatus = caption('', 'off');
+  runSampling();
   return tryBox(
     'hw8-try-sampling',
     text.sections.trySampling,
@@ -6948,9 +7364,9 @@ function trySamplingBlock() {
     nSlider.el,
     rhoSlider.el,
     countBox,
-    h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn', text: T.run, onclick: run })),
-    chartBox,
-    status,
+    h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn', text: T.run, onclick: () => set({ replay: s.replay + 1 }) })),
+    regions.samplingChart,
+    regions.samplingStatus,
   );
 }
 
@@ -7042,7 +7458,8 @@ function tryLineBlock() {
   const F = text.fmt;
   const { points, m, names } = data;
   if (!state.line) state.line = view.lineStart(m);
-  const lineBox = h('div', { class: 'charts' });
+  const residuals = view.drawsResiduals(points);
+  const lineBox = charts();
   const readout = h('div');
   let lineFig = null;
   let planeFig = null;
@@ -7066,20 +7483,20 @@ function tryLineBlock() {
     const lineTip = view.tips.scatter(lineChart.groups, m, names, text.tips);
     const planeTip = view.tips.functional(m, line, state.centred, text.tips);
     if (!lineFig) {
-      lineFig = figure(T.lineTitle(names), hw.drawPlane, lineChart.data, { wide: false, tip: lineTip, items: view.legends.line(text), keep: keep('line'), note: points.xs.length > view.RESIDUALS_LIMIT ? T.tooMany : null });
-      planeFig = figure(T.planeTitle(state.centred), hw.drawPlane, plane, { wide: false, tip: planeTip, items: view.legends.functional(text), keep: keep('plane') });
+      lineFig = figure('tryLine/line', T.lineTitle(names), hw.drawPlane, lineChart.data, { wide: false, tip: lineTip, items: view.legends.line(text, { residuals }), note: residuals ? null : T.tooMany });
+      planeFig = figure('tryLine/plane', T.planeTitle(state.centred), hw.drawPlane, plane, { wide: false, tip: planeTip, items: view.legends.functional(text) });
       lineBox.replaceChildren(lineFig, planeFig);
     } else {
-      refreshFigure(lineFig, T.lineTitle(names), lineChart.data, lineTip);
-      refreshFigure(planeFig, T.planeTitle(state.centred), plane, planeTip);
+      refresh(lineFig, T.lineTitle(names), lineChart.data, lineTip);
+      refresh(planeFig, T.planeTitle(state.centred), plane, planeTip);
     }
     const parts = hw.functionalParts(m, line.a, line.b);
     readout.replaceChildren(
       table('compact', [T.cols.term, T.cols.value, T.cols.zero], PARTS.map((k) => ({ class: k === 'total' ? 'is-marked' : null, cells: [{ head: true, text: T.terms[k] }, { text: F.sig(parts[k], 6) }, { text: T.zeros[k] }] }))),
-      caption(h('p', null, h('strong', { text: T.readout(line, parts, m) }))),
+      caption(T.readout(line, parts, m)),
     );
   }
-  const axisChoice = choices(T.axisLabel, [[false, T.axes.a], [true, T.axes.centred]], state.centred, (v) => {
+  const axisChoice = choices('axis', T.axisLabel, [[false, T.axes.a], [true, T.axes.centred]], state.centred, (v) => {
     state.centred = v;
     update();
   });
@@ -7117,8 +7534,8 @@ function linesBlock() {
     paras(L.paras),
     formulas(L.formulas),
     h('p', { text: L.after }),
-    h('div', { class: 'charts' }, figure(L.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.scatter(text), keep: keep('lines') })),
-    caption(h('p', null, h('strong', { text: L.result(m, names, view.linesAngle(m)) }))),
+    charts(figure('lines/scatter', L.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.scatter(text) })),
+    caption(L.result(m, names, view.linesAngle(m))),
   ];
 }
 
@@ -7126,16 +7543,16 @@ function tryRhoBlock() {
   const T = text.tryRho;
   const F = text.fmt;
   let sample = view.rhoData(state.rho, F.decimal);
-  const fig = figure(T.chartTitle(sample.rho), hw.drawPlane, sample.data, { tip: view.tips.rho(sample.points, text.tips), items: view.legends.rho(text), keep: keep('rho') });
-  const readout = caption(h('p', null, h('strong', { text: T.readout(sample.m, sample.rho, view.linesAngle(sample.m)) })));
+  const fig = figure('tryRho/scatter', T.chartTitle(sample.rho), hw.drawPlane, sample.data, { tip: view.tips.rho(sample.points, text.tips), items: view.legends.rho(text) });
+  const readout = caption(T.readout(sample.m, sample.rho, view.linesAngle(sample.m)));
   const s = slider('hw8-rho', T.rhoLabel(sample.rho), hw.RHOS.length - 1, state.rho, (v) => {
     state.rho = v;
     sample = view.rhoData(v, F.decimal);
     s.label(T.rhoLabel(sample.rho));
-    refreshFigure(fig, T.chartTitle(sample.rho), sample.data, view.tips.rho(sample.points, text.tips));
-    readout.replaceChildren(h('p', null, h('strong', { text: T.readout(sample.m, sample.rho, view.linesAngle(sample.m)) })));
+    refresh(fig, T.chartTitle(sample.rho), sample.data, view.tips.rho(sample.points, text.tips));
+    setCaption(readout, T.readout(sample.m, sample.rho, view.linesAngle(sample.m)));
   });
-  return tryBox('hw8-try-rho', text.sections.tryRho, h('p', { text: T.intro }), s.el, h('div', { class: 'charts' }, fig), readout);
+  return tryBox('hw8-try-rho', text.sections.tryRho, h('p', { text: T.intro }), s.el, charts(fig), readout);
 }
 
 function updateGeometric() {
@@ -7161,7 +7578,7 @@ function updateGeometric() {
     ),
     !identity && h('p', { class: 'note pending', role: 'status', text: text.ui.computing }),
     subtitle(G.exactTitle),
-    exact.e.ok && caption(h('p', null, h('strong', { text: G.exact(exact.e, exact.ulps) }))),
+    exact.e.ok && caption(G.exact(exact.e, exact.ulps)),
     identity && h('p', { text: G.result(identity) }),
   );
 }
@@ -7175,7 +7592,7 @@ function explainedBlock() {
     paras(E.paras),
     formulas(E.formulas),
     h('p', { text: E.after }),
-    h('div', { class: 'charts' }, figure(E.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.residuals(chart.groups, names, text.tips), items: view.legends.residuals(text), keep: keep('residuals') })),
+    charts(figure('explained/residuals', E.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.residuals(chart.groups, names, text.tips), items: view.legends.residuals(text) })),
     h('p', { text: E.reading }),
     subtitle(E.tableTitle),
     table('compact num', [E.cols.part, E.cols.value, E.cols.share], [['sst', m.syy], ['ssr', m.ssr], ['sse', m.sse]].map(([k, v]) => ({ cells: [{ head: true, text: E.rows[k] }, { text: F.sig(v, 6) }, { text: m.syy > 0 ? F.pct(v / m.syy, 2) : F.na }] }))),
@@ -7184,7 +7601,7 @@ function explainedBlock() {
 
 function inferenceBlock() {
   const I = text.inference;
-  return [paras(I.paras), formulas(I.formulas), h('p', { text: I.after }), caption(h('p', null, h('strong', { text: I.result(data.m, data.names) })))];
+  return [paras(I.paras), formulas(I.formulas), h('p', { text: I.after }), caption(I.result(data.m, data.names))];
 }
 
 function meanBlock() {
@@ -7194,22 +7611,22 @@ function meanBlock() {
   const galton = view.galtonData(names, F.decimal);
   const hostsOf = () => hw.regressionToMean(hw.MEAN_DEFAULT.n, hw.MEAN_RHOS[state.mean], hw.MEAN_DEFAULT.top);
   let hosts = hostsOf();
-  const fig = figure(M.hostsTitle(hw.MEAN_RHOS[state.mean]), hw.drawPlane, view.meanData(hosts, F.decimal), { tip: view.tips.mean(hosts, text.tips), items: view.legends.mean(text), keep: keep('mean') });
-  const result = caption(h('p', null, h('strong', { text: M.result(hosts) })));
+  const fig = figure('mean/hosts', M.hostsTitle(hw.MEAN_RHOS[state.mean]), hw.drawPlane, view.meanData(hosts, F.decimal), { tip: view.tips.mean(hosts, text.tips), items: view.legends.mean(text) });
+  const result = caption(M.result(hosts));
   const s = slider('hw8-mean-rho', M.rhoLabel(hw.MEAN_RHOS[state.mean]), hw.MEAN_RHOS.length - 1, state.mean, (v) => {
     state.mean = v;
     hosts = hostsOf();
     s.label(M.rhoLabel(hw.MEAN_RHOS[v]));
-    refreshFigure(fig, M.hostsTitle(hw.MEAN_RHOS[v]), view.meanData(hosts, F.decimal), view.tips.mean(hosts, text.tips));
-    result.replaceChildren(h('p', null, h('strong', { text: M.result(hosts) })));
+    refresh(fig, M.hostsTitle(hw.MEAN_RHOS[v]), view.meanData(hosts, F.decimal), view.tips.mean(hosts, text.tips));
+    setCaption(result, M.result(hosts));
   });
   return [
     h('p', { text: M.galton(facts.galton) }),
-    h('div', { class: 'charts' }, figure(M.galtonTitle, hw.drawPlane, galton.data, { tip: view.tips.galton(galton.groups, galton.m, { x: names.parent, y: names.child }, text.tips), items: view.legends.galton(text), keep: keep('galton') })),
+    charts(figure('mean/galton', M.galtonTitle, hw.drawPlane, galton.data, { tip: view.tips.galton(galton.groups, galton.m, { x: names.parent, y: names.child }, text.tips), items: view.legends.galton(text) })),
     h('p', { text: M.property(facts.galton) }),
     h('p', { text: M.security }),
     s.el,
-    h('div', { class: 'charts' }, fig),
+    charts(fig),
     result,
   ];
 }
@@ -7265,7 +7682,7 @@ function nslkddBlock() {
     if (p.method === 'pearson' && p.cls === 'all' && p.transform === 'none') topPairs = pairs;
     fill(
       box,
-      h('div', { class: 'charts' }, figure(K.chartTitle(N.methods[p.method], p.cls === 'all' ? N.allClasses : N.classes[p.cls]), hw.drawHeatmap, view.heatmapData(matrix, F.decimal), { tip: view.tips.heatmap(matrix, text.tips), link: view.links.pairs(pairs) })),
+      charts(figure('nslkdd/matrix', K.chartTitle(N.methods[p.method], p.cls === 'all' ? N.allClasses : N.classes[p.cls]), hw.drawHeatmap, view.heatmapData(matrix, F.decimal), { tip: view.tips.heatmap(matrix, text.tips), link: view.links.pairs(pairs) })),
       subtitle(K.pairsTitle),
       table('compact', [K.pairCols.rank, K.pairCols.x, K.pairCols.y, K.pairCols.r], pairs.map((q, k) => ({ cells: [{ head: true, text: String(k + 1) }, { node: h('code', { text: hw.NSL_VARIABLES[q.i] }) }, { node: h('code', { text: hw.NSL_VARIABLES[q.j] }) }, { text: F.num(q.r, 4) }] })), view.LINKED_TABLES.pairs),
       pairs.length >= 2 && h('p', { text: K.after(pairs, hw.NSL_VARIABLES) }),
@@ -7280,9 +7697,9 @@ function nslkddBlock() {
   update();
   return [
     paras(K.paras),
-    choices(K.methodLabel, ['pearson', 'spearman'].map((v) => [v, N.methods[v]]), p.method, (method) => set({ method })),
-    choices(K.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])], p.cls, (cls) => set({ cls })),
-    choices(K.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), p.transform, (transform) => set({ transform })),
+    choices('method', K.methodLabel, ['pearson', 'spearman'].map((v) => [v, N.methods[v]]), p.method, (method) => set({ method })),
+    choices('matrix-class', K.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])], p.cls, (cls) => set({ cls })),
+    choices('matrix-transform', K.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), p.transform, (transform) => set({ transform })),
     box,
   ];
 }
@@ -7303,8 +7720,8 @@ function tryCpaBlock() {
   const F = text.fmt;
   const p = state.cpa;
   // the two charts are made once and then redrawn in place: the zoom stays while the sliders move
-  const barsBox = h('div', { class: 'charts' });
-  const evolutionBox = h('div', { class: 'charts' });
+  const barsBox = charts();
+  const evolutionBox = charts();
   const result = h('div');
   const after = h('div');
   let barsFig = null;
@@ -7321,21 +7738,21 @@ function tryCpaBlock() {
     const barsTip = view.tips.bars(attack, text.tips);
     const evolutionTip = view.tips.evolution(rows, text.tips);
     if (!barsFig) {
-      barsFig = figure(barsLabel, hw.drawBars, view.barsData(attack, F.decimal), { tip: barsTip, items: view.legends.bars(text), keep: keep('bars') });
-      evolutionFig = figure(T.evolutionTitle(p.byte), hw.drawLineChart, view.evolutionData(rows, F.decimal), { tip: evolutionTip, items: view.legends.evolution(text), keep: keep('evolution'), link: view.links.evolution });
+      barsFig = figure('tryCpa/bars', barsLabel, hw.drawBars, view.barsData(attack, F.decimal), { tip: barsTip, items: view.legends.bars(text) });
+      evolutionFig = figure('tryCpa/evolution', T.evolutionTitle(p.byte), hw.drawLineChart, view.evolutionData(rows, F.decimal), { tip: evolutionTip, items: view.legends.evolution(text), link: view.links.evolution });
       barsBox.replaceChildren(barsFig);
       evolutionBox.replaceChildren(evolutionFig);
     } else {
-      refreshFigure(barsFig, barsLabel, view.barsData(attack, F.decimal), barsTip);
-      refreshFigure(evolutionFig, T.evolutionTitle(p.byte), view.evolutionData(rows, F.decimal), evolutionTip);
+      refresh(barsFig, barsLabel, view.barsData(attack, F.decimal), barsTip);
+      refresh(evolutionFig, T.evolutionTitle(p.byte), view.evolutionData(rows, F.decimal), evolutionTip);
     }
-    result.replaceChildren(caption(h('p', null, h('strong', { text: T.result(attack, theory) }))), p.target === 'xor' ? h('p', { text: T.xor(attack) }) : '');
+    result.replaceChildren(caption(T.result(attack, theory)), p.target === 'xor' ? h('p', { text: T.xor(attack) }) : '');
     after.replaceChildren(
       h('p', { text: T.needed(theory, view.stableFrom(rows)) }),
       h('details', { class: 'details' }, h('summary', { text: T.evolutionTitle(p.byte) }), table('compact num', ['N', 'right', 'wrong', 'key', 'rank'].map((c) => T.evolutionCols[c]), rows.map((r) => ({ cells: [{ head: true, text: F.int(r.N) }, { text: F.num(r.right, 4) }, { text: F.num(r.wrong, 4) }, { node: h('code', { text: F.hex(r.wrongKey) }) }, { text: F.int(r.rank) }] })), view.LINKED_TABLES.evolution)),
       subtitle(T.keyTitle(count)),
       table('compact num', ['byte', 'found', 'right', 'rank', 'r'].map((c) => T.keyCols[c]), key.bytes.map((b) => ({ class: b.best === b.right ? null : 'is-marked', cells: [{ head: true, text: String(b.j) }, { node: h('code', { text: F.hex(b.best) }) }, { node: h('code', { text: F.hex(b.right) }) }, { text: F.int(b.rank) }, { text: F.num(b.rRight, 4) }] }))),
-      caption(h('p', null, h('strong', { text: T.keyResult(key, hexKey) }))),
+      caption(T.keyResult(key, hexKey)),
     );
     updateTests();
     updateConclusion();
@@ -7361,7 +7778,7 @@ function tryCpaBlock() {
       p.byte = Number(v);
       update();
     })),
-    choices(T.targetLabel, hw.CPA_TARGETS.map((t) => [t, N.targets[t]]), p.target, (target) => {
+    choices('target', T.targetLabel, hw.CPA_TARGETS.map((t) => [t, N.targets[t]]), p.target, (target) => {
       p.target = target;
       update();
     }),
@@ -7448,7 +7865,7 @@ function updateTests() {
     fill(regions.tests, h('p', { text: T.intro }), h('p', { class: 'note pending', role: 'status', text: text.ui.computing }));
     return;
   }
-  const rows = view.testRows({ m: usable() ? data.m : null, sampling: samplingRun, identity, ranks, cpa: attack });
+  const rows = view.testRows({ m: usable() ? data.m : null, sampling: sampling.value, identity, ranks, cpa: attack });
   fill(
     regions.tests,
     h('p', { text: T.intro }),
@@ -7612,7 +8029,6 @@ function renderChrome() {
 
 function render() {
   text = HW8_TEXTS[state.lang];
-  cancelAnimationFrame(sampling.frame);
   renderChrome();
   computeDataset();
   // the reader's points are written again with the decimal separator of the language

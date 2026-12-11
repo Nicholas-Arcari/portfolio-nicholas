@@ -465,9 +465,9 @@ function special(points, goal) {
   return pick ? { x, y } : null;
 }
 
-// the same for a list of bars or cells, by their place in the list
+// the same for a list of bars or cells, by their place in the list; the values may be a typed array
 const specialIndex = (values, goal) => {
-  const at = special(values.map((v, i) => [i, v]).filter(([, v]) => finite(v)), goal);
+  const at = special(Array.from(values, (v, i) => [i, v]).filter(([, v]) => finite(v)), goal);
   return at && { index: at.x };
 };
 
@@ -491,9 +491,9 @@ const LINES = family({
 const BARS = family({
   parts: (d) => ['bars', ...(d.expected === null || d.expected === undefined ? [] : ['expected']), ...(d.highlight === undefined || d.highlight === null ? [] : ['highlight'])],
   trace(d, part = 'bars') {
-    if (part === 'bars') return d.values.map((v, i) => [i + 0.5, v]);
+    if (part === 'bars') return Array.from(d.values, (v, i) => [i + 0.5, v]);
     if (part !== 'expected' || d.expected === null || d.expected === undefined) return null;
-    return d.values.map((v, i) => [i + 0.5, Array.isArray(d.expected) ? d.expected[i] : d.expected]);
+    return Array.from(d.values, (v, i) => [i + 0.5, typeof d.expected === 'number' ? d.expected : d.expected[i]]);
   },
   place: (d, goal) => specialIndex(d.values, goal),
   enter: 'grow',
@@ -534,7 +534,7 @@ const GUESSES = family({
   enter: 'grow',
 });
 
-const ROWS = family({ parts: (d) => (d.rows[0] ? d.rows[0].values.map((v, j) => `seg:${j}`) : []) });
+const ROWS = family({ parts: (d) => (d.rows[0] ? Array.from(d.rows[0].values, (v, j) => `seg:${j}`) : []) });
 const GROUPS = family({
   parts: (d) => d.series.map((s, i) => `series:${i}`),
   enter: 'grow',
@@ -2680,6 +2680,9 @@ var kitSteps$ = (function () {
 // scrivono mai a mano, e seguono i comandi. Vale anche per le parti da
 // accendere e per i segni. Quello che si legge spesso da un grafico e' in
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
+//
+// Un passo che serve solo qualche volta ha `when: (c) => ...`: si decide
+// quando la guida si apre, e se non serve non si vede.
 const { glue } = kitGlue$;
 
 /** A guide: the question the chart answers, and the steps. */
@@ -2719,8 +2722,9 @@ const so = (text, more = {}) => tell(text, { so: true, ...more });
 /**
  * A place to find on the chart with the pointer or with a finger: 'max',
  * 'min', 'first', 'last' of a part (its family knows where), or a function
- * (c) => { x, y } or { index }. Once found, what the label of the chart says
- * there goes in the card, followed by `after`; with `quiet` only `after` does.
+ * (c) => { x, y } or { index }, or a list of them when any will do. Once
+ * found, what the label of the chart says there goes in the card, followed
+ * by `after`; with `quiet` only `after` does.
  */
 const find = (goal, { part = null, text = null, after = null, quiet = false, ...more } = {}) => ({ kind: 'find', goal, part, text, after, quiet, ...more });
 
@@ -2794,6 +2798,16 @@ const meanOf = (c) => {
   const total = c.data.bars.reduce((s, b) => s + b.count, 0);
   return total ? c.data.bars.reduce((s, b) => s + b.count * middleOf(b), 0) / total : 0;
 };
+/** Between which values lies the given share of what a histogram holds, with as much left out on one side as on the other: [from, to], at the edges of its bars. */
+function middleShare(c, share = 0.95) {
+  const { bars } = c.data;
+  const out = (bars.reduce((s, b) => s + b.count, 0) * (1 - share)) / 2;
+  const edge = (list) => {
+    let seen = 0;
+    return list.find((b) => (seen += b.count) > out) || list[list.length - 1];
+  };
+  return [edge(bars).from, edge([...bars].reverse()).to];
+}
 /** The height at x of a curve given by its points [x, y]. */
 function heightAt(points, x) {
   const k = points.findIndex((p) => p[0] >= x);
@@ -2813,20 +2827,41 @@ const layerOf = (c, part, kind = null) => {
   }
   return null;
 };
-/** How many arrivals, people or connections a cloud of points stands for. */
-const sizeOf = (layer) => (layer.weights ? Array.from(layer.weights).reduce((s, w) => s + w, 0) : layer.xs.length);
 /** The height at x of a line or of a curve of a plane. */
 const followed = (layer) => (layer.points ? (x) => heightAt(layer.points, x) : (x) => layer.a + layer.b * x);
-/** How much of the differences between the heights of some points a line or a curve accounts for: 0 nothing, 1 everything. */
+
+// ---- le nuvole di punti: un punto puo' valerne tanti uguali (weights)
+
+const weightOf = (cloud, i) => (cloud.weights ? cloud.weights[i] : 1);
+/** How many arrivals, people or connections a cloud of points stands for. */
+const sizeOf = (cloud) => (cloud.weights ? Array.from(cloud.weights).reduce((s, w) => s + w, 0) : cloud.xs.length);
+/** A sum over a cloud, every point counted as many times as it stands for. */
+const total = (cloud, value) => Array.from(cloud.xs).reduce((s, x, i) => s + weightOf(cloud, i) * value(x, cloud.ys[i]), 0);
+/** The centre of a cloud: the mean of each of the two measures. */
+const centreOf = (cloud) => ({ x: total(cloud, (x) => x) / sizeOf(cloud), y: total(cloud, (x, y) => y) / sizeOf(cloud) });
+/** How much the two measures of a cloud go together along a line: r, from -1 to 1; NaN when one of them never changes. */
+function linkOf(cloud) {
+  const { x: mx, y: my } = centreOf(cloud);
+  const [xx, yy, xy] = [(x) => (x - mx) ** 2, (x, y) => (y - my) ** 2, (x, y) => (x - mx) * (y - my)].map((value) => total(cloud, value));
+  return xx > 0 && yy > 0 ? Math.max(-1, Math.min(1, xy / Math.sqrt(xx * yy))) : NaN;
+}
+/** How much of the differences between the heights of a cloud a line or a curve accounts for: 0 nothing, 1 everything. */
 function explainedBy(cloud, layer) {
   const at = followed(layer);
-  const n = sizeOf(cloud);
-  const w = (i) => (cloud.weights ? cloud.weights[i] : 1);
-  const ys = Array.from(cloud.ys);
-  const mean = ys.reduce((s, y, i) => s + w(i) * y, 0) / n;
-  const left = ys.reduce((s, y, i) => s + w(i) * (y - at(cloud.xs[i])) ** 2, 0);
-  const all = ys.reduce((s, y, i) => s + w(i) * (y - mean) ** 2, 0);
-  return all > 0 ? Math.max(0, 1 - left / all) : 0;
+  const { y: mean } = centreOf(cloud);
+  const all = total(cloud, (x, y) => (y - mean) ** 2);
+  return all > 0 ? Math.max(0, 1 - total(cloud, (x, y) => (y - at(x)) ** 2) / all) : 0;
+}
+/** The size of a typical height of a cloud, above or below zero. */
+const typicalHeight = (cloud) => Math.sqrt(total(cloud, (x, y) => y * y) / sizeOf(cloud));
+/** The place in the cloud of the point for which value(x, y, weight) is largest. */
+const topOf = (cloud, value) => Array.from(cloud.xs, (x, i) => value(x, cloud.ys[i], weightOf(cloud, i))).reduce((best, v, i, list) => (v > list[best] ? i : best), 0);
+/** Where the point i of a cloud is. */
+const pointOf = (cloud, i) => ({ x: cloud.xs[i], y: cloud.ys[i] });
+/** The same cloud without the point i. */
+function without(cloud, i) {
+  const others = (list) => list && Array.from(list).filter((v, k) => k !== i);
+  return { xs: others(cloud.xs), ys: others(cloud.ys), weights: others(cloud.weights) };
 }
 /** The point of a cloud that lies furthest to the right and is still inside the chart. */
 const lastInside = (c, part = 'points') => {
@@ -2839,7 +2874,7 @@ const lastInside = (c, part = 'points') => {
   return best;
 };
 
-return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, heightAt, layerOf, sizeOf, followed, explainedBy, lastInside };
+return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, middleShare, heightAt, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
 })();
 
 var kitRecipes$ = (function () {
@@ -2850,7 +2885,7 @@ var kitRecipes$ = (function () {
 // un grafico di quella specie si spiega sempre con le stesse parole; chi
 // scrive la guida ci mette la domanda, che cosa sono i dati e la risposta. Una
 // ricetta restituisce una guida come quelle scritte a mano (kitSteps.js).
-const { lastInside, layerOf, sizeOf } = kitRead$;
+const { lastInside, layerOf, pointOf, sizeOf, topOf, typicalHeight } = kitRead$;
 const { find, guide, light, look, so } = kitSteps$;
 
 const on = (v, c) => (typeof v === 'function' ? v(c) : v);
@@ -2929,7 +2964,54 @@ const quantiles = ({ ask, what, x = ['quanto doveva essere', 'what it should be'
     so(answer),
   );
 
-return { join, TALLER, HIGHEST_BAR, POWERS, THE_TIME, byChance, largestGap, staircase, quantiles };
+// ---------------------------------------------------------------------------
+// Le nuvole di punti, con le rette e le curve che ci passano in mezzo
+// ---------------------------------------------------------------------------
+
+/** What a point of a cloud is. */
+const PAIRS = ['Ogni punto è una coppia di misure: una in orizzontale, l\'altra in verticale.', 'Each point is a pair of measures: one across, the other upwards.'];
+/** The same, when equal points are drawn once. */
+const pairs = (c) => (layerOf(c, 'points', 'points').weights ? join(PAIRS, ['I punti più grandi ne contano tanti uguali.', 'The larger points stand for many equal ones.'])(c) : PAIRS);
+/** The axes of a cloud whose measures have names of their own on the chart. */
+const TWO_MEASURES = { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] };
+
+/**
+ * The two ways to guess one measure from the other, as two lines or two
+ * curves of one cloud ('yx' and 'xy'). `what`: what they are, a line or a
+ * curve; `steps`: more steps before the answer.
+ */
+const bothWays = ({ ask, what, steps = [], answer }) =>
+  guide(
+    ask,
+    look(pairs, TWO_MEASURES),
+    light('yx', [`Questa ${what[0]} è fatta per indovinare l'altezza sapendo dove si è in orizzontale: rende piccoli gli errori in verticale.`, `This ${what[1]} is made to guess the height from the place across: it keeps the vertical errors small.`]),
+    light('xy', ['Questa fa il contrario: conosce l\'altezza e indovina il posto in orizzontale. Rende piccoli gli errori di lato.', 'This one does the opposite: it knows the height and guesses the place across. It keeps the sideways errors small.']),
+    ...steps,
+    so(answer),
+  );
+
+/** What is left after a prediction, point by point, around zero; `steps`: what to look at in it. */
+const leftOver = ({ ask, steps }) =>
+  guide(
+    ask,
+    look(['Ogni punto dice di quanto la previsione ha sbagliato. Sopra lo zero il valore vero era più alto, sotto più basso.', 'Each point says by how much the prediction was off. Above zero the true value was higher, below it lower.'], { x: TWO_MEASURES.x, y: ['di quanto si è sbagliato', 'how far off it was'] }),
+    ...steps,
+    so(['Se il modello è buono resta una nuvola senza forma. Se si vede ancora un disegno, una curva o un ventaglio, il modello non ha capito qualcosa.', 'If the model is good, a shapeless cloud is left. If a pattern still shows, a curve or a fan, the model has missed something.']),
+  );
+
+/** The point of a cloud of errors that is furthest from zero, to find, and how it compares with a typical one. */
+const worstError = (part = 'points') => {
+  const cloud = (c) => layerOf(c, part, 'points');
+  const worst = (c) => pointOf(cloud(c), topOf(cloud(c), (x, y) => Math.abs(y)));
+  return find(worst, {
+    part,
+    quiet: true,
+    text: ['Trovate l\'errore più grande, il punto più lontano dallo zero: passateci sopra, o toccatelo.', 'Find the largest error, the point furthest from zero: move over it, or tap it.'],
+    after: (c) => [`Qui si sbaglia di ${c.F.sig(Math.abs(worst(c).y), 3)}, ${c.F.fold(Math.abs(worst(c).y) / typicalHeight(cloud(c)))} volte il solito.`, `Here it is off by ${c.F.sig(Math.abs(worst(c).y), 3)}, ${c.F.fold(Math.abs(worst(c).y) / typicalHeight(cloud(c)))} times as much as usual.`],
+  });
+};
+
+return { join, TALLER, HIGHEST_BAR, POWERS, THE_TIME, byChance, largestGap, staircase, quantiles, PAIRS, pairs, TWO_MEASURES, bothWays, leftOver, worstError };
 })();
 
 var kitControls$ = (function () {
@@ -3296,14 +3378,22 @@ const LOOK_MS = 150;
 /** How close, in pixels, the pointer must come to the place to find. */
 const NEAR = 10;
 
-// the place a `find` step asks for: from its function, or from the family of the chart
-const placeOf = (step, stage) => (typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
+// the places that a `find` step accepts, from its function or from the family of the chart: any of them will do, and the first is the one to show
+const placesOf = (step, stage) => listOf(typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
 
-// whether the thing under the pointer is the one to find
+const centre = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
+
+// whether the thing under the pointer is the one to find, or so close to it that a hand cannot tell them apart
 function reached(hit, place, chart) {
-  if (!place) return false;
-  // many bars in one column of pixels: the pointer is on all of them
-  if (place.index !== undefined) return hit.index === undefined ? place.index >= hit.from && place.index < hit.to : hit.index === place.index;
+  if (place.index !== undefined) {
+    // many bars in one column of pixels: the pointer is on all of them
+    if (hit.index === undefined ? place.index >= hit.from && place.index < hit.to : hit.index === place.index) return true;
+    // bars thinner than a fingertip: one right next to it will do
+    const there = chart.read(place);
+    if (!there || !hit.rect) return false;
+    const [a, b] = [centre(hit.rect), centre(there.hit.rect)];
+    return Math.abs(a[0] - b[0]) < NEAR && Math.abs(a[1] - b[1]) < NEAR;
+  }
   const f = chart.getFrame();
   if (!f || !hit.rect) return false;
   const at = pixelAt(f, place.x, place.y);
@@ -3328,10 +3418,13 @@ const KINDS = {
     task: true,
     enter(step, m, stage) {
       return stage.chart.on('hit', (said) => {
-        const place = placeOf(step, stage);
-        if (m.done || !said || !reached(said.hit, place, stage.chart)) return;
+        if (m.done || !said) return;
+        const places = placesOf(step, stage);
+        const at = places.findIndex((place) => reached(said.hit, place, stage.chart));
+        if (at < 0) return;
+        m.at = at;
         // the words of the place itself: the pointer may be on the point next to it
-        m.said = (stage.chart.read(place) || said).text;
+        m.said = (stage.chart.read(places[at]) || said).text;
         stage.done();
       });
     },
@@ -3341,13 +3434,14 @@ const KINDS = {
       actions: m.done ? [] : [{ id: 'show', label: labels.show }],
     }),
     act(id, value, step, m, stage) {
-      const place = placeOf(step, stage);
+      const place = placesOf(step, stage)[0];
       const said = place && stage.chart.read(place);
+      m.at = 0;
       m.said = said && said.text;
       stage.done();
     },
     marks(step, m, stage) {
-      const place = m.done && placeOf(step, stage);
+      const place = m.done && placesOf(step, stage)[m.at];
       if (!place) return [];
       if (place.index === undefined) return [{ type: 'point', x: place.x, y: place.y }];
       const said = stage.chart.read(place);
@@ -3465,6 +3559,7 @@ const KINDS = {
  */
 function attachGuide(host, { chart, marks, pencil, handles = null, player = null }) {
   let now = null; // the guide
+  let steps = []; // its steps, chosen when it opens: some are there only if the chart is in a certain way
   let lang = 'en';
   let open = false;
   let finished = false;
@@ -3479,7 +3574,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   const params = (key) => paramsNear(host, key);
   const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
   const say = (text) => inWords(text, context());
-  const step = () => now.steps[index];
+  const step = () => steps[index];
   const kind = () => KINDS[step().kind];
 
   const stage = {
@@ -3547,8 +3642,8 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
       open: true,
       labels,
       index,
-      count: now.steps.length,
-      last: index === now.steps.length - 1,
+      count: steps.length,
+      last: index === steps.length - 1,
       so: s.so,
       answers: [],
       actions: [],
@@ -3589,6 +3684,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   const start = () => {
     open = true;
     memory = [];
+    steps = now.steps.filter((s) => !s.when || s.when(context()));
     enter(0);
   };
   const stop = () => {
@@ -3612,7 +3708,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
       leave();
       enter(Math.max(0, index - 1));
     } else if (action === 'next') {
-      if (index < now.steps.length - 1) {
+      if (index < steps.length - 1) {
         leave();
         enter(index + 1);
       } else {
@@ -4338,6 +4434,7 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  *   source(name, { make, label, kind, items, attrs, zoom })   a canvas that draws itself, with its legend under it:
  *     make(canvas, { palette, hidden, requestDraw }) gives the source (kitSource.js). Returns { source, chart, stage, legend };
  *     the stage, when its region goes away, releases the source too
+ *   shared(name, items, figures, onHide)   one legend for a group of charts: what it hides and lights, it does in all of them
  */
 function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const kept = new Map();
@@ -4362,6 +4459,21 @@ function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
         if (made.destroy) made.destroy();
       };
       return { source: made, chart, stage: box.stage, legend: items && legend(items, (parts) => made.setHidden(parts), hidden, palette(), (parts) => chart.setLight(parts)) };
+    },
+    shared(name, items, figures, onHide = null) {
+      const hidden = keep(name);
+      const hide = (parts) => figures.forEach((chart) => chart.kit.setHidden(parts));
+      hide(partsOf(items, hidden));
+      return legend(
+        items,
+        (parts) => {
+          hide(parts);
+          if (onHide) onHide(parts);
+        },
+        hidden,
+        palette(),
+        (parts) => figures.forEach((chart) => chart.kit.chart.setLight(parts)),
+      );
     },
   };
 }
@@ -6347,8 +6459,8 @@ var guides$ = (function () {
 // 'sezione/grafico', lo stesso nella pagina e nel programma.
 const hw = Homework9;
 const view = view$;
-const { explainedBy, heightAt, highest, last, layerOf, middleOf, sizeOf, valueAt, valuesOf } = kitRead$;
-const { HIGHEST_BAR, POWERS, TALLER, THE_TIME, join, quantiles, staircase } = kitRecipes$;
+const { explainedBy, heightAt, highest, last, layerOf, linkOf, middleOf, sizeOf, typicalHeight, valueAt, valuesOf } = kitRead$;
+const { HIGHEST_BAR, POWERS, TALLER, THE_TIME, TWO_MEASURES, bothWays, join, leftOver, pairs, quantiles, staircase } = kitRecipes$;
 const { find, guide, light, look, move, pick, sketch, so, tell, watch } = kitSteps$;
 
 // ---------------------------------------------------------------------------
@@ -6728,22 +6840,15 @@ const rLaw = guide(
   so(['Sì, e succede spesso quando i dati sono pochi. Prima di credere a un legame, guardate quante coppie ci sono.', 'Yes, and it often happens when the data are few. Before believing in a link, look at how many pairs there are.']),
 );
 
-const trianglesOf = (c) => {
-  const cloud = layerOf(c, 'points', 'points');
-  return view.trianglesFacts(Array.from(cloud.xs), Array.from(cloud.ys), c.params.mode);
-};
-const linkOf = (c) => {
-  const t = trianglesOf(c);
-  return t && !t.constant ? t.r : NaN;
-};
+const inARow = (c) => linkOf(layerOf(c, 'points', 'points'));
 const triangles = guide(
   ['Quanto sono lontani i punti dallo stare in fila?', 'How far are the points from lying in a row?'],
   look(['Ogni tre punti fanno un triangolo. Se i tre punti sono in fila, il triangolo è schiacciato e non occupa spazio.', 'Every three points make a triangle. If the three are in a row, the triangle is flat and takes no room.'], { x: ['x', 'x'], y: ['y', 'y'] }),
   light('largest', ['Questo è il più grande di tutti: c\'entra quasi sempre il punto più fuori posto.', 'This is the largest of all: the point most out of place almost always has a part in it.']),
-  move(null, (p, c) => Math.abs(linkOf(c)) >= 0.9, ['Trascinate i punti più lontani verso la fila degli altri, finché r supera 0,9 (o scende sotto -0,9).', 'Drag the points that lie furthest towards the row of the others, until r goes above 0.9 (or below -0.9).'], {
+  move(null, (p, c) => Math.abs(inARow(c)) >= 0.9, ['Trascinate i punti più lontani verso la fila degli altri, finché r supera 0,9 (o scende sotto -0,9).', 'Drag the points that lie furthest towards the row of the others, until r goes above 0.9 (or below -0.9).'], {
     after: ['I triangoli si sono schiacciati, e il colore è quasi sparito.', 'The triangles have flattened, and the colour has almost gone.'],
   }),
-  so((c) => [`Lo dice la somma dei triangoli: se è zero i punti sono in fila e r vale 1 o -1. Adesso r è ${c.F.num(linkOf(c), 2)}.`, `The sum of the triangles tells: if it is zero the points are in a row and r is 1 or -1. Now r is ${c.F.num(linkOf(c), 2)}.`]),
+  so((c) => [`Lo dice la somma dei triangoli: se è zero i punti sono in fila e r vale 1 o -1. Adesso r è ${c.F.num(inARow(c), 2)}.`, `The sum of the triangles tells: if it is zero the points are in a row and r is 1 or -1. Now r is ${c.F.num(inARow(c), 2)}.`]),
 );
 
 const means = guide(
@@ -6825,7 +6930,6 @@ const evasion = guide(
 // 2. La regressione con una parabola
 // ---------------------------------------------------------------------------
 
-const ROW = ['Ogni punto è una coppia di misure: una in orizzontale, l\'altra in verticale.', 'Each point is a pair of measures: one across, the other upwards.'];
 /** How much the line and the parabola of a chart explain. */
 const line = (c) => explainedBy(layerOf(c, 'points', 'points'), layerOf(c, 'line', 'lines'));
 const parabola = (c) => (layerOf(c, 'parabola', 'curves') ? explainedBy(layerOf(c, 'points', 'points'), layerOf(c, 'parabola', 'curves')) : line(c));
@@ -6835,7 +6939,7 @@ const EXPLAINED = (c) => [`La retta spiega ${c.F.hundred(line(c))} parti su 100 
 
 const scatter = guide(
   ['Una curva racconta i dati meglio di una retta?', 'Does a curve tell the data better than a line?'],
-  look(ROW, { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
+  look(pairs, TWO_MEASURES),
   light('line', THE_LINE),
   light('parabola', THE_CURVE),
   so((c) => join(EXPLAINED, parabola(c) - line(c) < 0.02 ? ['Piegarsi, qui, non serve quasi a niente.', 'Here bending is hardly any use.'] : parabola(c) - line(c) < 0.15 ? ['Piegarsi, qui, aiuta un po\'.', 'Here bending helps a little.'] : ['Piegarsi, qui, cambia tutto.', 'Here bending changes everything.'])(c)),
@@ -6843,39 +6947,32 @@ const scatter = guide(
 
 const tryParabola = guide(
   ['Quanto conta un punto solo?', 'How much does a single point matter?'],
-  look(['Questi punti sono vostri: si trascinano, e con un clic nel vuoto se ne aggiunge uno. La retta e la parabola li inseguono.', 'These points are yours: drag them, or click an empty place to add one. The line and the parabola chase them.'], { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
+  look(['Questi punti sono vostri: si trascinano, e con un clic nel vuoto se ne aggiunge uno. La retta e la parabola li inseguono.', 'These points are yours: drag them, or click an empty place to add one. The line and the parabola chase them.'], TWO_MEASURES),
   move(null, (p, c) => parabola(c) < 0.9, (c) => [`Adesso la parabola passa quasi per tutti i punti. Rovinatela: trascinate un punto finché spiega meno di ${c.F.int(90)} parti su 100.`, `Now the parabola goes through almost every point. Spoil it: drag a point until it accounts for less than ${c.F.int(90)} parts out of 100.`], {
     after: EXPLAINED,
   }),
   so(['Molto, se sta lontano dagli altri: gli errori si contano al quadrato, e uno grande pesa più di tanti piccoli.', 'A lot, if it lies far from the others: errors are counted squared, and one large error weighs more than many small ones.']),
 );
 
-const two = guide(
-  ['Prevedere y da x è lo stesso che prevedere x da y?', 'Is predicting y from x the same as x from y?'],
-  look(ROW, { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
-  light('yx', ['Questa curva è fatta per indovinare l\'altezza sapendo dove si è in orizzontale: rende piccoli gli errori in verticale.', 'This curve is made to guess the height from the place across: it keeps the vertical errors small.']),
-  light('xy', ['Questa fa il contrario: conosce l\'altezza e indovina il posto in orizzontale. Rende piccoli gli errori di lato.', 'This one does the opposite: it knows the height and guesses the place across. It keeps the sideways errors small.']),
-  so(['No: sono due domande diverse, e hanno due risposte diverse. Coinciderebbero solo se i punti stessero tutti sulla stessa curva.', 'No: they are two different questions, with two different answers. They would agree only if the points all lay on the same curve.']),
-);
+const two = bothWays({
+  ask: ['Prevedere y da x è lo stesso che prevedere x da y?', 'Is predicting y from x the same as x from y?'],
+  what: ['curva', 'curve'],
+  answer: ['No: sono due domande diverse, e hanno due risposte diverse. Coinciderebbero solo se i punti stessero tutti sulla stessa curva.', 'No: they are two different questions, with two different answers. They would agree only if the points all lay on the same curve.'],
+});
 
-/** How spread out the errors of a model are: the size of a typical one. */
-const typical = (c, part) => {
-  const cloud = layerOf(c, part, 'points');
-  const w = (i) => (cloud.weights ? cloud.weights[i] : 1);
-  return Math.sqrt(Array.from(cloud.ys).reduce((s, y, i) => s + w(i) * y * y, 0) / sizeOf(cloud));
-};
-const residuals = guide(
-  ['Che cosa resta dopo aver fatto la previsione?', 'What is left after the prediction?'],
-  look(['Ogni punto dice di quanto la previsione ha sbagliato. Sopra lo zero il valore vero era più alto, sotto più basso.', 'Each point says by how much the prediction was off. Above zero the true value was higher, below it lower.'], { x: ['la prima misura', 'the first measure'], y: ['di quanto si è sbagliato', 'how far off it was'] }),
-  light('line', (c) => [`Gli errori della retta: in genere sbaglia di ${c.F.sig(typical(c, 'line'), 2)}.`, `The errors of the line: it is typically off by ${c.F.sig(typical(c, 'line'), 2)}.`]),
-  light('parabola', (c) => [`Gli errori della parabola: in genere ${c.F.sig(typical(c, 'parabola'), 2)}. Mai più di quelli della retta, perché può fare tutto quello che fa lei.`, `The errors of the parabola: typically ${c.F.sig(typical(c, 'parabola'), 2)}. Never more than those of the line, because it can do all that the line does.`]),
-  so(['Se il modello è buono resta una nuvola senza forma. Se si vede ancora un disegno, una curva o un ventaglio, il modello non ha capito qualcosa.', 'If the model is good, a shapeless cloud is left. If a pattern still shows, a curve or a fan, the model has missed something.']),
-);
+const typical = (c, part) => c.F.sig(typicalHeight(layerOf(c, part, 'points')), 2);
+const residuals = leftOver({
+  ask: ['Che cosa resta dopo aver fatto la previsione?', 'What is left after the prediction?'],
+  steps: [
+    light('line', (c) => [`Gli errori della retta: in genere sbaglia di ${typical(c, 'line')}.`, `The errors of the line: it is typically off by ${typical(c, 'line')}.`]),
+    light('parabola', (c) => [`Gli errori della parabola: in genere ${typical(c, 'parabola')}. Mai più di quelli della retta, perché può fare tutto quello che fa lei.`, `The errors of the parabola: typically ${typical(c, 'parabola')}. Never more than those of the line, because it can do all that the line does.`]),
+  ],
+});
 
 const bend = (p) => hw.CURVATURES[p['eq-c']];
 const equality = guide(
   ['Quando la curva non serve a niente?', 'When is the curve of no use?'],
-  look((c) => [`${c.F.int(sizeOf(layerOf(c, 'points', 'points')))} punti inventati, che seguono una curva e poi si sparpagliano un po'. Quanto la curva è piegata lo decidete voi.`, `${c.F.int(sizeOf(layerOf(c, 'points', 'points')))} made-up points, which follow a curve and then scatter a little. How bent the curve is, you decide.`], { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
+  look((c) => [`${c.F.int(sizeOf(layerOf(c, 'points', 'points')))} punti inventati, che seguono una curva e poi si sparpagliano un po'. Quanto la curva è piegata lo decidete voi.`, `${c.F.int(sizeOf(layerOf(c, 'points', 'points')))} made-up points, which follow a curve and then scatter a little. How bent the curve is, you decide.`], TWO_MEASURES),
   move('eq-c', (p) => Math.abs(bend(p)) < 1e-9, ['Raddrizzate la curva: portate la curvatura a zero.', 'Straighten the curve: bring the curvature to zero.'], { after: EXPLAINED }),
   move('eq-c', (p) => Math.abs(bend(p)) >= 1.5, (c) => [`Ora piegatela forte: almeno ${c.F.plain(1.5)}, oppure ${c.F.plain(-1.5)}.`, `Now bend it hard: at least ${c.F.plain(1.5)}, or ${c.F.plain(-1.5)}.`], { after: EXPLAINED }),
   so(['Quando i dati non si piegano: allora la parabola si raddrizza e diventa la retta. Non può fare peggio, ma solo un po\' meglio per caso.', 'When the data do not bend: then the parabola straightens and becomes the line. It cannot do worse, only a little better by chance.']),
@@ -6917,7 +7014,7 @@ const degrees = guide(
 
 const degreesFit = guide(
   ['Che cosa fa una curva troppo libera?', 'What does a curve with too much freedom do?'],
-  look(ROW, { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
+  look(pairs, TWO_MEASURES),
   watch(['Premete Avvia: a ogni passo la curva può fare una piega in più.', 'Press Play: at every step the curve may bend once more.'], {
     after: ['Si agita sempre di più, soprattutto ai bordi, dove di punti ce ne sono pochi.', 'It wriggles more and more, above all at the edges, where there are few points.'],
   }),
