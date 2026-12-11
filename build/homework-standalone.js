@@ -129,6 +129,7 @@ export const HOMEWORKS = [
     global: 'Homework6',
     inner: ['nslkdd.js'],
     ui: CHARTKIT,
+    guides: true,
     contents: 'Data and computations: the 22,544 connections of NSL-KDD (KDDTest+), contingency tables, marginal, conditional and expected frequencies,\n * chi-square, G, Fisher, Yates, residuals, Cramer\'s V, permutation and Cochran-Mantel-Haenszel tests, xoshiro128** and SplitMix64,\n * charts with labels and toggling legends, and command line (node homework6.js [options]).',
     description: 'Homework #6 - Statistics: statistical independence, the contingency table and the chi-square test on real security data (NSL-KDD), and association against causation.',
   },

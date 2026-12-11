@@ -236,11 +236,11 @@ export function testCells(r, text, pair) {
 // I grafici
 // ---------------------------------------------------------------------------
 
-/** Section 1.3: the conditional distribution of F within every level of X, and the marginal one of F in the last bar. */
+/** Section 1.3: the conditional distribution of F within every level of X, and the marginal one of F in the last bar; `colours` are the names of the levels of F, for the guide. */
 export function conditionalChart(s, names, text) {
   const rows = s.rows.map((i) => ({ label: names.x[i], values: s.cols.map((j) => s.rowProfiles[i][j]) }));
   rows.push({ label: text.names.all, values: s.cols.map((j) => s.colShares[j]) });
-  return { rows, separate: true };
+  return { rows, separate: true, colours: s.cols.map((j) => names.f[j]) };
 }
 
 /** Section 1.4: the observed and the expected frequencies of one level of X, across the levels of F. */
@@ -260,7 +260,12 @@ export function expectedChart(s, row, names, decimal = '.') {
   };
 }
 
-/** Section 1.8: the chi-squares of the shuffles as a density histogram, the density of the chi-square law, and the observed value. */
+/**
+ * Section 1.8: the chi-squares of the shuffles as a density histogram, the
+ * density of the chi-square law, and the observed value. For the guide also
+ * the value itself, when it does not fit on the chart, and how many of the
+ * `done` shuffles have `reached` it.
+ */
 export function permutationChart(run, decimal = '.') {
   const done = run.done || run.values.length;
   const values = Array.from(run.values.subarray(0, done)).sort((a, b) => a - b);
@@ -282,7 +287,9 @@ export function permutationChart(run, decimal = '.') {
     return [x, Math.min(hw.chi2Density(Math.max(x, 1e-9), run.df), 10)];
   });
   const peak = Math.max(...bars.map((b) => b.value), ...curve.map(([, y]) => y).filter(Number.isFinite));
-  return { x0: 0, x1, bars, curve, marker: beyond ? null : run.observed, beyond, yMax: Math.min(peak * 1.1, 2), xTicks: hw.niceTicks(0, x1, 6), decimal };
+  // two shuffles with the same table may differ in the last digit: the tolerance is that of the test
+  const reached = values.filter((v) => v >= run.observed - 1e-9 * Math.max(1, run.observed)).length;
+  return { x0: 0, x1, bars, curve, marker: beyond ? null : run.observed, beyond, observed: run.observed, reached, done, yMax: Math.min(peak * 1.1, 2), xTicks: hw.niceTicks(0, x1, 6), decimal };
 }
 
 /** Section 3.3: the p-value of the simulated log as n grows, against the level 0.05, on a scale of powers of ten. */

@@ -13,7 +13,8 @@
 //
 // Qui c'e' solo la pagina React. I dati, i calcoli, il generatore e i
 // grafici sono in hw6/homework6.js (i record in hw6/nslkdd.js), i testi in
-// hw6/texts.js e la logica di presentazione in hw6/view.js: sono gli stessi
+// hw6/texts.js, le guide dei grafici in hw6/guides.js (un grafico trova la
+// sua dal nome) e la logica di presentazione in hw6/view.js: sono gli stessi
 // file da cui la build ricava il programma scaricabile
 // (build/homework-standalone.js), cosi' la pagina e il download non possono
 // raccontare due cose diverse. Ogni calcolo dura pochi millisecondi: niente
@@ -24,6 +25,8 @@ import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { useHidden } from './legendState';
 import { ChartFigure } from './chartkit/ChartFigure';
+import { Choices, Slider } from './chartkit/PageControls';
+import { GUIDES } from './hw6/guides';
 import * as hw from './hw6/homework6';
 import * as view from './hw6/view';
 import { HW6_TEXTS, originalAssignment } from './hw6/texts';
@@ -79,27 +82,10 @@ const TableTitle = ({ children }) => <p className="hw1-table-title"><strong>{chi
 
 // Un grafico interattivo (chartkit/ChartFigure.jsx): disegnato da homework6.js,
 // con l'etichetta sotto il puntatore, la legenda a pulsanti, la tabella
-// legata (link) e lo zoom su ogni grafico con assi continui; `animation` e
-// `handles` aggiungono il lettore e le linee da trascinare.
+// legata (link), lo zoom su ogni grafico con assi continui e la sua guida,
+// trovata dal nome ('sezione/grafico': hw6/guides.js); dove servono, le
+// linee da trascinare e l'animazione.
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
-
-// Una scelta fra pochi valori: il pulsante premuto e' quello attivo
-const Choices = ({ label, options, value, onChange }) => (
-  <div className="hw3-choices" role="group" aria-label={label}>
-    <span className="hw3-choices-label">{label}</span>
-    {options.map(([key, name]) => (
-      <button key={key} type="button" className="button alt" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>
-    ))}
-  </div>
-);
-
-// Un cursore su indici interi da 0 a max
-const Slider = ({ id, label, valueText, max, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <input id={id} type="range" min={0} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-valuetext={valueText} />
-  </div>
-);
 
 /**
  * A two-way table: the levels of X on the rows, those of F on the columns,
@@ -186,8 +172,8 @@ const Dataset = React.memo(function Dataset({ choice, setChoice, text }) {
   return (
     <>
       <p>{D.intro}</p>
-      <Choices label={D.xLabel} options={variables} value={choice.x} onChange={choose('x')} />
-      <Choices label={D.fLabel} options={variables} value={choice.f} onChange={choose('f')} />
+      <Choices name="pair-x" label={D.xLabel} options={variables} value={choice.x} onChange={choose('x')} />
+      <Choices name="pair-f" label={D.fLabel} options={variables} value={choice.f} onChange={choose('f')} />
       <div className="hw3-choices" role="group" aria-label={D.levelsLabel}>
         <span className="hw3-choices-label">{D.levelsLabel}</span>
         <button type="button" className="button alt" aria-pressed={choice.merge} onClick={() => setChoice((c) => ({ ...c, merge: !c.merge }))}>{D.mergeLabel}</button>
@@ -336,7 +322,7 @@ const Frequencies = ({ s, names, varNames, text, palette }) => {
         <Marginal title={Q.marginalTitle(varNames.x)} levels={s.rows.map((i) => names.x[i])} totals={s.rows.map((i) => s.rowTotals[i])} shares={s.rows.map((i) => s.rowShares[i])} text={text} />
         <Marginal title={Q.marginalTitle(varNames.f)} levels={s.cols.map((j) => names.f[j])} totals={s.cols.map((j) => s.colTotals[j])} shares={s.cols.map((j) => s.colShares[j])} text={text} />
       </div>
-      <Choices label={Q.profileLabel} options={[['rows', Q.profiles.rows], ['cols', Q.profiles.cols]]} value={profile} onChange={setProfile} />
+      <Choices name="profile" label={Q.profileLabel} options={[['rows', Q.profiles.rows], ['cols', Q.profiles.cols]]} value={profile} onChange={setProfile} />
       {profile === 'rows' ? (
         <>
           <TableTitle>{Q.rowsTitle}</TableTitle>
@@ -380,7 +366,7 @@ const Frequencies = ({ s, names, varNames, text, palette }) => {
         />
       )}
       <div className="hw1-charts">
-        <Figure title={Q.chartTitle} draw={hw.drawStackedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.profiles} />
+        <Figure name="frequencies/profiles" title={Q.chartTitle} draw={hw.drawStackedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.profiles} />
       </div>
       {gap && <p>{Q.after({ x: names.x[gap.i], f: names.f[gap.j], share: gap.share, marginal: gap.marginal })}</p>}
     </>
@@ -416,7 +402,7 @@ const Expected = ({ s, names, varNames, text, palette }) => {
         totalLabel={text.ui.total}
       />
       <p className="hw1-note">{E.note}</p>
-      <Choices label={E.chooseLabel} options={s.rows.map((i) => [i, names.x[i]])} value={row} onChange={setRow} />
+      <Choices name="expected-row" label={E.chooseLabel} options={s.rows.map((i) => [i, names.x[i]])} value={row} onChange={setRow} />
       <div tabIndex={0} className="hw1-scroll">
         <table id={view.LINKED_TABLES.expected} className="hw1-table hw1-compact hw6-compare">
           <thead>
@@ -440,7 +426,7 @@ const Expected = ({ s, names, varNames, text, palette }) => {
         </table>
       </div>
       <div className="hw1-charts">
-        <Figure title={E.chartTitle(names.x[row])} draw={hw.drawGroupedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.expected} />
+        <Figure name="expected/bars" title={E.chartTitle(names.x[row])} draw={hw.drawGroupedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.expected} />
       </div>
       {extreme && <p>{E.after({ x: names.x[extreme.i], f: names.f[extreme.j], o: extreme.o, e: extreme.e })}</p>}
     </>
@@ -516,7 +502,7 @@ const TryTable = ({ text }) => {
     <div className="hw4-try">
       <Title id="hw6-try-table" level={2}>{text.sections.tryTable}</Title>
       <p>{T.intro}</p>
-      <Choices label={T.modeLabel} options={[['grid', T.modes.grid], ['pairs', T.modes.pairs]]} value={mode} onChange={setMode} />
+      <Choices name="table-mode" label={T.modeLabel} options={[['grid', T.modes.grid], ['pairs', T.modes.pairs]]} value={mode} onChange={setMode} />
       {mode === 'grid' ? (
         <>
           <div tabIndex={0} className="hw1-scroll hw6-grid-box">
@@ -628,7 +614,7 @@ const Small = ({ s, small, setSmall, smallCounts, text }) => {
       <p>{M.intro}</p>
       {s.testable && <p>{M.rule(s)}</p>}
       <p>{M.exactIntro}</p>
-      <Choices label={M.sizeLabel} options={hw.SMALL_SIZES.map((v) => [v, F.int(v)])} value={small.n} onChange={(n) => setSmall((o) => ({ ...o, n }))} />
+      <Choices name="small-n" label={M.sizeLabel} options={hw.SMALL_SIZES.map((v) => [v, F.int(v)])} value={small.n} onChange={(n) => setSmall((o) => ({ ...o, n }))} />
       <p className="hw1-buttons">
         <button type="button" className="button alt" onClick={() => setSmall((o) => ({ ...o, draw: o.draw + 1 }))}>{M.newSample}</button>
       </p>
@@ -700,8 +686,8 @@ const TryPermutation = ({ codes, pairKey, params, setParams, onResult, text, pal
     <div className="hw4-try">
       <Title id="hw6-try-permutation" level={2}>{text.sections.tryPermutation}</Title>
       <p>{T.intro}</p>
-      <Choices label={T.sizeLabel} options={hw.PERMUTATION_SIZES.map((v) => [v, F.int(v)])} value={n} onChange={(v) => setParams((o) => ({ ...o, n: v }))} />
-      <Choices label={T.countLabel} options={hw.PERMUTATION_COUNTS.map((v) => [v, F.int(v)])} value={B} onChange={(v) => setParams((o) => ({ ...o, B: v }))} />
+      <Choices name="perm-n" label={T.sizeLabel} options={hw.PERMUTATION_SIZES.map((v) => [v, F.int(v)])} value={n} onChange={(v) => setParams((o) => ({ ...o, n: v }))} />
+      <Choices name="perm-count" label={T.countLabel} options={hw.PERMUTATION_COUNTS.map((v) => [v, F.int(v)])} value={B} onChange={(v) => setParams((o) => ({ ...o, B: v }))} />
       <p className="hw1-buttons">
         <button type="button" className="button" onClick={() => setReplay((v) => v + 1)}>{T.run}</button>
         <button type="button" className="button alt" onClick={() => setParams((o) => ({ ...o, draw: o.draw + 1 }))}>{T.again}</button>
@@ -709,7 +695,7 @@ const TryPermutation = ({ codes, pairKey, params, setParams, onResult, text, pal
       {sample.s.testable ? (
         <>
           <div className="hw1-charts">
-            <Figure title={T.chartTitle(F.int(n), sample.s.df)} draw={hw.drawHistogram} data={chart} palette={palette} tip={tip} wide legend={legend} note={chart.beyond ? T.beyond(sample.s.chi2) : null} />
+            <Figure name="tryPermutation/hist" title={T.chartTitle(F.int(n), sample.s.df)} draw={hw.drawHistogram} data={chart} palette={palette} tip={tip} wide legend={legend} note={chart.beyond ? T.beyond(sample.s.chi2) : null} />
           </div>
           <div className="hw1-caption hw4-line" aria-live={r ? 'polite' : 'off'}>
             {r ? (
@@ -848,10 +834,10 @@ const TryDependence = ({ dependence, setDependence, text, palette }) => {
       <Title id="hw6-try-dependence" level={2}>{text.sections.tryDependence}</Title>
       <p>{T.intro}</p>
       <div className="hw3-slider-row">
-        <Slider id="hw6-theta" label={T.thetaLabel(theta)} valueText={T.thetaLabel(theta)} max={hw.THETAS.length - 1} value={dependence.theta} onChange={(v) => setDependence((o) => ({ ...o, theta: v }))} />
-        <Slider id="hw6-logins" label={T.nLabel(n)} valueText={T.nLabel(n)} max={hw.DEPENDENCE_SIZES.length - 1} value={dependence.n} onChange={(v) => setDependence((o) => ({ ...o, n: v }))} />
+        <Slider id="hw6-theta" label={T.thetaLabel(theta)} max={hw.THETAS.length - 1} value={dependence.theta} onChange={(v) => setDependence((o) => ({ ...o, theta: v }))} />
+        <Slider id="hw6-logins" label={T.nLabel(n)} max={hw.DEPENDENCE_SIZES.length - 1} value={dependence.n} onChange={(v) => setDependence((o) => ({ ...o, n: v }))} />
       </div>
-      <Choices label={T.alphaChoice} options={view.ALPHAS.map((a) => [a, F.plain(a)])} value={alpha} onChange={(a) => setDependence((o) => ({ ...o, alpha: a }))} />
+      <Choices name="level" label={T.alphaChoice} options={view.ALPHAS.map((a) => [a, F.plain(a)])} value={alpha} onChange={(a) => setDependence((o) => ({ ...o, alpha: a }))} />
       <Matrix
         corner={`${T.xName} \\ ${T.fName}`}
         rows={[0, 1, 2]}
@@ -891,7 +877,7 @@ const TryDependence = ({ dependence, setDependence, text, palette }) => {
         </table>
       </div>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.series} animation={animation} handles={handles} />
+        <Figure name="tryDependence/pvalues" title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.series} animation={animation} handles={handles} />
       </div>
       <p>{T.after}</p>
     </div>
@@ -977,7 +963,7 @@ const Simpson = React.memo(function Simpson({ facts, text, palette }) {
         </table>
       </div>
       <div className="hw1-charts">
-        <Figure title={S.chartTitle} draw={hw.drawGroupedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.departments} />
+        <Figure name="simpson/rates" title={S.chartTitle} draw={hw.drawGroupedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.departments} />
       </div>
       <p className="hw1-note">{S.source}</p>
     </>
@@ -995,7 +981,7 @@ const TrySimpson = ({ text }) => {
     <div className="hw4-try">
       <Title id="hw6-try-simpson" level={2}>{text.sections.trySimpson}</Title>
       <p>{T.intro}</p>
-      <Choices label={T.chooseLabel} options={[['all', T.all], ...hw.UCB.departments.map((d) => [d, T.department(d)])]} value={choice} onChange={setChoice} />
+      <Choices name="department" label={T.chooseLabel} options={[['all', T.all], ...hw.UCB.departments.map((d) => [d, T.department(d)])]} value={choice} onChange={setChoice} />
       <Matrix
         corner=""
         rows={[0, 1]}
@@ -1148,7 +1134,7 @@ const Homework6 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-6" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-6" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* 1. TASK: la tabella, le frequenze, le attese, il chi quadrato */}
@@ -1163,7 +1149,7 @@ const Homework6 = () => {
         <Contingency s={s} names={names} varNames={varNames} text={text} />
 
         <Title id="hw6-frequencies" level={1}>{S.frequencies}</Title>
-        <Frequencies key={`frequencies|${pairKey}`} s={s} names={names} varNames={varNames} text={text} palette={palette} />
+        <Frequencies key={`frequencies|${choice.f}|${choice.merge}`} s={s} names={names} varNames={varNames} text={text} palette={palette} />
 
         <Title id="hw6-expected" level={1}>{S.expected}</Title>
         <Expected key={`expected|${pairKey}`} s={s} names={names} varNames={varNames} text={text} palette={palette} />

@@ -27,6 +27,12 @@ const placesOf = (step, stage) => listOf(typeof step.goal === 'function' ? step.
 
 const centre = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
 
+// the place that the reader has found; the first one if the chart has other data since then
+const placeFound = (step, m, stage) => {
+  const places = placesOf(step, stage);
+  return (m.done && (places[m.at] || places[0])) || null;
+};
+
 // whether the thing under the pointer is the one to find, or so close to it that a hand cannot tell them apart
 function reached(hit, place, chart) {
   if (place.index !== undefined) {
@@ -56,6 +62,7 @@ const canPlay = (player) => !!player && player.state().frames > 1;
  *   enter(step, m, stage)    prepares the chart; may return the function that puts it back
  *   check(step, m, stage)    whether the thing asked for has happened, looked at every now and then
  *   view(step, m, stage)     what the card shows besides the words: { text, note, after, answers, control, actions, kind }
+ *   found(step, m, stage)    the place the reader has found: the words of the step that come after may speak of it (c.found)
  *   act(id, value, step, m, stage)   the reader pressed something
  */
 export const KINDS = {
@@ -87,8 +94,9 @@ export const KINDS = {
       m.said = said && said.text;
       stage.done();
     },
+    found: placeFound,
     marks(step, m, stage) {
-      const place = m.done && placesOf(step, stage)[m.at];
+      const place = placeFound(step, m, stage);
       if (!place) return [];
       if (place.index === undefined) return [{ type: 'point', x: place.x, y: place.y }];
       const said = stage.chart.read(place);
@@ -283,7 +291,8 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     const s = step();
     const m = memory[index];
     const more = kind().view ? kind().view(s, m, stage) : {};
-    const after = m.done ? [more.after, say(s.after)].filter(Boolean).join(' ') : null;
+    const found = kind().found ? kind().found(s, m, stage) : null;
+    const after = m.done ? [more.after, inWords(s.after, { ...context(), found })].filter(Boolean).join(' ') : null;
     card.update({
       question: say(now.ask),
       finished,

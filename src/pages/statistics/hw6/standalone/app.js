@@ -2,10 +2,11 @@
 // L'interfaccia del programma scaricabile, in JavaScript puro: niente React,
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
-// stessi calcoli (homework6.js, con i record di NSL-KDD). La build
-// (build/homework-standalone.js) lo unisce a view.js e texts.js in un unico
-// app.js, uno script classico che si apre anche da file:// con un doppio
-// clic su index.html.
+// stessi calcoli (homework6.js, con i record di NSL-KDD); i pezzi di pagina e
+// chi costruisce i grafici sono quelli del kit (chartkit/kitPage.js). La
+// build (build/homework-standalone.js) lo unisce a view.js, guides.js e
+// texts.js in un unico app.js, uno script classico che si apre anche da
+// file:// con un doppio clic su index.html.
 //
 // Ogni calcolo dura pochi millisecondi: il test di permutazione avanza un
 // poco a ogni fotogramma, cosi' l'istogramma cresce sotto gli occhi.
@@ -14,8 +15,11 @@
 // quello che si scrive nei campi puo' diventare markup.
 import * as hw from '../homework6.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW6_TEXTS, originalAssignment } from '../texts.js';
 import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { chartMaker, choices, fill, refresh, slider } from '../../chartkit/kitPage.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -81,26 +85,8 @@ let checkRows = null;
 const perm = { frame: 0, result: null, fig: null, line: null };
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi di pagina e i grafici
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => (Array.isArray(list) ? list : [list]).filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -110,36 +96,9 @@ const formulas = (content) => h('pre', { text: content });
 const caption = (...children) => h('div', { class: 'caption line', 'aria-live': 'polite' }, children);
 const range = (n) => Array.from({ length: n }, (_, i) => i);
 
-// what the reader hid in the legends of the charts that are built again (another pair, a slider)
-const kept = { conditional: new Set(), expected: new Set(), permutation: new Set(), dependence: new Set(), simpson: new Set() };
-
+// the charts of the program, each with its guide and with what its legend hides, remembered by its name ('section/figure', as on the page)
+const { figure, keep } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 const { partsOf, hideParts } = kit;
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework6.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom on every chart with continuous axes. onHide(parts) runs when the
- * reader hides or shows a part, for the table tied to the chart; `keep` is
- * the set of hidden items that outlives the chart; `animation` and
- * `handles` add the player and the lines to drag.
- */
-function figure(label, draw, data, { wide = false, tip = null, items = null, note = null, link = null, onHide = null, keep = null, animation = null, handles = null } = {}) {
-  return kit.createFigure({ label, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note, link, onHide, keep, wide, animation, handles });
-}
-
-/** Redraws a chart in place, with new data, label and note, without replacing its canvas (no flicker while it grows); the hidden parts and the zoom stay. */
-function refreshFigure(fig, label, data, tip, note = null) {
-  fig.kit.setData(data);
-  fig.kit.setTip(tip);
-  fig.kit.setLabel(label);
-  fig.kit.setNote(note);
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
 
 /**
  * A table: column headers, then rows of cells, each { text | node, class?,
@@ -187,38 +146,14 @@ function matrix({ id = null, caption: label = null, corner = '', rows, cols, row
   return [label && subtitle(label), h('div', { class: 'scroll' }, el)];
 }
 
-/** A choice among a few values: the pressed button is the active one; set(value) moves it from outside. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => select(key) }));
-  const set = (key) => options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-  function select(key) {
-    set(key);
-    onChange(key);
-  }
-  const el = h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-  el.set = set;
-  return el;
-}
-
-/** A slider on indices from 0 to max. */
-function slider(id, label, max, value, onChange) {
-  const labelEl = h('label', { for: id, text: label });
-  const input = h('input', { id, type: 'range', min: 0, max, step: 1, value, 'aria-valuetext': label, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, labelEl, input),
-    label(textLabel) {
-      labelEl.textContent = textLabel;
-      input.setAttribute('aria-valuetext', textLabel);
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // La coppia (X, F) e i suoi numeri
 // ---------------------------------------------------------------------------
 
 function computePair() {
   const { x, f, merge } = state.choice;
+  // other levels of F: what the legend of the bars had hidden is no longer there
+  if (pair && (pair.choice.f !== f || pair.choice.merge !== merge)) keep('frequencies/profiles').clear();
   const codes = hw.pairCodes(x, f, { merge });
   const s = hw.tableStats(hw.contingency(codes.x, codes.f, codes.xLevels.length, codes.fLevels.length));
   pair = { key: `${x}|${f}|${merge ? 1 : 0}`, codes, s, choice: { ...state.choice } };
@@ -267,8 +202,8 @@ function datasetBlock() {
     fChoices.set(state.choice.f);
     changePair();
   };
-  xChoices = choices(D.xLabel, variables, state.choice.x, choose('x'));
-  fChoices = choices(D.fLabel, variables, state.choice.f, choose('f'));
+  xChoices = choices('pair-x', D.xLabel, variables, state.choice.x, choose('x'));
+  fChoices = choices('pair-f', D.fLabel, variables, state.choice.f, choose('f'));
   const merge = h('button', {
     type: 'button',
     class: 'btn alt',
@@ -408,7 +343,7 @@ function frequenciesBlock() {
         colPart,
       });
     fill(profilesRegion, content);
-    hideParts(profilesRegion, partsOf(items, kept.conditional));
+    hideParts(profilesRegion, partsOf(items, keep('frequencies/profiles')));
   };
   drawProfiles();
   const gap = view.profileGap(s);
@@ -416,7 +351,7 @@ function frequenciesBlock() {
     h('p', { text: Q.intro }),
     formulas(Q.formulas),
     h('div', { class: 'pair' }, marginalTable(Q.marginalTitle(varNames().x), s.rows.map((i) => n.x[i]), s.rows.map((i) => s.rowTotals[i]), s.rows.map((i) => s.rowShares[i])), marginalTable(Q.marginalTitle(varNames().f), s.cols.map((j) => n.f[j]), s.cols.map((j) => s.colTotals[j]), s.cols.map((j) => s.colShares[j]))),
-    choices(Q.profileLabel, [['rows', Q.profiles.rows], ['cols', Q.profiles.cols]], state.profile, (v) => {
+    choices('profile', Q.profileLabel, [['rows', Q.profiles.rows], ['cols', Q.profiles.cols]], state.profile, (v) => {
       state.profile = v;
       drawProfiles();
     }),
@@ -424,11 +359,9 @@ function frequenciesBlock() {
     h(
       'div',
       { class: 'charts' },
-      figure(Q.chartTitle, hw.drawStackedBars, view.conditionalChart(s, n, text), {
-        wide: true,
+      figure('frequencies/profiles', Q.chartTitle, hw.drawStackedBars, view.conditionalChart(s, n, text), {
         tip: view.tips.conditional(s, n, text.tips),
         items,
-        keep: kept.conditional,
         link: view.links.profiles,
         onHide: (parts) => hideParts(profilesRegion, parts),
       }),
@@ -469,15 +402,13 @@ function expectedBlock() {
     );
     // l'intestazione della differenza sparisce con le sue celle
     compareRegion.querySelector('thead th:last-child').dataset.diff = 'true';
-    hideCompare(partsOf(items, kept.expected));
-    if (fig) refreshFigure(fig, E.chartTitle(n.x[row]), view.expectedChart(s, row, n, F.decimal), view.tips.expected(s, row, n, text.tips));
+    hideCompare(partsOf(items, keep('expected/bars')));
+    if (fig) refresh(fig, E.chartTitle(n.x[row]), view.expectedChart(s, row, n, F.decimal), view.tips.expected(s, row, n, text.tips));
   };
   drawRow();
-  fig = figure(E.chartTitle(n.x[state.expectedRow]), hw.drawGroupedBars, view.expectedChart(s, state.expectedRow, n, F.decimal), {
-    wide: true,
+  fig = figure('expected/bars', E.chartTitle(n.x[state.expectedRow]), hw.drawGroupedBars, view.expectedChart(s, state.expectedRow, n, F.decimal), {
     tip: view.tips.expected(s, state.expectedRow, n, text.tips),
     items,
-    keep: kept.expected,
     link: view.links.expected,
     onHide: hideCompare,
   });
@@ -496,7 +427,7 @@ function expectedBlock() {
       totalLabel: text.ui.total,
     }),
     h('p', { class: 'note', text: E.note }),
-    choices(E.chooseLabel, s.rows.map((i) => [i, n.x[i]]), state.expectedRow, (v) => {
+    choices('expected-row', E.chooseLabel, s.rows.map((i) => [i, n.x[i]]), state.expectedRow, (v) => {
       state.expectedRow = v;
       drawRow();
     }),
@@ -697,7 +628,7 @@ function tryTableBlock() {
     { class: 'try' },
     title('hw6-try-table', 2, text.sections.tryTable),
     h('p', { text: T.intro }),
-    choices(T.modeLabel, [['grid', T.modes.grid], ['pairs', T.modes.pairs]], t.mode, (v) => {
+    choices('table-mode', T.modeLabel, [['grid', T.modes.grid], ['pairs', T.modes.pairs]], t.mode, (v) => {
       t.mode = v;
       drawEditor();
       showResult();
@@ -747,7 +678,7 @@ function smallBlock() {
     h('p', { text: M.intro }),
     s.testable && h('p', { text: M.rule(s) }),
     h('p', { text: M.exactIntro }),
-    choices(M.sizeLabel, hw.SMALL_SIZES.map((v) => [v, F.int(v)]), state.small.n, (v) => {
+    choices('small-n', M.sizeLabel, hw.SMALL_SIZES.map((v) => [v, F.int(v)]), state.small.n, (v) => {
       state.small.n = v;
       drawSample();
       updateTests();
@@ -787,17 +718,17 @@ function runPermutation() {
   const label = T.chartTitle(F.int(n), sample.s.df);
   const show = (done, values, result) => {
     const chart = view.permutationChart({ done, values, df: sample.s.df, observed: sample.s.chi2 }, F.decimal);
-    refreshFigure(perm.fig, label, chart, view.tips.permutation(chart, text.tips), chart.beyond ? T.beyond(sample.s.chi2) : null);
+    refresh(perm.fig, label, chart, view.tips.permutation(chart, text.tips));
+    perm.fig.kit.setNote(chart.beyond ? T.beyond(sample.s.chi2) : null);
     perm.line.setAttribute('aria-live', result ? 'polite' : 'off');
     if (result) fill(perm.line, h('p', null, h('strong', { text: T.result(result) })), h('p', { text: `${T.agreement(result)} ${T.cochran(sample.s)}`.trim() }));
     else fill(perm.line, h('p', { text: T.running(done, B) }));
   };
+  perm.fig.kit.setShown(sample.s.testable);
   if (!sample.s.testable) {
-    perm.fig.hidden = true;
     fill(perm.line, h('p', { text: text.chi2.notTestable }));
     return;
   }
-  perm.fig.hidden = false;
   show(0, new Float64Array(0), null);
   const steps = hw.permutationSteps(sample.x, sample.f, sample.r, sample.c, B, hw.DEFAULT_SEED, { slice: view.permutationSlice(B, reducedMotion()), j: draw });
   const tick = () => {
@@ -818,10 +749,8 @@ function runPermutation() {
 function permutationBlock() {
   const T = text.tryPermutation;
   const F = text.fmt;
-  perm.fig = figure(T.chartTitle(F.int(state.perm.n), pair.s.df), hw.drawHistogram, view.permutationChart({ done: 0, values: new Float64Array(0), df: Math.max(1, pair.s.df), observed: 0 }, F.decimal), {
-    wide: true,
+  perm.fig = figure('tryPermutation/hist', T.chartTitle(F.int(state.perm.n), pair.s.df), hw.drawHistogram, view.permutationChart({ done: 0, values: new Float64Array(0), df: Math.max(1, pair.s.df), observed: 0 }, F.decimal), {
     items: view.legends.permutation(text),
-    keep: kept.permutation,
   });
   perm.line = caption();
   const restart = (change) => (v) => {
@@ -836,8 +765,8 @@ function permutationBlock() {
       { class: 'try' },
       title('hw6-try-permutation', 2, text.sections.tryPermutation),
       h('p', { text: T.intro }),
-      choices(T.sizeLabel, hw.PERMUTATION_SIZES.map((v) => [v, F.int(v)]), state.perm.n, restart((v) => (state.perm.n = v))),
-      choices(T.countLabel, hw.PERMUTATION_COUNTS.map((v) => [v, F.int(v)]), state.perm.B, restart((v) => (state.perm.B = v))),
+      choices('perm-n', T.sizeLabel, hw.PERMUTATION_SIZES.map((v) => [v, F.int(v)]), state.perm.n, restart((v) => (state.perm.n = v))),
+      choices('perm-count', T.countLabel, hw.PERMUTATION_COUNTS.map((v) => [v, F.int(v)]), state.perm.B, restart((v) => (state.perm.B = v))),
       h(
         'p',
         { class: 'buttons' },
@@ -989,7 +918,7 @@ function tryDependenceBlock() {
     state.dependence.alpha = view.alphaAt(v);
     update();
   };
-  const alphaChoice = choices(T.alphaChoice, view.ALPHAS.map((a) => [a, text.fmt.plain(a)]), alphaOf(), (a) => {
+  const alphaChoice = choices('level', T.alphaChoice, view.ALPHAS.map((a) => [a, text.fmt.plain(a)]), alphaOf(), (a) => {
     state.dependence.alpha = a;
     update();
   });
@@ -1042,23 +971,21 @@ function tryDependenceBlock() {
         ),
       ),
     );
-    hideParts(seriesRegion, partsOf(items, kept.dependence));
+    hideParts(seriesRegion, partsOf(items, keep('tryDependence/pvalues')));
     const key = `${theta}|${alphaOf()}`;
     if (lastKey !== key) {
       lastKey = key;
       const chart = view.dependenceChart(series, F.decimal, alphaOf());
       const handles = { items: view.alphaHandle(alphaOf(), T.alphaLabel(alphaOf())), onChange: moveAlpha };
       if (fig) {
-        refreshFigure(fig, T.chartTitle, chart, view.tips.dependence(series, text.tips));
+        refresh(fig, T.chartTitle, chart, view.tips.dependence(series, text.tips));
         fig.kit.setAnimation(view.reveal(chart, 260));
         fig.kit.setHandles(handles);
         fig.kit.relabel(view.legends.dependence(text, alphaOf()));
       } else {
-        fig = figure(T.chartTitle, hw.drawLineChart, chart, {
-          wide: true,
+        fig = figure('tryDependence/pvalues', T.chartTitle, hw.drawLineChart, chart, {
           tip: view.tips.dependence(series, text.tips),
           items: view.legends.dependence(text, alphaOf()),
-          keep: kept.dependence,
           link: view.links.series,
           onHide: (parts) => hideParts(seriesRegion, parts),
           animation: view.reveal(chart, 260),
@@ -1145,7 +1072,7 @@ function simpsonBlock() {
     view.LINKED_TABLES.departments,
     [null, 'series:0', 'series:0', 'series:1', 'series:1', null],
   );
-  hideParts(tableEl, partsOf(items, kept.simpson));
+  hideParts(tableEl, partsOf(items, keep('simpson/rates')));
   return [
     paras(S.intro(view.berkeleyFacts())),
     subtitle(S.tableTitle),
@@ -1153,7 +1080,7 @@ function simpsonBlock() {
     h(
       'div',
       { class: 'charts' },
-      figure(S.chartTitle, hw.drawGroupedBars, view.simpsonChart(text, F.decimal), { wide: true, tip: view.tips.simpson(rows, text.tips), items, keep: kept.simpson, link: view.links.departments, onHide: (parts) => hideParts(tableEl, parts) }),
+      figure('simpson/rates', S.chartTitle, hw.drawGroupedBars, view.simpsonChart(text, F.decimal), { tip: view.tips.simpson(rows, text.tips), items, link: view.links.departments, onHide: (parts) => hideParts(tableEl, parts) }),
     ),
     h('p', { class: 'note', text: S.source }),
   ];
@@ -1187,7 +1114,7 @@ function trySimpsonBlock() {
     { class: 'try' },
     title('hw6-try-simpson', 2, text.sections.trySimpson),
     h('p', { text: T.intro }),
-    choices(T.chooseLabel, [['all', T.all], ...hw.UCB.departments.map((d) => [d, T.department(d)])], state.simpson, (v) => {
+    choices('department', T.chooseLabel, [['all', T.all], ...hw.UCB.departments.map((d) => [d, T.department(d)])], state.simpson, (v) => {
       state.simpson = v;
       update();
     }),
@@ -1283,7 +1210,6 @@ function conclusionSection() {
 /** Everything that depends on the pair (X, F): computed again and drawn again. */
 function changePair() {
   computePair();
-  kept.conditional = new Set();
   state.expectedRow = null;
   fill(regions.contingency, contingencyBlock());
   fill(regions.frequencies, frequenciesBlock());

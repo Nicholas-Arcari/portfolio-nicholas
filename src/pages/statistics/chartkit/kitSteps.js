@@ -54,9 +54,10 @@ export const so = (text, more = {}) => tell(text, { so: true, ...more });
 /**
  * A place to find on the chart with the pointer or with a finger: 'max',
  * 'min', 'first', 'last' of a part (its family knows where), or a function
- * (c) => { x, y } or { index }, or a list of them when any will do. Once
- * found, what the label of the chart says there goes in the card, followed
- * by `after`; with `quiet` only `after` does.
+ * (c) => { x, y } or { index }, or a list of them when any will do, the best
+ * one first. Once found, what the label of the chart says there goes in the
+ * card, followed by `after`; with `quiet` only `after` does. The words of
+ * `after` know which place was found: c.found.
  */
 export const find = (goal, { part = null, text = null, after = null, quiet = false, ...more } = {}) => ({ kind: 'find', goal, part, text, after, quiet, ...more });
 

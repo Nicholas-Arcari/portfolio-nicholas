@@ -208,7 +208,7 @@ const sizes = typeof ResizeObserver === 'function'
  *   guide (kitSteps.js: the question the chart answers and its steps)
  * Returns the <figure>, with figure.kit = { options, chart, setData, setTip,
  * setLabel, setNote, setLegend, relabel, setHidden, setAnimation, setHandles,
- * setGuide, setPending, take, destroy }.
+ * setGuide, setPending, setShown, take, destroy }.
  */
 export function createFigure(options) {
   const { label, draw, palette, lib, schedule = null, lang = 'en', note = null, link = null, wide = true } = options;
@@ -372,6 +372,10 @@ export function createFigure(options) {
       busy.hidden = !on;
       figure.classList.toggle('is-pending', !!on);
       canvas.setAttribute('aria-busy', on ? 'true' : 'false');
+    },
+    /** Whether the figure is there at all: a simulation that cannot be run has nothing to draw. */
+    setShown(on) {
+      figure.hidden = !on;
     },
     /** Becomes another figure of the same chart, just made and not on the page: its data, its words, its lines to drag. That one is released, and whoever holds it reaches this one. */
     take(other) {
