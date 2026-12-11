@@ -45,6 +45,9 @@ function reached(hit, place, chart) {
   return at.x >= x - NEAR && at.x <= x + width + NEAR && at.y >= y - NEAR && at.y <= y + height + NEAR;
 }
 
+// whether the chart has an animation now: it may come later, with the first results
+const canPlay = (player) => !!player && player.state().frames > 1;
+
 /**
  * The kinds of steps. A kind has only the methods it needs; `m` is what the
  * step remembers while the guide is open (m.done: the reader did it), `stage`
@@ -52,7 +55,7 @@ function reached(hit, place, chart) {
  *   task                     the step asks for something
  *   enter(step, m, stage)    prepares the chart; may return the function that puts it back
  *   check(step, m, stage)    whether the thing asked for has happened, looked at every now and then
- *   view(step, m, stage)     what the card shows besides the words: { text, note, after, answers, control, actions }
+ *   view(step, m, stage)     what the card shows besides the words: { text, note, after, answers, control, actions, kind }
  *   act(id, value, step, m, stage)   the reader pressed something
  */
 export const KINDS = {
@@ -177,14 +180,15 @@ export const KINDS = {
     check: (step, m, { params, context }) => !!step.until(params(given(step.key, context())), context(), m.start),
     view(step, m, { control, context }) {
       const key = given(step.key, context());
-      return { control: key ? control(key) : null };
+      // without a key the thing to move is on the page, not in the card
+      return key ? { control: control(key) } : { kind: 'page' };
     },
   },
 
   watch: {
     task: true,
-    check: (step, m, { player }) => !!m.started && !!player && !player.state().playing && player.state().t >= player.state().frames - 1,
-    view: (step, m, { player, labels }) => ({ actions: player ? [{ id: 'play', label: player.state().playing ? labels.pause : m.done ? labels.replay : labels.play, main: !m.done }] : [] }),
+    check: (step, m, { player }) => !!m.started && canPlay(player) && !player.state().playing && player.state().t >= player.state().frames - 1,
+    view: (step, m, { player, labels }) => ({ actions: canPlay(player) ? [{ id: 'play', label: player.state().playing ? labels.pause : m.done ? labels.replay : labels.play, main: !m.done }] : [] }),
     act(id, value, step, m, { player, refresh }) {
       m.started = true;
       player.toggle();
@@ -197,7 +201,7 @@ export const KINDS = {
  * The guide of a chart, inside `host` (an empty node under it). The tools:
  * chart (kitChart.js), marks and pencil (its plugins kitMarks.js and
  * kitSketch.js), handles (the plugin of its lines to drag) and player, when
- * the chart has them. set(guide, lang) gives the guide (kitSteps.js; null for
+ * the chart has them (its animation may come later, with the first results). set(guide, lang) gives the guide (kitSteps.js; null for
  * none) and the language of its words and numbers: called again, it changes
  * them where they are. destroy() takes everything away.
  */
@@ -285,6 +289,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
       finished,
       open: true,
       labels,
+      kind: s.kind,
       index,
       count: steps.length,
       last: index === steps.length - 1,

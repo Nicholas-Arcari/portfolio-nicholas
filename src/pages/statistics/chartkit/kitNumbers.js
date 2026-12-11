@@ -41,7 +41,7 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
     hundred,
     /** How many times as much: "1.4", "6", "25". */
     fold: (v) => plain(Number(v.toFixed(v < 10 ? 1 : 0))),
-    /** How often something happens: "5 times out of 100", "1 time in 2,000", "almost never". */
+    /** How often something happens, after any verb: "5 times out of 100", "1 time in 2,000", "less than 1 time in a million". */
     often: (p) => {
       if (p >= 0.995) return always;
       if (p >= 0.0195) return outOf(hundred(p));
@@ -51,8 +51,8 @@ function numbers({ decimal, thousands, na, times, outOf, one, always, never }) {
 }
 
 const NUMBERS = Object.freeze({
-  it: numbers({ decimal: ',', thousands: '.', na: 'n/d', times: '×', outOf: (n) => `${n} volte su 100`, one: (n) => `1 volta su ${n}`, always: 'quasi sempre', never: 'quasi mai' }),
-  en: numbers({ decimal: '.', thousands: ',', na: 'n/a', times: '×', outOf: (n) => `${n} times out of 100`, one: (n) => `1 time in ${n}`, always: 'almost always', never: 'almost never' }),
+  it: numbers({ decimal: ',', thousands: '.', na: 'n/d', times: '×', outOf: (n) => `${n} volte su 100`, one: (n) => `1 volta su ${n}`, always: 'quasi sempre', never: 'meno di 1 volta su un milione' }),
+  en: numbers({ decimal: '.', thousands: ',', na: 'n/a', times: '×', outOf: (n) => `${n} times out of 100`, one: (n) => `1 time in ${n}`, always: 'almost always', never: 'less than 1 time in a million' }),
 });
 
 /** The functions that write the numbers in one language: int, num(v, digits), sig(v, digits), plain, hundred, fold, often. */

@@ -1,9 +1,10 @@
 // src/pages/statistics/chartkit/kitPage.js
 // I pezzi di pagina che i programmi scaricabili hanno in comune: i comandi
-// messi uno per uno (cursori, scelte, elenchi), chi costruisce i grafici di
-// un homework, e il modo in cui una regione cambia contenuto senza rifare i
-// grafici che ci sono gia'. La pagina React ha gli stessi comandi in
-// PageControls.jsx, e i suoi grafici restano al loro posto da soli.
+// messi uno per uno (cursori, scelte, elenchi, pulsanti), chi costruisce i
+// grafici di un homework, e il modo in cui una regione cambia contenuto
+// senza rifare i grafici che ci sono gia'. La pagina React ha gli stessi
+// comandi in PageControls.jsx, e i suoi grafici restano al loro posto da
+// soli.
 //
 // Un comando porta il suo nome in data-control: la guida di un grafico
 // (kitGuide.js) lo trova da li' e lo mostra anche nella sua scheda.
@@ -50,6 +51,9 @@ export function choices(name, label, options, value, onChange) {
   node.set(value);
   return node;
 }
+
+/** A button that does something; its name, or null, is for the guide that asks to press it. */
+export const action = (name, label, onclick, disabled = false) => el('button', { type: 'button', class: 'btn alt small', 'data-control': name, text: label, onclick, disabled });
 
 /** A choice from a long list, [value, name]. */
 export function select(id, label, options, value, onChange) {

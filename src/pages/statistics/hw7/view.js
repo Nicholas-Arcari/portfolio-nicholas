@@ -277,6 +277,12 @@ export function beliefCurves(state) {
   return { prior: finite, likelihood, posterior, post };
 }
 
+/** The chart of "Try it: belief": the axis as high as the curves of the data ask, between 6 and 40, and how many e-mails were sent. */
+export function beliefChart(state, curves, decimal = '.') {
+  const tops = [...curves.posterior, ...curves.likelihood].filter(Number.isFinite);
+  return { ...densityChart(curves, decimal, Math.min(40, Math.max(6, ...tops) * 1.08)), sent: state.sent };
+}
+
 /** The e-mails of "+ 10 e-mails": the stream 'live', one repetition per press, at the true rate. */
 export function moreEmails(draw, count = 10) {
   const next = hw.generator(hw.DEFAULT_SEED, 'live', draw);

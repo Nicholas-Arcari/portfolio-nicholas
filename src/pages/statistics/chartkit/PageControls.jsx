@@ -1,6 +1,6 @@
 // src/pages/statistics/chartkit/PageControls.jsx
 // I comandi messi uno per uno nelle pagine degli homework: un cursore, una
-// scelta fra pochi valori, un elenco. Ognuno porta il suo nome in
+// scelta fra pochi valori, un elenco, un pulsante. Ognuno porta il suo nome in
 // data-control: la guida di un grafico (kitGuide.js) lo trova da li' e lo
 // mostra anche nella sua scheda. I programmi scaricabili hanno gli stessi in
 // kitPage.js; i comandi di una sezione con un modello sono in ChartControls.jsx.
@@ -23,6 +23,11 @@ export const Choices = ({ name = null, label, options, value, onChange }) => (
       <button key={String(key)} type="button" className="button alt" data-value={key} aria-pressed={value === key} onClick={() => onChange(key)}>{text}</button>
     ))}
   </div>
+);
+
+/** A button that does something; its name is for the guide that asks to press it. */
+export const Action = ({ name = null, onClick, children, disabled = false }) => (
+  <button type="button" className="button alt small" data-control={name} onClick={onClick} disabled={disabled}>{children}</button>
 );
 
 /** A choice from a long list, [value, name]. */

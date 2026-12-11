@@ -19,21 +19,24 @@
 //
 // Qui c'e' solo la pagina React. I dati, i calcoli, il generatore e i
 // grafici sono in hw7/homework7.js (i dati in hw7/smsspam.js e
-// hw7/nslkdd.js), i testi in hw7/texts.js e la logica di presentazione in
-// hw7/view.js: sono gli stessi file da cui la build ricava il programma
-// scaricabile (build/homework-standalone.js). Le simulazioni lunghe girano
-// nel worker (hw7/useJob.js); i riquadri calcolano i loro pochi numeri qui.
+// hw7/nslkdd.js), i testi in hw7/texts.js, le guide dei grafici in
+// hw7/guides.js (un grafico trova la sua dal nome) e la logica di
+// presentazione in hw7/view.js: sono gli stessi file da cui la build ricava
+// il programma scaricabile (build/homework-standalone.js). Le simulazioni
+// lunghe girano nel worker (hw7/useJob.js); i riquadri calcolano i loro
+// pochi numeri qui.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
-import { useHidden } from './legendState';
+import { ChartLegend } from './ChartLegend';
+import { useHidden, useSharedLegend } from './legendState';
 import { ChartFigure } from './chartkit/ChartFigure';
 import { ChartControls } from './chartkit/ChartControls';
+import { Action, Choices, Slider } from './chartkit/PageControls';
+import { SourceCanvas } from './chartkit/SourceCanvas';
 import { useModel } from './chartkit/useModel';
-import { useChartTools } from './chartkit/ChartTools';
-import { createSourceChart } from './chartkit/kitSource';
-import { zoomPan } from './chartkit/kitPlugins';
+import { GUIDES } from './hw7/guides';
 import * as hw from './hw7/homework7';
 import * as view from './hw7/view';
 import { HW7_TEXTS, originalAssignment } from './hw7/texts';
@@ -93,8 +96,9 @@ const Try = ({ id, title, children }) => (
 
 // Un grafico interattivo (chartkit/ChartFigure.jsx): disegnato da homework7.js,
 // con l'etichetta sotto il puntatore, la legenda a pulsanti, la tabella
-// legata (link), e lo zoom su ogni grafico con assi continui; con `spec`,
-// i suoi comandi, le maniglie da trascinare e l'animazione.
+// legata (link), lo zoom su ogni grafico con assi continui e la sua guida,
+// trovata dal nome ('sezione/grafico': hw7/guides.js); dove servono, le
+// linee da trascinare e l'animazione.
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
 
 // Il modello di una sezione con comandi (view.MODELS): parametri e, dove
@@ -102,27 +106,8 @@ const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob}
 // risultato gia' calcolato dal worker per i parametri iniziali.
 const useSectionModel = (key, sim = null) => useModel({ ...view.MODELS[key], runner: hw.runStepsAsync }, sim);
 
-// Una scelta fra pochi valori: il pulsante premuto e' quello attivo
-const Choices = ({ label, options, value, onChange }) => (
-  <div className="hw3-choices" role="group" aria-label={label}>
-    <span className="hw3-choices-label">{label}</span>
-    {options.map(([key, name]) => (
-      <button key={String(key)} type="button" className="button alt" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>
-    ))}
-  </div>
-);
-
-// Un cursore su indici interi da 0 a max
-const Slider = ({ id, label, valueText, max, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <input id={id} type="range" min={0} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-valuetext={valueText} />
-  </div>
-);
-
 // Una fila di pulsanti d'azione
 const Actions = ({ children }) => <p className="hw7-actions">{children}</p>;
-const Action = ({ onClick, children, disabled = false }) => <button type="button" className="button alt small" onClick={onClick} disabled={disabled}>{children}</button>;
 
 /**
  * A table: `columns` [{ key, label, num?, hidden? }] and `rows` [{ key,
@@ -154,60 +139,27 @@ const DataTable = ({ id = null, title = null, className = '', columns, rows, not
   );
 };
 
-// Il prior da trascinare (attachPriorEditor in homework7.js): il canvas resta
-// lo stesso, cambiano le altezze, la tavolozza e i decimali
-const PriorEditor = ({ heights, onChange, palette, decimal, label, handleLabel }) => {
-  const ref = useRef(null);
-  const controls = useRef(null);
-  // the canvas is a chart of the kit (chartkit/kitSource.js): zoom with ctrl + wheel, the buttons or two fingers;
-  // the mouse and one finger still draw the prior, and shift + arrows move a zoomed view
-  const chartRef = useRef(null);
-  const { attach, tools } = useChartTools();
+// Il prior da trascinare (attachPriorEditor in homework7.js): una tela che si
+// disegna da sola (chartkit/SourceCanvas.jsx). Il mouse e un dito spostano i
+// punti; lo zoom e' nei pulsanti, nella rotella e in due dita.
+const PriorEditor = ({ name, heights, onChange, palette, decimal, label, handleLabel }) => {
+  const editor = useRef(null);
   const change = useRef(onChange);
   useEffect(() => {
     change.current = onChange;
   }, [onChange]);
-  useEffect(() => {
-    const canvas = ref.current;
-    let chart = null;
-    const editor = hw.attachPriorEditor(canvas, { heights, onChange: (h) => change.current(h), palette, decimal, label: handleLabel, requestDraw: () => chart && chart.redraw() });
-    controls.current = editor;
-    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false, panKeys: 'shift' })] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      editor.destroy();
-      controls.current = null;
-      chartRef.current = null;
-    };
-    // the editor is created once; the effects below pass it the new values
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEffect(() => {
-    if (controls.current) controls.current.setHeights(heights);
-  }, [heights]);
-  useEffect(() => {
-    if (controls.current) controls.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
-  useEffect(() => {
-    if (controls.current) controls.current.setDecimal(decimal);
-  }, [decimal]);
   return (
-    <div className="kit-stage kit-source">
-      <div className="kit-plot">
-        <canvas ref={ref} className="hw1-canvas hw7-editor" tabIndex={0} role="slider" aria-label={label} aria-valuemin={0} aria-valuemax={1} />
-      </div>
-      {tools}
-    </div>
+    <SourceCanvas
+      name={name}
+      lib={hw}
+      create={(canvas, redraw) => hw.attachPriorEditor(canvas, { heights, onChange: (h) => change.current(h), palette, decimal, label: handleLabel, requestDraw: redraw })}
+      sourceRef={editor}
+      follow={{ setHeights: heights, setDecimal: decimal }}
+      palette={palette}
+      label={label}
+      className="hw1-canvas hw7-editor"
+      attrs={{ tabIndex: 0, role: 'slider', 'aria-valuemin': 0, 'aria-valuemax': 1 }}
+    />
   );
 };
 
@@ -357,7 +309,7 @@ const Alarm = ({ text, palette }) => {
       <p>{A.intro(facts)}</p>
       <Paras list={A.paras(facts)} />
       <div className="hw1-charts">
-        <Figure title={A.iconTitle} draw={hw.drawIconArray} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.alarm} />
+        <Figure name="alarm/icons" title={A.iconTitle} draw={hw.drawIconArray} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.alarm} />
       </div>
       <DataTable
         id={view.LINKED_TABLES.alarm}
@@ -406,15 +358,15 @@ const TryAlarm = ({ text, palette }) => {
   return (
     <Try id="hw7-try-alarm" title={text.sections.tryAlarm}>
       <p>{T.intro}</p>
-      <Slider id="hw7-base" label={T.base(t.settings.base)} valueText={T.base(t.settings.base)} max={hw.ALARM_BASES.length - 1} value={state.base} onChange={set('base')} />
-      <Slider id="hw7-sensitivity" label={T.sensitivity(t.settings.sensitivity)} valueText={T.sensitivity(t.settings.sensitivity)} max={hw.ALARM_SENSITIVITIES.length - 1} value={state.sensitivity} onChange={set('sensitivity')} />
-      <Slider id="hw7-fpr" label={T.fpr(t.settings.fpr)} valueText={T.fpr(t.settings.fpr)} max={hw.ALARM_FPRS.length - 1} value={state.fpr} onChange={set('fpr')} />
+      <Slider id="hw7-base" label={T.base(t.settings.base)} max={hw.ALARM_BASES.length - 1} value={state.base} onChange={set('base')} />
+      <Slider id="hw7-sensitivity" label={T.sensitivity(t.settings.sensitivity)} max={hw.ALARM_SENSITIVITIES.length - 1} value={state.sensitivity} onChange={set('sensitivity')} />
+      <Slider id="hw7-fpr" label={T.fpr(t.settings.fpr)} max={hw.ALARM_FPRS.length - 1} value={state.fpr} onChange={set('fpr')} />
       <label className="hw7-check">
-        <input type="checkbox" checked={state.second} onChange={(e) => setState((o) => ({ ...o, second: e.target.checked }))} />
+        <input type="checkbox" data-control="second" checked={state.second} onChange={(e) => setState((o) => ({ ...o, second: e.target.checked }))} />
         {` ${T.second}`}
       </label>
       <div className="hw1-charts">
-        <Figure title={text.alarm.iconTitle} draw={hw.drawIconArray} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="tryAlarm/icons" title={text.alarm.iconTitle} draw={hw.drawIconArray} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw4-line" aria-live="polite">{T.result(t)}{state.second ? ` ${T.secondResult(t)}` : ''}</p>
     </Try>
@@ -436,7 +388,7 @@ const Network = ({ text, palette }) => {
       <Title id="hw7-network" level={1}>{text.sections.network}</Title>
       <Paras list={N.intro} />
       <div className="hw1-charts">
-        <Figure title={N.chartTitle} draw={hw.drawGroupedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.network} />
+        <Figure name="network/steps" title={N.chartTitle} draw={hw.drawGroupedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.network} />
       </div>
       <DataTable
         id={view.LINKED_TABLES.network}
@@ -464,7 +416,7 @@ const TryNetwork = ({ text, palette }) => {
     <Try id="hw7-try-network" title={text.sections.tryNetwork}>
       <p>{T.intro}</p>
       {hw.CLUES.map((clue) => (
-        <Choices key={clue} label={text.network.nodes[clue]} options={options} value={evidence[clue]} onChange={(v) => setEvidence((o) => ({ ...o, [clue]: v }))} />
+        <Choices key={clue} name={`clue-${clue}`} label={text.network.nodes[clue]} options={options} value={evidence[clue]} onChange={(v) => setEvidence((o) => ({ ...o, [clue]: v }))} />
       ))}
       <NetworkDiagram q={q} evidence={evidence} text={text} palette={palette} label={T.diagramLabel} />
       <p className="hw4-line" aria-live="polite">{T.result(q)}</p>
@@ -509,7 +461,7 @@ const Sprt = ({ s, job, text, palette }) => {
       <Formulas>{W.formulas(start)}</Formulas>
       <ChartControls controls={controls} params={m.params} onChange={model.setParams} />
       <div className="hw1-charts">
-        <Figure title={W.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} animation={animation} handles={handles} />
+        <Figure name="sprt/walks" title={W.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} animation={animation} handles={handles} />
       </div>
       <Paras list={W.paras(start, startExact.legit, startExact.attacker)} />
       <DataTable
@@ -549,16 +501,16 @@ const TrySprt = ({ text, palette }) => {
   return (
     <Try id="hw7-try-sprt" title={text.sections.trySprt}>
       <p>{T.intro}</p>
-      <Choices label={T.alphaLabel} options={hw.SPRT_ALPHAS.map((a, i) => [i, T.alphaName(a)])} value={state.alpha} onChange={(v) => setState((o) => ({ ...o, alpha: v }))} />
+      <Choices name="sprt-alpha" label={T.alphaLabel} options={hw.SPRT_ALPHAS.map((a, i) => [i, T.alphaName(a)])} value={state.alpha} onChange={(v) => setState((o) => ({ ...o, alpha: v }))} />
       <Actions>
-        <Action onClick={() => add(true)} disabled={done}>{T.fail}</Action>
+        <Action name="sprt-fail" onClick={() => add(true)} disabled={done}>{T.fail}</Action>
         <Action onClick={() => add(false)} disabled={done}>{T.success}</Action>
         <Action onClick={() => simulate(hw.SPRT_DEFAULT.p0)} disabled={done}>{T.legit}</Action>
         <Action onClick={() => simulate(hw.SPRT_DEFAULT.p1)} disabled={done}>{T.attacker}</Action>
         <Action onClick={() => setState((o) => ({ ...o, attempts: [] }))}>{text.ui.reset}</Action>
       </Actions>
       <div className="hw1-charts">
-        <Figure title={T.walk} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="trySprt/walk" title={T.walk} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw4-line" aria-live="polite">{T.result(path, path.steps, path.decision)}</p>
     </Try>
@@ -587,7 +539,7 @@ const Rate = ({ text, palette }) => {
       <Paras list={R.paras(start)} />
       <ChartControls controls={controls} params={m.params} onChange={model.setParams} />
       <div className="hw1-charts">
-        <Figure title={R.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.campaign} animation={animation} handles={handles} />
+        <Figure name="rate/campaign" title={R.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.campaign} animation={animation} handles={handles} />
       </div>
       <DataTable
         id={view.LINKED_TABLES.campaign}
@@ -612,7 +564,7 @@ const TryBelief = ({ text, palette }) => {
   const F = text.fmt;
   const [state, setState] = useState(view.BELIEF_TRY_DEFAULT);
   const curves = useMemo(() => view.beliefCurves(state), [state]);
-  const data = useMemo(() => view.densityChart(curves, F.decimal, Math.min(40, Math.max(6, ...curves.posterior.filter(Number.isFinite), ...curves.likelihood.filter(Number.isFinite)) * 1.08)), [curves, F]);
+  const data = useMemo(() => view.beliefChart(state, curves, F.decimal), [state, curves, F]);
   const legend = useMemo(() => view.legends.density(text.legends), [text]);
   const tip = useMemo(() => view.tips.density(curves, text.tips), [curves, text]);
   const add = (clicked) => setState((o) => ({ ...o, clicks: o.clicks + (clicked ? 1 : 0), sent: o.sent + 1 }));
@@ -620,15 +572,15 @@ const TryBelief = ({ text, palette }) => {
   return (
     <Try id="hw7-try-belief" title={text.sections.tryBelief}>
       <p>{T.intro}</p>
-      <Choices label={T.priorLabel} options={hw.PRIOR_KEYS.map((k) => [k, T.priors[k]])} value={state.prior} onChange={(v) => setState((o) => ({ ...o, prior: v }))} />
+      <Choices name="belief-prior" label={T.priorLabel} options={hw.PRIOR_KEYS.map((k) => [k, T.priors[k]])} value={state.prior} onChange={(v) => setState((o) => ({ ...o, prior: v }))} />
       <Actions>
         <Action onClick={() => add(true)}>{T.click}</Action>
         <Action onClick={() => add(false)}>{T.noClick}</Action>
-        <Action onClick={addTen}>{T.ten}</Action>
+        <Action name="belief-ten" onClick={addTen}>{T.ten}</Action>
         <Action onClick={() => setState((o) => ({ ...o, clicks: 0, sent: 0 }))}>{text.ui.reset}</Action>
       </Actions>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="tryBelief/densities" title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw4-line" aria-live="polite">{T.result(state, curves.post, curves.post.above(hw.TARGET_RATE))}</p>
     </Try>
@@ -654,11 +606,11 @@ const TryPrior = ({ text, palette }) => {
   return (
     <Try id="hw7-try-prior" title={text.sections.tryPrior}>
       <p>{T.intro}</p>
-      <Choices label={T.shapeLabel} options={hw.PRIOR_SHAPE_KEYS.map((k) => [k, T.shapes[k]])} value={shape} onChange={choose} />
-      <PriorEditor heights={heights} onChange={(h) => { setShape(null); setHeights(h); }} palette={palette} decimal={F.decimal} label={T.editorLabel} handleLabel={T.handle} />
-      <Choices label={T.dataLabel} options={view.PRIOR_DATA.map((k) => [k, T.data[k]])} value={dataKey} onChange={setDataKey} />
+      <Choices name="prior-shape" label={T.shapeLabel} options={hw.PRIOR_SHAPE_KEYS.map((k) => [k, T.shapes[k]])} value={shape} onChange={choose} />
+      <PriorEditor name="tryPrior/editor" heights={heights} onChange={(h) => { setShape(null); setHeights(h); }} palette={palette} decimal={F.decimal} label={T.editorLabel} handleLabel={T.handle} />
+      <Choices name="prior-data" label={T.dataLabel} options={view.PRIOR_DATA.map((k) => [k, T.data[k]])} value={dataKey} onChange={setDataKey} />
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="tryPrior/densities" title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw4-line" aria-live="polite">{T.result(grid, flat)}</p>
     </Try>
@@ -683,7 +635,7 @@ const Frequentist = ({ s, job, text, palette }) => {
       <Paras list={Q.intro} />
       <ChartControls controls={controls} params={m.params} onChange={model.setParams} />
       <div className="hw1-charts">
-        <Figure title={Q.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} note={Q.chartNote} />
+        <Figure name="frequentist/coverage" title={Q.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} note={Q.chartNote} />
       </div>
       <DataTable
         title={Q.tableTitle}
@@ -752,7 +704,7 @@ const Spam = ({ sms, text, palette }) => {
       />
       <ChartControls controls={cutControls} params={cutState.params} onChange={cutModel.setParams} />
       <div className="hw1-charts">
-        <Figure title={M.chartTitle} draw={hw.drawGroupedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.logOdds} handles={handles} />
+        <Figure name="spam/logOdds" title={M.chartTitle} draw={hw.drawGroupedBars} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.logOdds} handles={handles} />
       </div>
       <p className="hw4-line" aria-live="polite">{text.controls.spam(cut)}</p>
       <DataTable
@@ -765,7 +717,7 @@ const Spam = ({ sms, text, palette }) => {
         <label htmlFor="hw7-message">{M.fieldLabel}</label>
         <textarea id="hw7-message" rows={3} {...FIELD} value={textValue} onChange={(e) => setMessage(e.target.value.slice(0, 2000))} />
       </div>
-      <Choices label={M.baseLabel} options={view.SPAM_BASES.map((k) => [k, M.bases[k]])} value={base} onChange={setBase} />
+      <Choices name="spam-base" label={M.baseLabel} options={view.SPAM_BASES.map((k) => [k, M.bases[k]])} value={base} onChange={setBase} />
       <p className="hw4-line" aria-live="polite">{M.result(score)}</p>
       {parts.length > 0 && (
         <DataTable
@@ -872,11 +824,11 @@ const TryPvalue = ({ text, palette }) => {
   return (
     <Try id="hw7-try-pvalue" title={text.sections.tryPvalue}>
       <p>{T.intro}</p>
-      <Slider id="hw7-real" label={T.real(facts.real)} valueText={T.real(facts.real)} max={hw.DISCOVERY_REALS.length - 1} value={state.real} onChange={set('real')} />
-      <Slider id="hw7-power" label={T.power(facts.power)} valueText={T.power(facts.power)} max={hw.DISCOVERY_POWERS.length - 1} value={state.power} onChange={set('power')} />
-      <Slider id="hw7-alpha-tests" label={T.alpha(facts.alpha)} valueText={T.alpha(facts.alpha)} max={hw.DISCOVERY_ALPHAS.length - 1} value={state.alpha} onChange={set('alpha')} />
+      <Slider id="hw7-real" label={T.real(facts.real)} max={hw.DISCOVERY_REALS.length - 1} value={state.real} onChange={set('real')} />
+      <Slider id="hw7-power" label={T.power(facts.power)} max={hw.DISCOVERY_POWERS.length - 1} value={state.power} onChange={set('power')} />
+      <Slider id="hw7-alpha-tests" label={T.alpha(facts.alpha)} max={hw.DISCOVERY_ALPHAS.length - 1} value={state.alpha} onChange={set('alpha')} />
       <div className="hw1-charts">
-        <Figure title={T.iconTitle} draw={hw.drawIconArray} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.discovery} />
+        <Figure name="tryPvalue/icons" title={T.iconTitle} draw={hw.drawIconArray} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.discovery} />
       </div>
       <DataTable
         id={view.LINKED_TABLES.discovery}
@@ -912,7 +864,7 @@ const Engine = ({ text, palette }) => {
       <p>{E.components}</p>
       <ChartControls controls={controls} params={m.params} onChange={model.setParams} />
       <div className="hw1-charts">
-        <Figure title={E.likelihoodTitle} draw={hw.drawLineChart} data={lik.chart} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="engine/likelihood" title={E.likelihoodTitle} draw={hw.drawLineChart} data={lik.chart} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p>{E.likelihood(start.curves)}</p>
       <p>{E.odds}</p>
@@ -967,7 +919,7 @@ const Probability = ({ s, job, text, palette }) => {
         <>
           <ChartControls controls={controls} params={m.params} onChange={model.setParams} pending={m.pending} />
           <div className="hw1-charts">
-            <Figure title={P.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.outside} animation={animation} pending={m.pending} />
+            <Figure name="probability/outside" title={P.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.outside} animation={animation} pending={m.pending} />
           </div>
           <DataTable
             id={view.LINKED_TABLES.outside}
@@ -1011,8 +963,8 @@ const Almost = ({ s, job, text, palette }) => {
           <Paras list={A.paras(s.paths)} />
           <ChartControls controls={controls} params={m.params} onChange={model.setParams} pending={m.pending} />
           <div className="hw1-charts">
-            <Figure title={A.chartTitle} draw={hw.drawLineChart} data={pathsData} palette={palette} tip={pathsTip} wide legend={pathsLegend} animation={pathsAnimation} handles={handles} pending={m.pending} />
-            <Figure title={A.chart2Title} draw={hw.drawLineChart} data={after} palette={palette} tip={afterTip} wide legend={afterLegend} hidden={hidden} onToggle={toggle} link={view.links.after} animation={afterAnimation} pending={m.pending} />
+            <Figure name="almost/paths" title={A.chartTitle} draw={hw.drawLineChart} data={pathsData} palette={palette} tip={pathsTip} wide legend={pathsLegend} animation={pathsAnimation} handles={handles} pending={m.pending} />
+            <Figure name="almost/after" title={A.chart2Title} draw={hw.drawLineChart} data={after} palette={palette} tip={afterTip} wide legend={afterLegend} hidden={hidden} onToggle={toggle} link={view.links.after} animation={afterAnimation} pending={m.pending} />
           </div>
           <DataTable
             id={view.LINKED_TABLES.after}
@@ -1039,10 +991,10 @@ const TrySequences = ({ text, palette }) => {
   return (
     <Try id="hw7-try-sequences" title={text.sections.trySequences}>
       <p>{T.intro}</p>
-      <Choices label={T.chooseLabel} options={hw.SEQUENCES.map((k) => [k, T.names[k]])} value={key} onChange={setKey} />
+      <Choices name="sequence" label={T.chooseLabel} options={hw.SEQUENCES.map((k) => [k, T.names[k]])} value={key} onChange={setKey} />
       <p>{T.describe[key]}</p>
       <div className="hw1-charts">
-        <Figure title={T.names[key]} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide />
+        <Figure name="trySequences/paths" title={T.names[key]} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide />
       </div>
       <DataTable
         title={T.tableTitle}
@@ -1094,7 +1046,7 @@ const L2 = ({ s, job, text, palette }) => {
           <Paras list={Q.paras(s.paths)} />
           <ChartControls controls={controls} params={m.params} onChange={model.setParams} pending={m.pending} />
           <div className="hw1-charts">
-            <Figure title={Q.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.mse} animation={animation} pending={m.pending} />
+            <Figure name="l2/mse" title={Q.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.mse} animation={animation} pending={m.pending} />
           </div>
           <DataTable
             id={view.LINKED_TABLES.mse}
@@ -1144,7 +1096,7 @@ const Distribution = ({ s, job, text, palette }) => {
           <Paras list={D.paras(s.clt.rows)} />
           <ChartControls controls={controls} params={m.params} onChange={model.setParams} />
           <div className="hw1-charts">
-            <Figure title={D.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.clt} animation={animation} />
+            <Figure name="distribution/clt" title={D.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.clt} animation={animation} />
           </div>
           <DataTable
             id={view.LINKED_TABLES.clt}
@@ -1175,13 +1127,13 @@ const TryClt = ({ text, palette }) => {
   return (
     <Try id="hw7-try-clt" title={text.sections.tryClt}>
       <p>{T.intro}</p>
-      <Choices label={T.lawLabel} options={hw.CLT_LAWS.map((k) => [k, T.laws[k]])} value={state.law} onChange={(v) => setState((o) => ({ ...o, law: v }))} />
-      <Choices label={T.nLabel} options={view.CLT_TRY_SIZES.map((n) => [n, F.int(n)])} value={state.n} onChange={(v) => setState((o) => ({ ...o, n: v }))} />
+      <Choices name="clt-law" label={T.lawLabel} options={hw.CLT_LAWS.map((k) => [k, T.laws[k]])} value={state.law} onChange={(v) => setState((o) => ({ ...o, law: v }))} />
+      <Choices name="clt-n" label={T.nLabel} options={view.CLT_TRY_SIZES.map((n) => [n, F.int(n)])} value={state.n} onChange={(v) => setState((o) => ({ ...o, n: v }))} />
       <Actions>
         <Action onClick={() => setState((o) => ({ ...o, draw: o.draw + 1 }))}>{text.ui.another}</Action>
       </Actions>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawHistogram} data={t.chart} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="tryClt/hist" title={T.chartTitle} draw={hw.drawHistogram} data={t.chart} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw4-line" aria-live="polite">{T.result(t, state)}</p>
     </Try>
@@ -1209,15 +1161,15 @@ const TryHash = ({ text, palette }) => {
   return (
     <Try id="hw7-try-hash" title={text.sections.tryHash}>
       <p>{T.intro}</p>
-      <Choices label={T.bitsLabel} options={hw.HASH_TRY_BITS.map((b) => [b, String(b)])} value={config.bits} onChange={change('bits')} />
-      <Choices label={T.factorLabel} options={view.HASH_FACTORS.map((f) => [f, T.factors(view.hashCount(config.bits, f))])} value={config.factor} onChange={change('factor')} />
+      <Choices name="hash-bits" label={T.bitsLabel} options={hw.HASH_TRY_BITS.map((b) => [b, String(b)])} value={config.bits} onChange={change('bits')} />
+      <Choices name="hash-size" label={T.factorLabel} options={view.HASH_FACTORS.map((f) => [f, T.factors(view.hashCount(config.bits, f))])} value={config.factor} onChange={change('factor')} />
       <Actions>
         <Action onClick={() => add(100)}>{T.add100}</Action>
-        <Action onClick={() => add(1000)}>{T.add1000}</Action>
+        <Action name="hash-more" onClick={() => add(1000)}>{T.add1000}</Action>
         <Action onClick={() => setRun({ trials: 0, hits: 0, history: [] })}>{text.ui.reset}</Action>
       </Actions>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="tryHash/estimate" title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw4-line" aria-live="polite">{T.result(state, exact, m, config.bits)}</p>
       <p className="hw1-note">{T.thirtyTwo(median32)}</p>
@@ -1253,7 +1205,7 @@ const TryMap = ({ text, palette }) => {
   return (
     <Try id="hw7-try-map" title={text.sections.tryMap}>
       <p>{T.intro}</p>
-      <Choices label={text.sections.tryMap} options={hw.MODES.map((m) => [m, T.modes[m]])} value={mode} onChange={setMode} />
+      <Choices name="map-mode" label={text.sections.tryMap} options={hw.MODES.map((m) => [m, T.modes[m]])} value={mode} onChange={setMode} />
       <MapDiagram mode={mode} text={text} palette={palette} label={T.diagramLabel} />
       <p className="hw4-line" aria-live="polite">{mode ? T.result(mode, list) : T.pick}</p>
     </Try>
@@ -1305,11 +1257,11 @@ const Heavy = ({ s, job, text, palette }) => {
           <div className="hw1-charts">
             <div>
               <ChartControls controls={cauchyControls} params={mc.params} onChange={cauchyModel.setParams} />
-              <Figure title={H.cauchyTitle} draw={hw.drawLineChart} data={cauchy} palette={palette} tip={cauchyTip} wide animation={cauchyAnimation} />
+              <Figure name="heavy/cauchy" title={H.cauchyTitle} draw={hw.drawLineChart} data={cauchy} palette={palette} tip={cauchyTip} wide animation={cauchyAnimation} />
             </div>
             <div>
               <ChartControls controls={bytesControls} params={mb.params} onChange={bytesModel.setParams} />
-              <Figure title={H.histTitle} draw={hw.drawHistogram} data={hist} palette={palette} tip={histTip} wide legend={histLegend} />
+              <Figure name="heavy/bytes" title={H.histTitle} draw={hw.drawHistogram} data={hist} palette={palette} tip={histTip} wide legend={histLegend} />
             </div>
           </div>
           <DataTable
@@ -1344,7 +1296,7 @@ const Speed = ({ text, palette }) => {
       <Paras list={V.paras(start)} />
       <ChartControls controls={controls} params={m.params} onChange={model.setParams} />
       <div className="hw1-charts">
-        <Figure title={V.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.speed} animation={animation} />
+        <Figure name="speed/bounds" title={V.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.speed} animation={animation} />
       </div>
       <DataTable
         id={view.LINKED_TABLES.speed}
@@ -1394,8 +1346,8 @@ const Bvm = ({ s, job, text, palette }) => {
           <Paras list={B.paras(s.bvm)} />
           <ChartControls controls={controls} params={m.params} onChange={model.setParams} />
           <div className="hw1-charts">
-            <Figure title={B.chartTitle} draw={hw.drawLineChart} data={means} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.bvm} animation={meansAnimation} handles={handles} />
-            <Figure title={B.chart2Title} draw={hw.drawLineChart} data={distances} palette={palette} tip={tip2} wide legend={legend2} link={view.links.bvmDistance} animation={distancesAnimation} />
+            <Figure name="bvm/means" title={B.chartTitle} draw={hw.drawLineChart} data={means} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.bvm} animation={meansAnimation} handles={handles} />
+            <Figure name="bvm/distances" title={B.chart2Title} draw={hw.drawLineChart} data={distances} palette={palette} tip={tip2} wide legend={legend2} link={view.links.bvmDistance} animation={distancesAnimation} />
           </div>
           <DataTable
             id={view.LINKED_TABLES.bvm}
@@ -1567,7 +1519,7 @@ const Results = ({ s, job, text, palette }) => {
       <p>{R.slutsky(start)}</p>
       <ChartControls controls={controls} params={m.params} onChange={model.setParams} />
       <div className="hw1-charts">
-        <Figure title={R.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.results} animation={animation} />
+        <Figure name="results/distances" title={R.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.results} animation={animation} />
       </div>
       <DataTable
         id={view.LINKED_TABLES.results}
@@ -1631,7 +1583,7 @@ const Root = ({ s, job, text, palette }) => {
       ) : (
         <>
           <div className="hw1-charts">
-            <Figure title={R.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.root} animation={animation} pending={m.pending} />
+            <Figure name="root/spread" title={R.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} hidden={hidden} onToggle={toggle} link={view.links.root} animation={animation} pending={m.pending} />
           </div>
           <DataTable
             id={view.LINKED_TABLES.root}
@@ -1666,13 +1618,15 @@ const TryScale = ({ text, palette }) => {
   const charts = useMemo(() => view.scaleCharts(samples, alpha, F.decimal), [samples, alpha, F]);
   const legend = useMemo(() => view.legends.scale(text.legends), [text]);
   const tips = useMemo(() => charts.map((c) => view.tips.histogram(c.chart, text.tips, hw.SCALE_REPS)), [charts, text]);
+  const shared = useSharedLegend(legend);
   return (
     <Try id="hw7-try-scale" title={text.sections.tryScale}>
       <p>{T.intro}</p>
-      <Slider id="hw7-alpha" label={T.alphaLabel(alpha)} valueText={T.alphaLabel(alpha)} max={hw.SCALE_ALPHAS.length - 1} value={state.alpha} onChange={(v) => setState({ alpha: v })} />
+      <Slider id="hw7-scale" label={T.alphaLabel(alpha)} max={hw.SCALE_ALPHAS.length - 1} value={state.alpha} onChange={(v) => setState({ alpha: v })} />
       <div className="hw1-charts hw7-three">
-        {charts.map((c, i) => <Figure key={c.n} title={T.chartTitle(c.n)} draw={hw.drawHistogram} data={c.chart} palette={palette} tip={tips[i]} legend={i === 0 ? legend : null} />)}
+        {charts.map((c, i) => <Figure key={c.n} name={`tryScale/n${c.n}`} title={T.chartTitle(c.n)} draw={hw.drawHistogram} data={c.chart} palette={palette} tip={tips[i]} {...shared.chart} />)}
       </div>
+      <ChartLegend {...shared.legend} palette={palette} />
       <p className="hw4-line" aria-live="polite">{T.result(charts, alpha)}</p>
     </Try>
   );
@@ -1733,13 +1687,13 @@ const TryBursts = ({ text, palette }) => {
   return (
     <Try id="hw7-try-bursts" title={text.sections.tryBursts}>
       <p>{T.intro}</p>
-      <Slider id="hw7-rho" label={T.rhoLabel(rho)} valueText={T.rhoLabel(rho)} max={hw.BURST_RHOS.length - 1} value={state.rho} onChange={(v) => setState({ rho: v })} />
+      <Slider id="hw7-rho" label={T.rhoLabel(rho)} max={hw.BURST_RHOS.length - 1} value={state.rho} onChange={(v) => setState({ rho: v })} />
       <div className="hw1-charts">
-        <Figure title={T.stripLabel(T.strips.independent, count(independent), view.BURST_STRIP)} draw={hw.drawStrip} data={stripIndependent} palette={palette} tip={tipIndependent} />
-        <Figure title={T.stripLabel(T.strips.bursts, count(bursty), view.BURST_STRIP)} draw={hw.drawStrip} data={stripBursty} palette={palette} tip={tipBursty} />
+        <Figure name="tryBursts/independent" title={T.stripLabel(T.strips.independent, count(independent), view.BURST_STRIP)} draw={hw.drawStrip} data={stripIndependent} palette={palette} tip={tipIndependent} />
+        <Figure name="tryBursts/bursts" title={T.stripLabel(T.strips.bursts, count(bursty), view.BURST_STRIP)} draw={hw.drawStrip} data={stripBursty} palette={palette} tip={tipBursty} />
       </div>
       <div className="hw1-charts">
-        <Figure title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="tryBursts/error" title={T.chartTitle} draw={hw.drawLineChart} data={data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p className="hw4-line" aria-live="polite">{T.result(facts)}</p>
     </Try>
@@ -1798,7 +1752,7 @@ const Homework7 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-7" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-7" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* 1. Le forme di convergenza */}

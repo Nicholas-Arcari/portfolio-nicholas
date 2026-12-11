@@ -293,7 +293,7 @@ export function createFigure(options) {
   bar.update(player.state());
 
   const guideHost = el('div', { class: 'kit-guide' });
-  const guide = attachGuide(guideHost, { chart, marks, pencil, handles, player: animation ? player : null });
+  const guide = attachGuide(guideHost, { chart, marks, pencil, handles, player });
   guide.set(options.guide || null, lang);
 
   const makeLegend = () => legend(
@@ -412,14 +412,14 @@ const REPLACED_MS = 1500;
 let releasedAt = -Infinity;
 const replacing = () => Date.now() - releasedAt < REPLACED_MS;
 
-/** Releases the charts and the controls of a region that is about to be replaced: those inside it, and itself if it is one. */
+/** Releases the charts, the controls and the drawings with a label of a region that is about to be replaced: those inside it, and itself if it is one. */
 export function releaseFigures(region) {
   if (region.nodeType !== Node.ELEMENT_NODE) return;
   const within = (selector) => [...(region.matches(selector) ? [region] : []), ...region.querySelectorAll(selector)];
   const figures = within('figure.kit-figure');
   if (figures.length) releasedAt = Date.now();
   for (const figure of figures) if (figure.kit) figure.kit.destroy();
-  for (const box of within('.kit-controls, .kit-stage')) if (box.kitRelease) box.kitRelease();
+  for (const box of within('.kit-controls, .kit-stage, .kit-drawing')) if (box.kitRelease) box.kitRelease();
 }
 
 /**

@@ -121,15 +121,22 @@ export function agent() {
     // fila di pulsanti voce per voce, finche' il passo e' soddisfatto
     async move(g) {
       const node = g.querySelector('.kit-task [data-kind]');
+      if (!node) return false;
       const { kind } = node.dataset;
-      const done = (ms) => until(() => said(g, 'kit-after') || !node.isConnected, ms);
-      // un pulsante che avvia qualcosa: ci vuole il suo tempo, e se adesso dice un'altra cosa (pausa) la si ferma
+      const over = () => said(g, 'kit-after') || !node.isConnected;
+      const done = (ms) => until(over, ms);
+      // un pulsante: se dopo averlo premuto dice un'altra cosa (pausa) ha avviato qualcosa, a cui si da' il suo
+      // tempo e che poi si ferma; se dice ancora la stessa aggiunge un poco alla volta, e si preme di nuovo
       if (kind === 'action') {
-        const button = node.querySelector('button');
-        const label = button.textContent;
-        button.click();
-        const ok = await done(60000);
-        if (button.isConnected && button.textContent !== label) button.click();
+        const button = () => node.querySelector('button');
+        const label = button().textContent;
+        const same = () => !button() || button().textContent === label;
+        for (let i = 0; i < 30 && !over() && same(); i++) {
+          button().click();
+          await until(() => over() || !same(), i ? 700 : 1500);
+        }
+        const ok = over() || (!same() && (await done(60000)));
+        if (!same()) button().click();
         return !!ok;
       }
       const put = (input, event, change) => () => {
@@ -172,9 +179,10 @@ export function agent() {
     },
     // un'animazione da guardare fino in fondo, quattro volte piu' in fretta
     async watch(g, c) {
-      const fast = c.closest('.kit-figure').querySelector('.kit-player .kit-speed button:last-child');
+      const [fast, play] = [c.closest('.kit-figure').querySelector('.kit-player .kit-speed button:last-child'), g.querySelector('.kit-do .kit-step-button')];
+      if (!play) return false;
       if (fast) fast.click();
-      g.querySelector('.kit-do .kit-step-button').click();
+      play.click();
       return !!(await until(() => said(g, 'kit-after'), 30000));
     },
     // un posto da trovare passando sopra il grafico, riga per riga, un fotogramma per punto (l'etichetta
@@ -194,14 +202,10 @@ export function agent() {
       return false;
     },
   };
-  // che cosa chiede il passo che la scheda mostra: si capisce dai suoi comandi
+  // che cosa chiede il passo che la scheda mostra: uno dei compiti, 'page' per qualcosa da fare sulla pagina, o niente
   const taskOf = (g) => {
-    if (seen(g.querySelector('.kit-task [data-kind]'))) return 'move';
-    if ([...g.querySelectorAll('.kit-task .kit-answer')].some(seen)) return 'pick';
-    const buttons = [...g.querySelectorAll('.kit-do .kit-step-button')].filter(seen);
-    if (said(g, 'kit-note')) return 'sketch';
-    if (!buttons.length) return g.querySelector('.kit-next').classList.contains('kit-main') ? null : 'page';
-    return buttons[0].classList.contains('kit-main') ? 'watch' : 'find';
+    const { step } = g.querySelector('.kit-card').dataset;
+    return step === 'page' || TASKS[step] ? step : null;
   };
   const find = (id, selector) => section(id).flatMap((e) => (e.matches(selector) ? [e] : []).concat([...e.querySelectorAll(selector)]));
   const CHARTS = '.kit-plot canvas:not([aria-hidden])';

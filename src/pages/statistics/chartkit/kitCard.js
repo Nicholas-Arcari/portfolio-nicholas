@@ -86,6 +86,7 @@ function controlNode(control) {
  * of the actions of the step. update(view) shows a view:
  *   question, finished, open, labels (kitLabels(lang).guide)
  *   index, count, last       where the guide is
+ *   kind                     what the step asks for (the KINDS of kitGuide.js, or 'page' for something to do on the page): the tests read it
  *   text, so, note, after    the words: the step, whether it is the answer to the question, how to do it, what came of it
  *   answers [{ label, state: 'right', 'wrong' or null }], locked
  *   control { spec, read, change }, actions [{ id, label, main, off }]
@@ -190,6 +191,7 @@ export function createCard(host, act) {
       const p = panel;
       const L = view.labels;
       ask.setAttribute('aria-controls', id);
+      p.node.dataset.step = view.kind;
       p.node.setAttribute('aria-label', L.region);
       p.close.setAttribute('aria-label', L.close);
       p.close.title = L.close;

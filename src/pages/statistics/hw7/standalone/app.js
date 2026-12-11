@@ -3,10 +3,11 @@
 // puro: niente React, niente dipendenze. Disegna le stesse sezioni della
 // pagina del sito, nello stesso ordine della consegna, con gli stessi testi
 // (texts.js), la stessa logica di presentazione (view.js) e gli stessi
-// calcoli (homework7.js, con gli SMS e NSL-KDD dentro). La build
-// (build/homework-standalone.js) lo unisce a view.js e texts.js in un unico
-// app.js, uno script classico che si apre anche da file:// con un doppio
-// clic su index.html.
+// calcoli (homework7.js, con gli SMS e NSL-KDD dentro); i pezzi di pagina e
+// chi costruisce i grafici sono quelli del kit (chartkit/kitPage.js). La
+// build (build/homework-standalone.js) lo unisce a view.js, guides.js e
+// texts.js in un unico app.js, uno script classico che si apre anche da
+// file:// con un doppio clic su index.html.
 //
 // Le simulazioni lunghe girano a fette di pochi millisecondi (da file:// i
 // worker non partono): le sezioni che ne hanno bisogno si riempiono quando
@@ -14,8 +15,11 @@
 // nemmeno quello che si scrive nel campo dell'antispam.
 import * as hw from '../homework7.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW7_TEXTS, originalAssignment } from '../texts.js';
 import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { action, chartMaker, choices, fill, refresh, slider } from '../../chartkit/kitPage.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -94,28 +98,10 @@ let scaleSamples = null;
 let checkRows = null;
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi di pagina, i grafici e il loro ridisegno
 // ---------------------------------------------------------------------------
 
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
-
-/** The same for SVG elements. */
+/** h (chartkit/kitEl.js), for SVG elements. */
 function svg(tag, attrs, ...children) {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -134,7 +120,6 @@ const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad'
 const formulas = (content) => h('pre', { text: content });
 const resultLine = (content) => h('p', { class: 'caption line', 'aria-live': 'polite', text: content });
 const actions = (...buttons) => h('p', { class: 'actions' }, buttons);
-const action = (label, onclick, disabled = false) => h('button', { type: 'button', class: 'btn alt small', text: label, onclick, disabled });
 const tryBox = (id, label, ...children) => h('div', { class: 'try' }, title(id, 2, label), children);
 const message = (error) => (error instanceof Error ? error.message : String(error));
 const pending = () => (computation.error ? h('p', { class: 'note', text: text.ui.error(computation.error) }) : h('p', { class: 'note pending', role: 'status', text: text.ui.computing }));
@@ -166,43 +151,9 @@ function follow(model, update) {
   model.subscribe(() => update(model.get()));
 }
 
-// what the reader hid in the legends of the charts that are built again (a box that changes)
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
-
+// i grafici dell'homework (chartkit/kitPage.js): ognuno ha un nome, 'sezione/grafico', con cui trova la sua guida (guides.js), ricorda le voci nascoste della sua legenda e resta al suo posto quando la sua regione si ridisegna
+const { figure, source, shared, keep } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 const { partsOf, hideParts } = kit;
-
-/** Hides parts of a chart (a legend shared by several charts). */
-function setHidden(fig, parts) {
-  fig.kit.setHidden(parts);
-}
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework7.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`table`, an
- * id of view.LINKED_TABLES: the legend hides its parts there too) and zoom
- * on every chart with continuous axes; `animation` ({ frames, at(t), ms })
- * plays it step by step, `handles` ({ items, onChange }) are the lines to
- * drag, `pending` says that a simulation is running. `keep` is the set of
- * hidden items that outlives the chart.
- */
-function figure(label, draw, data, { wide = true, tip = null, items = null, note = null, link = null, table = null, keep: hiddenItems = null, animation = null, handles = null, pending = false } = {}) {
-  return kit.createFigure({ label, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note, link, table, keep: hiddenItems, wide, animation, handles, pending });
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  for (const drawing of region.querySelectorAll('svg.diagram')) {
-    const detach = drawingLabels.get(drawing);
-    if (detach) detach();
-    drawingLabels.delete(drawing);
-  }
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
 
 /**
  * A table like the one of the page: `columns` [{ key, label, num?, part? }]
@@ -232,40 +183,14 @@ function dataTable({ id = null, caption: label = null, className = '', columns, 
   return [label && subtitle(label), h('div', { class: 'scroll' }, el), note && h('p', { class: 'note', text: note })];
 }
 
-/** A choice among a few values: the pressed button is the active one. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => select(key) }));
-  function select(key) {
-    options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-    onChange(key);
-  }
-  return h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-}
-
-/** A slider on indices from 0 to max; label(text) changes its label. */
-function slider(id, label, max, value, onChange) {
-  const labelEl = h('label', { for: id, text: label });
-  const input = h('input', { id, type: 'range', min: 0, max, step: 1, value, 'aria-valuetext': label, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, labelEl, input),
-    label(textLabel) {
-      labelEl.textContent = textLabel;
-      input.setAttribute('aria-valuetext', textLabel);
-    },
-  };
-}
-
-// the labels of the SVG drawings: released when their drawing is replaced
-const drawingLabels = new Map(); // svg -> detach
-
 /**
  * An SVG drawing with the label under the pointer, the same as the charts:
  * locate(x, y, width) says what lies under the point. The drawing sits in
- * a positioned box, where the label goes.
+ * a positioned box, where the label goes, released with its region.
  */
 function labelled(drawing, locate) {
-  const box = h('div', { class: 'drawing' }, drawing);
-  drawingLabels.set(drawing, hw.attachPointerLabel(drawing, locate));
+  const box = h('div', { class: 'drawing kit-drawing' }, drawing);
+  box.kitRelease = hw.attachPointerLabel(drawing, locate);
   return box;
 }
 
@@ -275,20 +200,6 @@ function live(build) {
   const update = () => fill(region, build());
   update();
   return { region, update };
-}
-
-/** Draws a chart again in place, with new data, label under the pointer and caption, without replacing its canvas (no flicker while a slider moves); the hidden parts and the zoom stay. */
-function refresh(fig, data, tip, label = null) {
-  fig.kit.setData(data);
-  fig.kit.setTip(tip);
-  if (label !== null) fig.kit.setLabel(label);
-}
-
-/** Gives the buttons of a legend new labels (same items, same order). */
-function relabel(fig, items) {
-  fig.querySelectorAll('.series-legend button').forEach((button, i) => {
-    if (items[i]) button.lastChild.textContent = items[i].label;
-  });
 }
 
 /** The part of a chart that legend item k hides: its columns and rows in the linked table carry it. */
@@ -352,7 +263,7 @@ function probabilityBlock() {
       if (!s) return pending();
       const model = sectionModel('probability', 'paths', s.paths);
       const simOf = (m) => m.sim || s.paths;
-      const fig = figure(P.chartTitle, hw.drawLineChart, view.outsideChart(simOf(model.get()), F.decimal), { items, link: view.links.outside, table: view.LINKED_TABLES.outside, keep: keep('outside') });
+      const fig = figure('probability/outside', P.chartTitle, hw.drawLineChart, view.outsideChart(simOf(model.get()), F.decimal), { items, link: view.links.outside, table: view.LINKED_TABLES.outside });
       const tableRegion = h('div');
       follow(model, (m) => {
         const paths = simOf(m);
@@ -375,7 +286,7 @@ function probabilityBlock() {
             rows: paths.checks.map((c) => ({ cells: { n: F.int(c.n), simulated: F.pct(c.outside), exact: F.pct(c.exactOutside, 2), chebyshev: F.pct(hw.deviationBounds(c.n, paths.rate, paths.epsilon).chebyshev) } })),
           }),
         );
-        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('outside')));
+        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('probability/outside')));
       });
       return [kit.modelControls(model, view.controls.paths(text.controls), state.lang), h('div', { class: 'charts' }, fig), tableRegion];
     }),
@@ -398,8 +309,8 @@ function almostBlock() {
       const pathsOf = (m) => view.pathsChart({ ...simOf(m), rate: m.params.rate, epsilon: m.params.epsilon }, F.decimal);
       const moveHandle = (id, v) => model.setParams(view.handles.pathsMove(model.get().params, id, v));
       const first = model.get();
-      const pathsFig = figure(A.chartTitle, hw.drawLineChart, pathsOf(first), { items: pathsItems, keep: keep('paths'), handles: { items: view.handles.paths(first.params, text.controls), onChange: moveHandle } });
-      const afterFig = figure(A.chart2Title, hw.drawLineChart, view.afterChart(simOf(first), F.decimal), { items: afterItems, link: view.links.after, table: view.LINKED_TABLES.after, keep: keep('after') });
+      const pathsFig = figure('almost/paths', A.chartTitle, hw.drawLineChart, pathsOf(first), { items: pathsItems, handles: { items: view.handles.paths(first.params, text.controls), onChange: moveHandle } });
+      const afterFig = figure('almost/after', A.chart2Title, hw.drawLineChart, view.afterChart(simOf(first), F.decimal), { items: afterItems, link: view.links.after, table: view.LINKED_TABLES.after });
       const tableRegion = h('div');
       follow(model, (m) => {
         const paths = simOf(m);
@@ -427,7 +338,7 @@ function almostBlock() {
             rows: paths.checks.map((c) => ({ cells: { n: F.int(c.n), outside: F.pct(c.outside), after: F.pct(c.after) } })),
           }),
         );
-        hideParts(tableRegion.querySelector('table'), partsOf(afterItems, keep('after')));
+        hideParts(tableRegion.querySelector('table'), partsOf(afterItems, keep('almost/after')));
       });
       return [paras(A.paras(s.paths)), kit.modelControls(model, view.controls.paths(text.controls), state.lang), h('div', { class: 'charts' }, pathsFig, afterFig), tableRegion];
     }),
@@ -439,7 +350,7 @@ function trySequencesBox() {
   const T = text.trySequences;
   const F = text.fmt;
   const describe = h('p');
-  const fig = figure(T.names[state.sequence], hw.drawLineChart, { series: [] });
+  const fig = figure('trySequences/paths', T.names[state.sequence], hw.drawLineChart, { series: [] });
   const tables = h('div');
   const update = () => {
     const key = state.sequence;
@@ -447,7 +358,7 @@ function trySequencesBox() {
     const modes = hw.SEQUENCE_MODES[key];
     const stillAway = (n) => result.last.filter((l) => l > n).length;
     describe.textContent = T.describe[key];
-    refresh(fig, view.sequenceChart(result, F.decimal), view.tips.sequence(result, text.tips), T.names[key]);
+    refresh(fig, T.names[key], view.sequenceChart(result, F.decimal), view.tips.sequence(result, text.tips));
     fill(
       tables,
       dataTable({
@@ -488,7 +399,7 @@ function trySequencesBox() {
     'hw7-try-sequences',
     text.sections.trySequences,
     h('p', { text: T.intro }),
-    choices(T.chooseLabel, hw.SEQUENCES.map((k) => [k, T.names[k]]), state.sequence, (k) => {
+    choices('sequence', T.chooseLabel, hw.SEQUENCES.map((k) => [k, T.names[k]]), state.sequence, (k) => {
       state.sequence = k;
       update();
     }),
@@ -508,7 +419,7 @@ function l2Block() {
       if (!s) return pending();
       const model = sectionModel('l2', 'pathsRate', s.paths);
       const simOf = (m) => m.sim || s.paths;
-      const fig = figure(Q.chartTitle, hw.drawLineChart, view.mseChart(simOf(model.get()), F.decimal), { items, link: view.links.mse, table: view.LINKED_TABLES.mse, keep: keep('mse') });
+      const fig = figure('l2/mse', Q.chartTitle, hw.drawLineChart, view.mseChart(simOf(model.get()), F.decimal), { items, link: view.links.mse, table: view.LINKED_TABLES.mse });
       const tableRegion = h('div');
       follow(model, (m) => {
         const paths = simOf(m);
@@ -530,7 +441,7 @@ function l2Block() {
             rows: paths.checks.map((c) => ({ cells: { n: F.int(c.n), simulated: F.sci(c.mse, 2), exact: F.sci(c.exactMse, 2) } })),
           }),
         );
-        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('mse')));
+        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('l2/mse')));
       });
       return [paras(Q.paras(s.paths)), kit.modelControls(model, view.controls.pathsRate(text.controls), state.lang), h('div', { class: 'charts' }, fig), tableRegion];
     }),
@@ -563,7 +474,7 @@ function distributionBlock() {
       const model = sectionModel('distribution', 'clt');
       // the exact distances for another p take a few milliseconds
       const rowsOf = (m) => (view.atStart('clt', m.params) ? s.clt.rows : hw.cltTable(hw.CLT_SIZES, m.params.p));
-      const fig = figure(D.chartTitle, hw.drawLineChart, view.cltChart(rowsOf(model.get()), F.decimal), { items, link: view.links.clt, table: view.LINKED_TABLES.clt, keep: keep('clt') });
+      const fig = figure('distribution/clt', D.chartTitle, hw.drawLineChart, view.cltChart(rowsOf(model.get()), F.decimal), { items, link: view.links.clt, table: view.LINKED_TABLES.clt });
       const tableRegion = h('div');
       follow(model, (m) => {
         const rows = rowsOf(m);
@@ -586,7 +497,7 @@ function distributionBlock() {
             rows: rows.map((r) => ({ cells: { n: F.int(r.n), bernoulli: F.num(r.bernoulli, 4), bernoulliBound: F.num(r.bernoulliBound, 4), exponential: F.num(r.exponential, 4), exponentialBound: F.num(r.exponentialBound, 4) } })),
           }),
         );
-        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('clt')));
+        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('distribution/clt')));
       });
       return [paras(D.paras(s.clt.rows)), kit.modelControls(model, view.controls.clt(text.controls), state.lang), h('div', { class: 'charts' }, fig), tableRegion, h('p', { text: D.tests(s.clt) })];
     }),
@@ -597,27 +508,27 @@ function tryCltBox() {
   const T = text.tryClt;
   const F = text.fmt;
   const first = view.cltTry(state.clt, F.decimal);
-  const fig = figure(T.chartTitle, hw.drawHistogram, first.chart, { tip: view.tips.histogram(first.chart, text.tips, view.CLT_TRY_REPS), items: view.legends.cltTry(text.legends, first.cauchy), keep: keep('cltTry') });
+  const fig = figure('tryClt/hist', T.chartTitle, hw.drawHistogram, first.chart, { tip: view.tips.histogram(first.chart, text.tips, view.CLT_TRY_REPS), items: view.legends.cltTry(text.legends, first.cauchy) });
   const line = resultLine(T.result(first, state.clt));
   const update = () => {
     const t = view.cltTry(state.clt, F.decimal);
-    relabel(fig, view.legends.cltTry(text.legends, t.cauchy));
-    refresh(fig, t.chart, view.tips.histogram(t.chart, text.tips, view.CLT_TRY_REPS));
+    fig.kit.relabel(view.legends.cltTry(text.legends, t.cauchy));
+    refresh(fig, T.chartTitle, t.chart, view.tips.histogram(t.chart, text.tips, view.CLT_TRY_REPS));
     line.textContent = T.result(t, state.clt);
   };
   return tryBox(
     'hw7-try-clt',
     text.sections.tryClt,
     h('p', { text: T.intro }),
-    choices(T.lawLabel, hw.CLT_LAWS.map((k) => [k, T.laws[k]]), state.clt.law, (v) => {
+    choices('clt-law', T.lawLabel, hw.CLT_LAWS.map((k) => [k, T.laws[k]]), state.clt.law, (v) => {
       state.clt.law = v;
       update();
     }),
-    choices(T.nLabel, view.CLT_TRY_SIZES.map((n) => [n, F.int(n)]), state.clt.n, (v) => {
+    choices('clt-n', T.nLabel, view.CLT_TRY_SIZES.map((n) => [n, F.int(n)]), state.clt.n, (v) => {
       state.clt.n = v;
       update();
     }),
-    actions(action(text.ui.another, () => {
+    actions(action(null, text.ui.another, () => {
       state.clt.draw += 1;
       update();
     })),
@@ -633,13 +544,13 @@ function tryHashBox() {
   const count = () => view.hashCount(run.bits, run.factor);
   const exactOf = () => hw.collisionExact(run.bits, count());
   const first = view.hashChart({ history: run.history }, exactOf(), F.decimal);
-  const fig = figure(T.chartTitle, hw.drawLineChart, first, { tip: view.tips.hash(first, exactOf(), text.tips), items: view.legends.hash(text.legends), keep: keep('hash') });
+  const fig = figure('tryHash/estimate', T.chartTitle, hw.drawLineChart, first, { tip: view.tips.hash(first, exactOf(), text.tips), items: view.legends.hash(text.legends) });
   const line = resultLine('');
   const factorGroup = h('div');
   const update = () => {
     const exact = exactOf();
     const chart = view.hashChart({ history: run.history }, exact, F.decimal);
-    refresh(fig, chart, view.tips.hash(chart, exact, text.tips));
+    refresh(fig, T.chartTitle, chart, view.tips.hash(chart, exact, text.tips));
     line.textContent = T.result(run, exact, count(), run.bits);
   };
   const clear = () => {
@@ -650,7 +561,7 @@ function tryHashBox() {
   // the names of the factors depend on the bits: the group is built again when they change
   const buildFactors = () => fill(
     factorGroup,
-    choices(T.factorLabel, view.HASH_FACTORS.map((f) => [f, T.factors(view.hashCount(run.bits, f))]), run.factor, (v) => {
+    choices('hash-size', T.factorLabel, view.HASH_FACTORS.map((f) => [f, T.factors(view.hashCount(run.bits, f))]), run.factor, (v) => {
       run.factor = v;
       clear();
       update();
@@ -667,7 +578,7 @@ function tryHashBox() {
     'hw7-try-hash',
     text.sections.tryHash,
     h('p', { text: T.intro }),
-    choices(T.bitsLabel, hw.HASH_TRY_BITS.map((b) => [b, String(b)]), run.bits, (v) => {
+    choices('hash-bits', T.bitsLabel, hw.HASH_TRY_BITS.map((b) => [b, String(b)]), run.bits, (v) => {
       run.bits = v;
       clear();
       buildFactors();
@@ -675,9 +586,9 @@ function tryHashBox() {
     }),
     factorGroup,
     actions(
-      action(T.add100, () => add(100)),
-      action(T.add1000, () => add(1000)),
-      action(text.ui.reset, () => {
+      action(null, T.add100, () => add(100)),
+      action('hash-more', T.add1000, () => add(1000)),
+      action(null, text.ui.reset, () => {
         clear();
         update();
       }),
@@ -761,7 +672,7 @@ function tryMapBox() {
     'hw7-try-map',
     text.sections.tryMap,
     h('p', { text: T.intro }),
-    choices(text.sections.tryMap, hw.MODES.map((m) => [m, T.modes[m]]), state.mapMode, (m) => {
+    choices('map-mode', text.sections.tryMap, hw.MODES.map((m) => [m, T.modes[m]]), state.mapMode, (m) => {
       state.mapMode = m;
       out.update();
     }),
@@ -792,7 +703,7 @@ function resultsBlock() {
   const items = view.legends.results(text.legends);
   const model = sectionModel('results', 'results');
   const rowsOf = (m) => (view.atStart('results', m.params) ? start : view.resultsRows(m.params.p));
-  const fig = figure(R.chartTitle, hw.drawLineChart, view.resultsChart(rowsOf(model.get()), F.decimal), { items, link: view.links.results, table: view.LINKED_TABLES.results, keep: keep('results') });
+  const fig = figure('results/distances', R.chartTitle, hw.drawLineChart, view.resultsChart(rowsOf(model.get()), F.decimal), { items, link: view.links.results, table: view.LINKED_TABLES.results });
   const tableRegion = h('div');
   follow(model, (m) => {
     const rows = rowsOf(m);
@@ -816,7 +727,7 @@ function resultsBlock() {
         rows: rows.map((r) => ({ cells: { n: F.int(r.n), z: F.num(r.z, 4), t: F.num(r.t, 4), mle: F.num(r.mle.distance, 4), bias: F.pct(r.mle.bias, 2), efficiency: F.num(r.mle.efficiency, 4) } })),
       }),
     );
-    hideParts(tableRegion.querySelector('table'), partsOf(items, keep('results')));
+    hideParts(tableRegion.querySelector('table'), partsOf(items, keep('results/distances')));
   });
   return [
     title('hw7-results', 1, text.sections.results),
@@ -862,7 +773,7 @@ function rootBlock() {
       if (!s) return pending();
       const model = sectionModel('root', 'pathsRate', s.paths);
       const simOf = (m) => m.sim || s.paths;
-      const fig = figure(R.chartTitle, hw.drawLineChart, view.rootChart(simOf(model.get()), F.decimal), { items, link: view.links.root, table: view.LINKED_TABLES.root, keep: keep('root') });
+      const fig = figure('root/spread', R.chartTitle, hw.drawLineChart, view.rootChart(simOf(model.get()), F.decimal), { items, link: view.links.root, table: view.LINKED_TABLES.root });
       const tableRegion = h('div');
       follow(model, (m) => {
         const paths = simOf(m);
@@ -887,7 +798,7 @@ function rootBlock() {
             rows: paths.checks.map((c) => ({ cells: { n: F.int(c.n), sdCount: F.num(c.n * Math.sqrt(c.mse), 2), exactCount: F.num(sigma * Math.sqrt(c.n), 2), sdShare: F.num(Math.sqrt(c.mse), 5), exactShare: F.num(sigma / Math.sqrt(c.n), 5) } })),
           }),
         );
-        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('root')));
+        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('root/spread')));
         fill(inferenceRegion, inferenceOf(m.params.rate));
       });
       return [kit.modelControls(model, view.controls.pathsRate(text.controls), state.lang), h('div', { class: 'charts' }, fig), tableRegion];
@@ -903,26 +814,16 @@ function tryScaleBox() {
   if (!scaleSamples) scaleSamples = hw.scaleSamples();
   const alphaOf = () => hw.SCALE_ALPHAS[state.scale];
   const first = view.scaleCharts(scaleSamples, alphaOf(), F.decimal);
-  const items = view.legends.scale(text.legends);
-  const hidden = keep('scale');
-  const figs = first.map((c, i) => figure(T.chartTitle(c.n), hw.drawHistogram, c.chart, { wide: false, tip: view.tips.histogram(c.chart, text.tips, hw.SCALE_REPS), items: i === 0 ? items : null, keep: i === 0 ? hidden : null }));
-  // the legend of the first chart hides the same parts in all three
-  figs[0].querySelector('.series-legend').addEventListener('click', () => {
-    const parts = partsOf(items, hidden);
-    figs.slice(1).forEach((f) => setHidden(f, parts));
-  });
+  const figs = first.map((c) => figure(`tryScale/n${c.n}`, T.chartTitle(c.n), hw.drawHistogram, c.chart, { wide: false, tip: view.tips.histogram(c.chart, text.tips, hw.SCALE_REPS) }));
   const line = resultLine(T.result(first, alphaOf()));
-  const control = slider('hw7-alpha', T.alphaLabel(alphaOf()), hw.SCALE_ALPHAS.length - 1, state.scale, (v) => {
+  const control = slider('hw7-scale', T.alphaLabel(alphaOf()), hw.SCALE_ALPHAS.length - 1, state.scale, (v) => {
     state.scale = v;
     const charts3 = view.scaleCharts(scaleSamples, alphaOf(), F.decimal);
-    charts3.forEach((c, i) => refresh(figs[i], c.chart, view.tips.histogram(c.chart, text.tips, hw.SCALE_REPS)));
+    charts3.forEach((c, i) => refresh(figs[i], T.chartTitle(c.n), c.chart, view.tips.histogram(c.chart, text.tips, hw.SCALE_REPS)));
     control.label(T.alphaLabel(alphaOf()));
     line.textContent = T.result(charts3, alphaOf());
   });
-  // the hidden parts kept from before, in the two charts without a legend too
-  const parts = partsOf(items, hidden);
-  if (parts.length) figs.slice(1).forEach((f) => setHidden(f, parts));
-  return tryBox('hw7-try-scale', text.sections.tryScale, h('p', { text: T.intro }), control.el, h('div', { class: 'charts three' }, figs), line);
+  return tryBox('hw7-try-scale', text.sections.tryScale, h('p', { text: T.intro }), control.el, h('div', { class: 'charts three' }, figs), shared('tryScale/legend', view.legends.scale(text.legends), figs), line);
 }
 
 function burstsBlock() {
@@ -958,7 +859,7 @@ function tryBurstsBox() {
   const independent = hw.burstPath(view.BURST_STRIP, hw.FALSE_ALARMS.rate, 0);
   const count = (cells) => cells.reduce((a, v) => a + v, 0);
   const strips = h('div');
-  const fig = figure(T.chartTitle, hw.drawLineChart, view.burstChart(rhoOf(), F.decimal), { tip: view.tips.burst(rhoOf(), text.tips), items: view.legends.burst(text.legends), keep: keep('burst') });
+  const fig = figure('tryBursts/error', T.chartTitle, hw.drawLineChart, view.burstChart(rhoOf(), F.decimal), { tip: view.tips.burst(rhoOf(), text.tips), items: view.legends.burst(text.legends) });
   const line = resultLine('');
   const update = () => {
     const rho = rhoOf();
@@ -970,11 +871,11 @@ function tryBurstsBox() {
       h(
         'div',
         { class: 'charts' },
-        figure(label1, hw.drawStrip, view.stripChart(independent), { wide: false, tip: view.tips.strip(independent, text.tips) }),
-        figure(label2, hw.drawStrip, view.stripChart(bursty), { wide: false, tip: view.tips.strip(bursty, text.tips) }),
+        figure('tryBursts/independent', label1, hw.drawStrip, view.stripChart(independent), { wide: false, tip: view.tips.strip(independent, text.tips) }),
+        figure('tryBursts/bursts', label2, hw.drawStrip, view.stripChart(bursty), { wide: false, tip: view.tips.strip(bursty, text.tips) }),
       ),
     );
-    refresh(fig, view.burstChart(rho, F.decimal), view.tips.burst(rho, text.tips));
+    refresh(fig, T.chartTitle, view.burstChart(rho, F.decimal), view.tips.burst(rho, text.tips));
     line.textContent = T.result(hw.burstFacts(1000, hw.FALSE_ALARMS.rate, rho));
   };
   const control = slider('hw7-rho', T.rhoLabel(rhoOf()), hw.BURST_RHOS.length - 1, state.burst, (v) => {
@@ -1010,7 +911,7 @@ function heavyBlock() {
       // a new sample of Cauchy paths takes a few milliseconds; the first one comes from the computation of the page
       const cauchyModel = sectionModel('cauchy', 'cauchy');
       const linesOf = (m) => (m.params.seed === hw.DEFAULT_SEED ? s.cauchy : hw.cauchyPaths(m.params.seed));
-      const cauchyFig = figure(H.cauchyTitle, hw.drawLineChart, view.cauchyChart(linesOf(cauchyModel.get()), F.decimal));
+      const cauchyFig = figure('heavy/cauchy', H.cauchyTitle, hw.drawLineChart, view.cauchyChart(linesOf(cauchyModel.get()), F.decimal));
       follow(cauchyModel, (m) => {
         const lines = linesOf(m);
         const data = view.cauchyChart(lines, F.decimal);
@@ -1020,7 +921,7 @@ function heavyBlock() {
       });
       const bytesModel = sectionModel('bytes', 'bytes');
       const meansOf = (m) => s.bytes.find((x) => x.n === m.params.n) || s.bytes[s.bytes.length - 1];
-      const histFig = figure(H.histTitle, hw.drawHistogram, view.bytesChart(meansOf(bytesModel.get()), F.decimal), { items: view.legends.bytes(text.legends), keep: keep('bytes') });
+      const histFig = figure('heavy/bytes', H.histTitle, hw.drawHistogram, view.bytesChart(meansOf(bytesModel.get()), F.decimal), { items: view.legends.bytes(text.legends) });
       follow(bytesModel, (m) => {
         const hist = view.bytesChart(meansOf(m), F.decimal);
         histFig.kit.setData(hist);
@@ -1051,7 +952,7 @@ function speedBlock() {
   const items = view.legends.speed(text.legends);
   const model = sectionModel('speed', 'speed');
   const rowsOf = (m) => hw.deviationTable(m.params.rate, m.params.epsilon);
-  const fig = figure(V.chartTitle, hw.drawLineChart, view.speedChart(rowsOf(model.get()), F.decimal), { items, link: view.links.speed, table: view.LINKED_TABLES.speed, keep: keep('speed') });
+  const fig = figure('speed/bounds', V.chartTitle, hw.drawLineChart, view.speedChart(rowsOf(model.get()), F.decimal), { items, link: view.links.speed, table: view.LINKED_TABLES.speed });
   const tableRegion = h('div');
   follow(model, (m) => {
     const rows = rowsOf(m);
@@ -1074,7 +975,7 @@ function speedBlock() {
         rows: rows.map((r) => ({ cells: { n: F.int(r.n), exact: F.prob(r.exact), chebyshev: F.prob(r.chebyshev), hoeffding: F.prob(r.hoeffding), normal: F.prob(r.normal) } })),
       }),
     );
-    hideParts(tableRegion.querySelector('table'), partsOf(items, keep('speed')));
+    hideParts(tableRegion.querySelector('table'), partsOf(items, keep('speed/bounds')));
   });
   return [
     title('hw7-speed', 1, text.sections.speed),
@@ -1160,15 +1061,15 @@ function tryPvalueBox() {
   const d = state.discovery;
   const factsOf = () => hw.discoveryFacts({ real: hw.DISCOVERY_REALS[d.real], power: hw.DISCOVERY_POWERS[d.power], alpha: hw.DISCOVERY_ALPHAS[d.alpha] });
   const items = view.legends.discovery(text.legends);
-  const hidden = keep('discovery');
+  const hidden = keep('tryPvalue/icons');
   const first = factsOf();
-  const fig = figure(T.iconTitle, hw.drawIconArray, view.discoveryIcons(first), { tip: view.tips.discovery(first, text.tips), items, link: view.links.discovery, table: view.LINKED_TABLES.discovery, keep: hidden });
+  const fig = figure('tryPvalue/icons', T.iconTitle, hw.drawIconArray, view.discoveryIcons(first), { tip: view.tips.discovery(first, text.tips), items, link: view.links.discovery, table: view.LINKED_TABLES.discovery });
   const tableRegion = h('div');
   const line = resultLine('');
   const sliders = {};
   const update = () => {
     const facts = factsOf();
-    refresh(fig, view.discoveryIcons(facts), view.tips.discovery(facts, text.tips));
+    refresh(fig, T.iconTitle, view.discoveryIcons(facts), view.tips.discovery(facts, text.tips));
     sliders.real.label(T.real(facts.real));
     sliders.power.label(T.power(facts.power));
     sliders.alpha.label(T.alpha(facts.alpha));
@@ -1206,12 +1107,12 @@ function engineBlock() {
   const model = sectionModel('engine', 'likelihood');
   const likOf = (m) => view.likelihoodChart(hw.DEFAULT_SEED, F.decimal, m.params.days);
   const first = likOf(model.get());
-  const fig = figure(E.likelihoodTitle, hw.drawLineChart, first.chart, { tip: view.tips.likelihood(first.curves, text.tips), items: view.legends.likelihood(text.legends, model.get().params.days), keep: keep('likelihood') });
+  const fig = figure('engine/likelihood', E.likelihoodTitle, hw.drawLineChart, first.chart, { tip: view.tips.likelihood(first.curves, text.tips), items: view.legends.likelihood(text.legends, model.get().params.days) });
   follow(model, (m) => {
     const lik = likOf(m);
     fig.kit.setData(lik.chart);
     fig.kit.setTip(view.tips.likelihood(lik.curves, text.tips));
-    relabel(fig, view.legends.likelihood(text.legends, m.params.days));
+    fig.kit.relabel(view.legends.likelihood(text.legends, m.params.days));
   });
   return [
     title('hw7-engine', 1, text.sections.engine),
@@ -1237,7 +1138,7 @@ function alarmBlock() {
     title('hw7-alarm', 1, text.sections.alarm),
     h('p', { text: A.intro(facts) }),
     paras(A.paras(facts)),
-    h('div', { class: 'charts' }, figure(A.iconTitle, hw.drawIconArray, view.alarmIcons(facts), { tip: view.tips.alarm(facts, text.tips), items, link: view.links.alarm, table: view.LINKED_TABLES.alarm, keep: keep('alarm') })),
+    h('div', { class: 'charts' }, figure('alarm/icons', A.iconTitle, hw.drawIconArray, view.alarmIcons(facts), { tip: view.tips.alarm(facts, text.tips), items, link: view.links.alarm, table: view.LINKED_TABLES.alarm })),
     dataTable({
       id: view.LINKED_TABLES.alarm,
       caption: A.tableTitle,
@@ -1270,12 +1171,12 @@ function tryAlarmBox() {
   const T = text.tryAlarm;
   const a = state.alarm;
   const first = view.alarmTry(a);
-  const fig = figure(text.alarm.iconTitle, hw.drawIconArray, view.alarmIcons(first.facts), { tip: view.tips.alarm(first.facts, text.tips), items: view.legends.alarm(text.legends), keep: keep('alarmTry') });
+  const fig = figure('tryAlarm/icons', text.alarm.iconTitle, hw.drawIconArray, view.alarmIcons(first.facts), { tip: view.tips.alarm(first.facts, text.tips), items: view.legends.alarm(text.legends) });
   const line = resultLine('');
   const sliders = {};
   const update = () => {
     const t = view.alarmTry(a);
-    refresh(fig, view.alarmIcons(t.facts), view.tips.alarm(t.facts, text.tips));
+    refresh(fig, text.alarm.iconTitle, view.alarmIcons(t.facts), view.tips.alarm(t.facts, text.tips));
     sliders.base.label(T.base(t.settings.base));
     sliders.sensitivity.label(T.sensitivity(t.settings.sensitivity));
     sliders.fpr.label(T.fpr(t.settings.fpr));
@@ -1293,6 +1194,7 @@ function tryAlarmBox() {
     { class: 'toggle' },
     h('input', {
       type: 'checkbox',
+      'data-control': 'second',
       checked: a.second,
       onchange: (e) => {
         a.second = e.target.checked;
@@ -1313,7 +1215,7 @@ function networkBlock() {
   return [
     title('hw7-network', 1, text.sections.network),
     paras(N.intro),
-    h('div', { class: 'charts' }, figure(N.chartTitle, hw.drawGroupedBars, view.networkChart(rows, N.stepsShort, F.decimal), { tip: view.tips.network(rows, text.tips), items, link: view.links.network, table: view.LINKED_TABLES.network, keep: keep('network') })),
+    h('div', { class: 'charts' }, figure('network/steps', N.chartTitle, hw.drawGroupedBars, view.networkChart(rows, N.stepsShort, F.decimal), { tip: view.tips.network(rows, text.tips), items, link: view.links.network, table: view.LINKED_TABLES.network })),
     dataTable({
       id: view.LINKED_TABLES.network,
       caption: N.tableTitle,
@@ -1377,7 +1279,7 @@ function tryNetworkBox() {
     'hw7-try-network',
     text.sections.tryNetwork,
     h('p', { text: T.intro }),
-    hw.CLUES.map((clue) => choices(text.network.nodes[clue], options, state.evidence[clue], (v) => {
+    hw.CLUES.map((clue) => choices(`clue-${clue}`, text.network.nodes[clue], options, state.evidence[clue], (v) => {
       state.evidence[clue] = v;
       out.update();
     })),
@@ -1395,7 +1297,7 @@ function sprtBlock() {
   const moveHandle = (id, v) => model.setParams(view.handles.sprtMove(model.get().params, id, v));
   const firstSetup = setupOf(model.get());
   const firstWalks = view.sprtWalks(firstSetup, model.get().params.seed);
-  const fig = figure(W.chartTitle, hw.drawLineChart, view.sprtChart(firstSetup, firstWalks, F.decimal), { items: view.legends.sprt(text.legends, firstWalks), keep: keep('sprt'), handles: { items: view.handles.sprt(firstSetup, text.controls), onChange: moveHandle } });
+  const fig = figure('sprt/walks', W.chartTitle, hw.drawLineChart, view.sprtChart(firstSetup, firstWalks, F.decimal), { items: view.legends.sprt(text.legends, firstWalks), handles: { items: view.handles.sprt(firstSetup, text.controls), onChange: moveHandle } });
   const tableRegion = h('div');
   const row = (who, ex, wald, simulated) => ({ cells: { who: W.who[who], block: F.prob(ex.block), clear: F.prob(ex.clear), exact: F.num(ex.mean, 2), wald: F.num(wald, 2), simulated: simulated ? F.num(simulated.meanSteps, 2) : '-' } });
   const tableOf = (m) => {
@@ -1451,14 +1353,14 @@ function trySprtBox() {
   const walksOf = (setup) => [{ ...hw.sprtPath(setup, run.attempts), key: 'live', color: 4 }];
   const setup0 = setupOf();
   const walks0 = walksOf(setup0);
-  const fig = figure(T.walk, hw.drawLineChart, view.sprtChart(setup0, walks0, F.decimal), { tip: view.tips.sprt(setup0, walks0, text.tips), items: view.legends.sprt(text.legends, walks0), keep: keep('trySprt') });
+  const fig = figure('trySprt/walk', T.walk, hw.drawLineChart, view.sprtChart(setup0, walks0, F.decimal), { tip: view.tips.sprt(setup0, walks0, text.tips), items: view.legends.sprt(text.legends, walks0) });
   const line = resultLine('');
   const buttons = [];
   const update = () => {
     const setup = setupOf();
     const walks = walksOf(setup);
     const path = walks[0];
-    refresh(fig, view.sprtChart(setup, walks, F.decimal), view.tips.sprt(setup, walks, text.tips));
+    refresh(fig, T.walk, view.sprtChart(setup, walks, F.decimal), view.tips.sprt(setup, walks, text.tips));
     buttons.forEach((b) => {
       b.disabled = Boolean(path.decision);
     });
@@ -1475,19 +1377,19 @@ function trySprtBox() {
     run.draws += 1;
     update();
   };
-  buttons.push(action(T.fail, () => add(true)), action(T.success, () => add(false)), action(T.legit, () => simulate(hw.SPRT_DEFAULT.p0)), action(T.attacker, () => simulate(hw.SPRT_DEFAULT.p1)));
+  buttons.push(action('sprt-fail', T.fail, () => add(true)), action(null, T.success, () => add(false)), action(null, T.legit, () => simulate(hw.SPRT_DEFAULT.p0)), action(null, T.attacker, () => simulate(hw.SPRT_DEFAULT.p1)));
   update();
   return tryBox(
     'hw7-try-sprt',
     text.sections.trySprt,
     h('p', { text: T.intro }),
-    choices(T.alphaLabel, hw.SPRT_ALPHAS.map((a, i) => [i, T.alphaName(a)]), run.alpha, (v) => {
+    choices('sprt-alpha', T.alphaLabel, hw.SPRT_ALPHAS.map((a, i) => [i, T.alphaName(a)]), run.alpha, (v) => {
       run.alpha = v;
       update();
     }),
     actions(
       buttons,
-      action(text.ui.reset, () => {
+      action(null, text.ui.reset, () => {
         run.attempts = [];
         update();
       }),
@@ -1505,7 +1407,7 @@ function rateBlock() {
   const model = sectionModel('rate', 'campaign');
   const factsOf = (m) => (view.atStart('campaign', m.params) ? start : view.campaignFacts(m.params.seed, { rate: m.params.rate, perDay: m.params.perDay }));
   const moveHandle = (id, v) => model.setParams(view.handles.trueRateMove(model.get().params, id, v));
-  const fig = figure(R.chartTitle, hw.drawLineChart, view.campaignChart(factsOf(model.get()), F.decimal), { items, link: view.links.campaign, table: view.LINKED_TABLES.campaign, keep: keep('campaign'), handles: { items: view.handles.trueRate(model.get().params.rate, text.controls), onChange: moveHandle } });
+  const fig = figure('rate/campaign', R.chartTitle, hw.drawLineChart, view.campaignChart(factsOf(model.get()), F.decimal), { items, link: view.links.campaign, table: view.LINKED_TABLES.campaign, handles: { items: view.handles.trueRate(model.get().params.rate, text.controls), onChange: moveHandle } });
   const tableRegion = h('div');
   follow(model, (m) => {
     const c = factsOf(m);
@@ -1530,7 +1432,7 @@ function rateBlock() {
         rows: c.uniform.map((u, i) => ({ cells: { day: F.int(u.day), sent: F.int(u.sent), clicks: F.int(u.clicks), uniform: R.interval(u), informed: R.interval(c.informed[i]), above: F.pct(c.aboveUniform[i]) } })),
       }),
     );
-    hideParts(tableRegion.querySelector('table'), partsOf(items, keep('campaign')));
+    hideParts(tableRegion.querySelector('table'), partsOf(items, keep('rate/campaign')));
   });
   return [
     title('hw7-rate', 1, text.sections.rate),
@@ -1547,13 +1449,13 @@ function tryBeliefBox() {
   const T = text.tryBelief;
   const F = text.fmt;
   const b = state.belief;
-  const chartOf = (curves) => view.densityChart(curves, F.decimal, Math.min(40, Math.max(6, ...curves.posterior.filter(Number.isFinite), ...curves.likelihood.filter(Number.isFinite)) * 1.08));
+  const chartOf = (curves) => view.beliefChart(b, curves, F.decimal);
   const first = view.beliefCurves(b);
-  const fig = figure(T.chartTitle, hw.drawLineChart, chartOf(first), { tip: view.tips.density(first, text.tips), items: view.legends.density(text.legends), keep: keep('belief') });
+  const fig = figure('tryBelief/densities', T.chartTitle, hw.drawLineChart, chartOf(first), { tip: view.tips.density(first, text.tips), items: view.legends.density(text.legends) });
   const line = resultLine('');
   const update = () => {
     const curves = view.beliefCurves(b);
-    refresh(fig, chartOf(curves), view.tips.density(curves, text.tips));
+    refresh(fig, T.chartTitle, chartOf(curves), view.tips.density(curves, text.tips));
     line.textContent = T.result(b, curves.post, curves.post.above(hw.TARGET_RATE));
   };
   const add = (clicked) => {
@@ -1566,20 +1468,20 @@ function tryBeliefBox() {
     'hw7-try-belief',
     text.sections.tryBelief,
     h('p', { text: T.intro }),
-    choices(T.priorLabel, hw.PRIOR_KEYS.map((k) => [k, T.priors[k]]), b.prior, (v) => {
+    choices('belief-prior', T.priorLabel, hw.PRIOR_KEYS.map((k) => [k, T.priors[k]]), b.prior, (v) => {
       b.prior = v;
       update();
     }),
     actions(
-      action(T.click, () => add(true)),
-      action(T.noClick, () => add(false)),
-      action(T.ten, () => {
+      action(null, T.click, () => add(true)),
+      action(null, T.noClick, () => add(false)),
+      action('belief-ten', T.ten, () => {
         b.clicks += view.moreEmails(b.draws);
         b.sent += 10;
         b.draws += 1;
         update();
       }),
-      action(text.ui.reset, () => {
+      action(null, text.ui.reset, () => {
         b.clicks = 0;
         b.sent = 0;
         update();
@@ -1590,9 +1492,6 @@ function tryBeliefBox() {
   );
 }
 
-// the editor of the prior and its observer: released when the page is drawn again
-let priorEditor = null;
-
 function tryPriorBox() {
   const T = text.tryPrior;
   const F = text.fmt;
@@ -1602,58 +1501,44 @@ function tryPriorBox() {
     return { grid: hw.gridPosterior(hw.priorFromHandles(p.heights), counts.clicks, counts.sent), flat: hw.gridPosterior(hw.priorFromHandles(hw.PRIOR_SHAPES.flat), counts.clicks, counts.sent) };
   };
   const first = gridsOf();
-  const fig = figure(T.chartTitle, hw.drawLineChart, view.densityChart(first.grid, F.decimal), { tip: view.tips.density(first.grid, text.tips), items: view.legends.density(text.legends), keep: keep('prior') });
+  const fig = figure('tryPrior/densities', T.chartTitle, hw.drawLineChart, view.densityChart(first.grid, F.decimal), { tip: view.tips.density(first.grid, text.tips), items: view.legends.density(text.legends) });
   const line = resultLine(T.result(first.grid, first.flat));
   const update = () => {
     const g = gridsOf();
-    refresh(fig, view.densityChart(g.grid, F.decimal), view.tips.density(g.grid, text.tips));
+    refresh(fig, T.chartTitle, view.densityChart(g.grid, F.decimal), view.tips.density(g.grid, text.tips));
     line.textContent = T.result(g.grid, g.flat);
   };
-  const shapes = h('div');
-  const buildShapes = () => fill(
-    shapes,
-    choices(T.shapeLabel, hw.PRIOR_SHAPE_KEYS.map((k) => [k, T.shapes[k]]), p.shape, (k) => {
-      p.shape = k;
-      p.heights = [...hw.PRIOR_SHAPES[k]];
-      if (priorEditor) priorEditor.editor.setHeights(p.heights);
-      update();
-    }),
-  );
-  if (priorEditor) {
-    if (priorEditor.stage.kitRelease) priorEditor.stage.kitRelease();
-    priorEditor.editor.destroy();
-  }
-  // the chart of the kit that hosts the canvas (chartkit/kitSource.js): zoom with ctrl + wheel, the buttons or two
-  // fingers; the mouse and one finger still draw the prior, and shift + arrows move a zoomed view
-  let editorChart = null;
-  const canvas = h('canvas', { class: 'editor', tabindex: 0, role: 'slider', 'aria-label': T.editorLabel, 'aria-valuemin': 0, 'aria-valuemax': 1 });
-  const editor = hw.attachPriorEditor(canvas, {
-    heights: p.heights,
-    onChange: (heights) => {
-      p.heights = heights;
-      // a prior drawn by hand is none of the ready shapes
-      if (p.shape !== null) {
+  // a canvas that draws itself (chartkit/kitSource.js): the mouse and one finger draw the prior, the zoom is in the buttons, the wheel and two fingers
+  const editor = source('tryPrior/editor', {
+    label: T.editorLabel,
+    attrs: { tabindex: 0, role: 'slider', 'aria-valuemin': 0, 'aria-valuemax': 1 },
+    make: (canvas, common) => hw.attachPriorEditor(canvas, {
+      ...common,
+      heights: p.heights,
+      decimal: F.decimal,
+      label: T.handle,
+      onChange: (heights) => {
+        p.heights = heights;
+        // a prior drawn by hand is none of the ready shapes
         p.shape = null;
-        buildShapes();
-      }
-      update();
-    },
-    palette: palette(),
-    decimal: F.decimal,
-    label: T.handle,
-    requestDraw: () => editorChart && editorChart.redraw(),
+        shapes.set(null);
+        update();
+      },
+    }),
   });
-  const { stage, chart } = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
-  editorChart = chart;
-  priorEditor = { editor, stage };
-  buildShapes();
+  const shapes = choices('prior-shape', T.shapeLabel, hw.PRIOR_SHAPE_KEYS.map((k) => [k, T.shapes[k]]), p.shape, (k) => {
+    p.shape = k;
+    p.heights = [...hw.PRIOR_SHAPES[k]];
+    editor.source.setHeights(p.heights);
+    update();
+  });
   return tryBox(
     'hw7-try-prior',
     text.sections.tryPrior,
     h('p', { text: T.intro }),
     shapes,
-    stage,
-    choices(T.dataLabel, view.PRIOR_DATA.map((k) => [k, T.data[k]]), p.data, (k) => {
+    editor.stage,
+    choices('prior-data', T.dataLabel, view.PRIOR_DATA.map((k) => [k, T.data[k]]), p.data, (k) => {
       p.data = k;
       update();
     }),
@@ -1668,7 +1553,7 @@ function frequentistBlock() {
   const start = hw.coverageCurves();
   const model = sectionModel('frequentist', 'coverage');
   const covOf = (m) => (view.atStart('coverage', m.params) ? start : hw.coverageCurves(m.params.n));
-  const fig = figure(Q.chartTitle, hw.drawLineChart, view.coverageChart(covOf(model.get()), F.decimal), { items: view.legends.coverage(text.legends), note: Q.chartNote, keep: keep('coverage') });
+  const fig = figure('frequentist/coverage', Q.chartTitle, hw.drawLineChart, view.coverageChart(covOf(model.get()), F.decimal), { items: view.legends.coverage(text.legends), note: Q.chartNote });
   const tableRegion = h('div');
   follow(model, (m) => {
     const cov = covOf(m);
@@ -1715,7 +1600,7 @@ function spamBlock() {
   const cutModel = sectionModel('spam', 'spam');
   const moveCut = (id, v) => cutModel.setParams(view.handles.spamMove(cutModel.get().params, id, v));
   const cutControls = kit.modelControls(cutModel, view.controls.spam(text.controls, sms.bins), state.lang);
-  const cutFig = figure(M.chartTitle, hw.drawGroupedBars, view.logOddsChart(sms, F.decimal), { tip: view.tips.logOdds(sms, text.tips), items, link: view.links.logOdds, table: view.LINKED_TABLES.logOdds, keep: keep('logOdds'), handles: { items: view.handles.spam(cutModel.get().params.cut, sms.bins, text.controls), onChange: moveCut } });
+  const cutFig = figure('spam/logOdds', M.chartTitle, hw.drawGroupedBars, view.logOddsChart(sms, F.decimal), { tip: view.tips.logOdds(sms, text.tips), items, link: view.links.logOdds, table: view.LINKED_TABLES.logOdds, handles: { items: view.handles.spam(cutModel.get().params.cut, sms.bins, text.controls), onChange: moveCut } });
   const cutLine = resultLine('');
   follow(cutModel, (m) => {
     cutFig.kit.setHandles({ items: view.handles.spam(m.params.cut, sms.bins, text.controls), onChange: moveCut });
@@ -1773,7 +1658,7 @@ function spamBlock() {
       rows: sms.bins.map((b) => ({ cells: { bin: M.bin(b), spam: F.int(b.spam), ham: F.int(b.ham) } })),
     }),
     h('div', { class: 'field' }, h('label', { for: 'hw7-message', text: M.fieldLabel }), field),
-    choices(M.baseLabel, view.SPAM_BASES.map((k) => [k, M.bases[k]]), state.base, (k) => {
+    choices('spam-base', M.baseLabel, view.SPAM_BASES.map((k) => [k, M.bases[k]]), state.base, (k) => {
       state.base = k;
       update();
     }),
@@ -1873,8 +1758,8 @@ function bvmBlock() {
       const rowsOf = (m) => (view.atStart('bvm', m.params) ? s.bvm : hw.bvmFacts(m.params.seed, { rate: m.params.rate }));
       const moveHandle = (id, v) => model.setParams(view.handles.trueRateMove(model.get().params, id, v));
       const first = rowsOf(model.get());
-      const meansFig = figure(B.chartTitle, hw.drawLineChart, view.bvmChart(first, F.decimal), { items, link: view.links.bvm, table: view.LINKED_TABLES.bvm, keep: keep('bvm'), handles: { items: view.handles.trueRate(model.get().params.rate, text.controls), onChange: moveHandle } });
-      const distanceFig = figure(B.chart2Title, hw.drawLineChart, view.bvmDistanceChart(first, F.decimal), { items: view.legends.bvmDistance(text.legends), link: view.links.bvmDistance, keep: keep('bvmDistance') });
+      const meansFig = figure('bvm/means', B.chartTitle, hw.drawLineChart, view.bvmChart(first, F.decimal), { items, link: view.links.bvm, table: view.LINKED_TABLES.bvm, handles: { items: view.handles.trueRate(model.get().params.rate, text.controls), onChange: moveHandle } });
+      const distanceFig = figure('bvm/distances', B.chart2Title, hw.drawLineChart, view.bvmDistanceChart(first, F.decimal), { items: view.legends.bvmDistance(text.legends), link: view.links.bvmDistance });
       const tableRegion = h('div');
       follow(model, (m) => {
         const rows = rowsOf(m);
@@ -1903,7 +1788,7 @@ function bvmBlock() {
             rows: rows.map((r) => ({ cells: { n: F.int(r.n), clicks: F.int(r.clicks), uniform: B.pair(r.uniform), wrong: B.pair(r.wrong), dUniform: F.num(r.uniform.distance, 4), dWrong: F.num(r.wrong.distance, 4) } })),
           }),
         );
-        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('bvm')));
+        hideParts(tableRegion.querySelector('table'), partsOf(items, keep('bvm/means')));
       });
       return [paras(B.paras(s.bvm)), kit.modelControls(model, view.controls.bvm(text.controls), state.lang), h('div', { class: 'charts' }, meansFig, distanceFig), tableRegion];
     }),

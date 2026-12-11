@@ -2932,6 +2932,7 @@ export function chartHitTest(draw, data, width, x, y) {
  */
 export function chartHitAt(draw, data, width, index) {
   if (draw === drawIconArray) return iconRegion(data, width, index);
+  if (draw === drawStrip) return stripCell(data, width, index);
   if (draw === drawLineChart) {
     const { margin, w, h, xs } = lineLayout(data, width);
     if (!(index >= 0 && index < xs.length) || xs[index] < margin.left - 1 || xs[index] > margin.left + w + 1) return null;
@@ -3284,14 +3285,19 @@ export function drawStrip(canvas, { cells, perRow = 50, colorIndex = 1, width: k
   }
 }
 
+/** The cell `index` of drawStrip and where it lies, or null. */
+function stripCell(data, width, index) {
+  const L = stripLayout(data, width);
+  if (!(index >= 0 && index < data.cells.length)) return null;
+  return { kind: 'cell', index, rect: { x: (index % L.perRow) * L.size, y: Math.floor(index / L.perRow) * L.size, width: L.size, height: L.size } };
+}
+
 /** The cell of drawStrip under the point (x, y). */
 function stripHit(data, width, x, y) {
   const L = stripLayout(data, width);
   const col = Math.floor(x / L.size);
   const row = Math.floor(y / L.size);
-  const index = row * L.perRow + col;
-  if (col < 0 || col >= L.perRow || row < 0 || index >= data.cells.length) return null;
-  return { kind: 'cell', index, rect: { x: col * L.size, y: row * L.size, width: L.size, height: L.size } };
+  return col < 0 || col >= L.perRow || row < 0 ? null : stripCell(data, width, row * L.perRow + col);
 }
 
 const EDITOR_ASPECT = 0.42;
@@ -3303,7 +3309,9 @@ const HANDLE_RADIUS = 7;
  * ..., 1, joined by straight lines, dragged up and down with the mouse or a
  * finger, or chosen with the keyboard (arrows left and right pick a handle,
  * up and down move it). onChange(heights) after every change. Returns the
- * controls: setHeights, setPalette, setDecimal, redraw, destroy.
+ * controls (setHeights, setPalette, setDecimal, redraw, destroy) and what
+ * the kit asks of a canvas that draws itself (chartkit/kitSource.js): for it
+ * the shape is the only line of the chart, 'series:0'.
  */
 export function attachPriorEditor(canvas, { heights: initial, onChange = () => {}, palette: initialPalette = DEFAULT_PALETTE, decimal: initialDecimal = '.', label = (i, h) => `${i}: ${h}`, requestDraw: request = null }) {
   let heights = [...initial];
@@ -3339,36 +3347,9 @@ export function attachPriorEditor(canvas, { heights: initial, onChange = () => {
       ph,
     };
   };
-  const paint = (target, view, known) => {
-    shown = view;
-    if (known) width = known;
-    const G = geometry(view, known);
-    const { ctx } = setupCanvas(target, EDITOR_ASPECT, G.w);
-    ctx.fillStyle = palette.background;
-    ctx.fillRect(0, 0, G.w, G.height);
-    ctx.font = '11px sans-serif';
-    ctx.strokeStyle = palette.grid;
-    ctx.fillStyle = palette.text;
-    ctx.lineWidth = 1;
-    ctx.textAlign = 'center';
-    // the ticks of x: six without zoom, round values in a zoomed view
-    for (const x of G.zoomed ? niceTicks(G.x0, G.x1, 5).filter((v) => v >= G.x0 && v <= G.x1) : [0, 1, 2, 3, 4, 5].map((i) => i / 5)) {
-      ctx.beginPath();
-      ctx.moveTo(G.px(x), G.m.top);
-      ctx.lineTo(G.px(x), G.m.top + G.ph);
-      ctx.stroke();
-      xTickLabel(ctx, axisLabel(x, decimal), G.px(x), G.m.top + G.ph + 16, G.w);
-    }
-    ctx.strokeRect(G.m.left, G.m.top, G.pw, G.ph);
-    if (G.zoomed) {
-      // the shape and the handles stay inside the frame
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(G.m.left, G.m.top, G.pw, G.ph);
-      ctx.clip();
-    }
-    // the shape, filled
-    const color = palette.series[0];
+  // the shape, filled, and its handles; the selected one ringed when the canvas has the focus
+  const paintShape = (ctx, G, pal) => {
+    const color = pal.series[0];
     ctx.beginPath();
     ctx.moveTo(G.px(0), G.py(0));
     heights.forEach((h, i) => ctx.lineTo(G.px(HANDLE_X[i]), G.py(h)));
@@ -3383,24 +3364,55 @@ export function attachPriorEditor(canvas, { heights: initial, onChange = () => {
     ctx.beginPath();
     heights.forEach((h, i) => (i ? ctx.lineTo(G.px(HANDLE_X[i]), G.py(h)) : ctx.moveTo(G.px(HANDLE_X[i]), G.py(h))));
     ctx.stroke();
-    // the handles; the selected one ringed when the canvas has the focus
     heights.forEach((h, i) => {
       ctx.beginPath();
       ctx.arc(G.px(HANDLE_X[i]), G.py(h), i === dragging ? HANDLE_RADIUS + 2 : HANDLE_RADIUS, 0, 2 * Math.PI);
-      ctx.fillStyle = i === dragging ? palette.highlight : color;
+      ctx.fillStyle = i === dragging ? pal.highlight : color;
       ctx.fill();
-      ctx.strokeStyle = palette.background;
+      ctx.strokeStyle = pal.background;
       ctx.lineWidth = 1.5;
       ctx.stroke();
       if (focused && i === selected) {
         ctx.beginPath();
         ctx.arc(G.px(HANDLE_X[i]), G.py(h), HANDLE_RADIUS + 4, 0, 2 * Math.PI);
-        ctx.strokeStyle = palette.highlight;
+        ctx.strokeStyle = pal.highlight;
         ctx.lineWidth = 2;
         ctx.stroke();
       }
     });
-    if (G.zoomed) ctx.restore();
+  };
+  const paint = (target, view, known, pal = palette, off = []) => {
+    shown = view;
+    if (known) width = known;
+    const G = geometry(view, known);
+    const { ctx } = setupCanvas(target, EDITOR_ASPECT, G.w);
+    ctx.fillStyle = pal.background;
+    ctx.fillRect(0, 0, G.w, G.height);
+    ctx.font = '11px sans-serif';
+    ctx.strokeStyle = pal.grid;
+    ctx.fillStyle = pal.text;
+    ctx.lineWidth = 1;
+    ctx.textAlign = 'center';
+    // the ticks of x: six without zoom, round values in a zoomed view
+    for (const x of G.zoomed ? niceTicks(G.x0, G.x1, 5).filter((v) => v >= G.x0 && v <= G.x1) : [0, 1, 2, 3, 4, 5].map((i) => i / 5)) {
+      ctx.beginPath();
+      ctx.moveTo(G.px(x), G.m.top);
+      ctx.lineTo(G.px(x), G.m.top + G.ph);
+      ctx.stroke();
+      xTickLabel(ctx, axisLabel(x, decimal), G.px(x), G.m.top + G.ph + 16, G.w);
+    }
+    ctx.strokeRect(G.m.left, G.m.top, G.pw, G.ph);
+    if (!off.includes('series:0')) {
+      ctx.save();
+      if (G.zoomed) {
+        // the shape and the handles stay inside the frame
+        ctx.beginPath();
+        ctx.rect(G.m.left, G.m.top, G.pw, G.ph);
+        ctx.clip();
+      }
+      paintShape(ctx, G, pal);
+      ctx.restore();
+    }
     target.setAttribute('aria-valuetext', label(selected, heights[selected]));
   };
   // the drawing: by the chart of the kit that hosts the canvas (requestDraw: zoom and panning), or here, the whole square
@@ -3515,8 +3527,10 @@ export function attachPriorEditor(canvas, { heights: initial, onChange = () => {
       width = nextWidth;
       render();
     },
-    // a source of the kit (chartkit/kitSource.js): the drawing in a view
-    draw: (target, view, known) => paint(target, view, known),
+    // a source of the kit (chartkit/kitSource.js): the drawing in a view, and its shape as the line of a chart
+    kind: 'lines',
+    data: () => ({ x: HANDLE_X, series: [{ values: [...heights] }] }),
+    draw: (target, view, known, pal, off) => paint(target, view, known, pal && { ...DEFAULT_PALETTE, ...pal }, off),
     frame(view, known) {
       const G = geometry(view, known);
       return { plot: { x: G.m.left, y: G.m.top, w: G.pw, h: G.ph }, x: { min: G.x0, max: G.x1, log: false }, y: { min: G.y0, max: G.y1, log: false }, zoom: 'xy' };

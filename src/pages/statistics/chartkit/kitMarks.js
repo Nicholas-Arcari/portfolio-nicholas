@@ -15,14 +15,26 @@ const BUSY = 15;
 
 const clamp = (v, lo, hi) => Math.min(Math.max(lo, hi), Math.max(lo, v));
 
-/** A short text on a pill, kept inside the plot; (x, y) is its middle. */
-function pill(ctx, pal, plot, text, x, y) {
+/** The corner taken by the buttons of the zoom, { left, bottom } in the pixels of the overlay, or null without them. */
+function cornerOf({ overlay }) {
+  const stage = overlay.closest('.kit-stage, .kit-source');
+  const tools = stage && stage.querySelector('.kit-tools');
+  if (!tools || tools.hidden) return null;
+  const [box, taken] = [overlay.getBoundingClientRect(), tools.getBoundingClientRect()];
+  return { left: taken.left - box.left, bottom: taken.bottom - box.top };
+}
+
+/** A short text on a pill, kept inside the plot and out of the corner of the buttons; (x, y) is its middle. */
+function pill(ctx, pal, { plot, corner }, text, x, y) {
   if (!text) return;
   ctx.font = FONT;
   const w = ctx.measureText(text).width + 14;
   const h = 20;
+  const lowest = plot.y + plot.h - h - 2;
   const left = clamp(x - w / 2, plot.x + 2, plot.x + plot.w - w - 2);
-  const top = clamp(y - h / 2, plot.y + 2, plot.y + plot.h - h - 2);
+  const free = clamp(y - h / 2, plot.y + 2, lowest);
+  const under = corner && left + w > corner.left - 4 && free < corner.bottom + 4;
+  const top = under ? Math.min(corner.bottom + 5, lowest) : free;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(left, top, w, h, 10);
   else ctx.rect(left, top, w, h);
@@ -63,11 +75,11 @@ const SHAPES = {
     if (m.axis === 'x') {
       const at = y + h - 9 - inside;
       arrow(ctx, x + 22, at, x + w - 10, at);
-      pill(ctx, pal, f.plot, m.text, x + w * 0.56, at - 15);
+      pill(ctx, pal, f, m.text, x + w * 0.56, at - 15);
     } else {
       arrow(ctx, x + 11, y + h - 20, x + 11, y + 10 + inside);
       ctx.font = FONT;
-      pill(ctx, pal, f.plot, m.text, x + 26 + ctx.measureText(m.text || '').width / 2, y + 18 + inside);
+      pill(ctx, pal, f, m.text, x + 26 + ctx.measureText(m.text || '').width / 2, y + 18 + inside);
     }
   },
   /** A point: { x, y, text }. */
@@ -76,7 +88,7 @@ const SHAPES = {
     if (at.x === null) return;
     ring(ctx, at.x, at.y, beat);
     const above = at.y - 26 > f.plot.y;
-    pill(ctx, pal, f.plot, m.text, at.x, above ? at.y - 24 : at.y + 26);
+    pill(ctx, pal, f, m.text, at.x, above ? at.y - 24 : at.y + 26);
   },
   /** The rectangle of something under the pointer, in pixels: { rect, text }. */
   rect(ctx, f, pal, m, beat) {
@@ -85,7 +97,7 @@ const SHAPES = {
     ctx.fillRect(x - 2, y, Math.max(6, width) + 4, height);
     ctx.globalAlpha = 1;
     ctx.strokeRect(x - 2, y + 1, Math.max(6, width) + 4, height - 2);
-    if (f) pill(ctx, pal, f.plot, m.text, x + width / 2, y + 16);
+    if (f) pill(ctx, pal, f, m.text, x + width / 2, y + 16);
   },
   /** A vertical line at x: { x, text }. */
   here(ctx, f, pal, m) {
@@ -97,7 +109,7 @@ const SHAPES = {
     ctx.lineTo(at, f.plot.y + f.plot.h);
     ctx.stroke();
     ctx.setLineDash([]);
-    pill(ctx, pal, f.plot, m.text, at, f.plot.y + 16);
+    pill(ctx, pal, f, m.text, at, f.plot.y + 16);
   },
   /** A horizontal line at y: { y, text }. */
   level(ctx, f, pal, m) {
@@ -108,7 +120,7 @@ const SHAPES = {
     ctx.lineTo(f.plot.x + f.plot.w, at);
     ctx.stroke();
     ctx.setLineDash([]);
-    pill(ctx, pal, f.plot, m.text, f.plot.x + f.plot.w * 0.5, at - 14 > f.plot.y + 8 ? at - 14 : at + 14);
+    pill(ctx, pal, f, m.text, f.plot.x + f.plot.w * 0.5, at - 14 > f.plot.y + 8 ? at - 14 : at + 14);
   },
   /** A stretch of the x axis: { x0, x1, text }. */
   span(ctx, f, pal, m) {
@@ -127,7 +139,7 @@ const SHAPES = {
     }
     ctx.stroke();
     ctx.setLineDash([]);
-    pill(ctx, pal, f.plot, m.text, (a + b) / 2, f.plot.y + 16);
+    pill(ctx, pal, f, m.text, (a + b) / 2, f.plot.y + 16);
   },
   /** A stretch of the y axis: { y0, y1, text }. */
   strip(ctx, f, pal, m) {
@@ -138,7 +150,7 @@ const SHAPES = {
     ctx.globalAlpha = 0.13;
     ctx.fillRect(f.plot.x, a, f.plot.w, b - a);
     ctx.globalAlpha = 1;
-    pill(ctx, pal, f.plot, m.text, f.plot.x + f.plot.w * 0.5, (a + b) / 2);
+    pill(ctx, pal, f, m.text, f.plot.x + f.plot.w * 0.5, (a + b) / 2);
   },
   /** How far apart two heights are at x: { x, y0, y1, text }. */
   gap(ctx, f, pal, m) {
@@ -157,7 +169,7 @@ const SHAPES = {
     const right = a.x < f.plot.x + f.plot.w * 0.6;
     ctx.font = FONT;
     const half = ctx.measureText(m.text || '').width / 2 + 16;
-    pill(ctx, pal, f.plot, m.text, right ? a.x + half : a.x - half, (top + bottom) / 2);
+    pill(ctx, pal, f, m.text, right ? a.x + half : a.x - half, (top + bottom) / 2);
   },
 };
 
@@ -210,13 +222,14 @@ export function marks() {
       step();
     },
     overlay(ctx, f, pal) {
+      const frame = f && list.length ? { ...f, corner: cornerOf(chart) } : f;
       for (const m of list) {
-        if (!f && m.type !== 'rect') continue;
+        if (!frame && m.type !== 'rect') continue;
         ctx.save();
         ctx.strokeStyle = pal.highlight;
         ctx.fillStyle = pal.highlight;
         ctx.lineWidth = 2;
-        SHAPES[m.type](ctx, f, pal, m, beat());
+        SHAPES[m.type](ctx, frame, pal, m, beat());
         ctx.restore();
       }
     },

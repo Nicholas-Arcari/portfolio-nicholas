@@ -140,6 +140,7 @@ export const HOMEWORKS = [
     global: 'Homework7',
     inner: ['smsspam.js', 'nslkdd.js'],
     ui: CHARTKIT,
+    guides: true,
     contents: 'Data and computations: the SMS Spam Collection (5,574 SMS) and four columns plus the source bytes of NSL-KDD (KDDTest+), the four kinds of convergence\n * with their counterexamples, exact Kolmogorov distances, Berry-Esseen, Slutsky, the delta method, Glivenko-Cantelli and the MLE, sqrt(n) and alarms in bursts,\n * heavy tails, conditional probability, Bayes on alarms, a Bayesian network, Wald\'s sequential test, Beta posteriors on a grid, coverage of intervals,\n * naive Bayes filters, Bernstein-von Mises, birthday collisions, xoshiro128** and SplitMix64, charts with labels and toggling legends,\n * and command line (node homework7.js [options]).',
     description: 'Homework #7 - Statistics: the modes of convergence and the role of sqrt(n); conditional probability, Bayes\' theorem and statistical inference.',
   },
