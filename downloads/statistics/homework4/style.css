@@ -1416,3 +1416,293 @@ canvas.drag {
 .kit-pending {
   margin: 0.2rem 0 0;
 }
+
+/*
+ * src/pages/statistics/chartkit/kitGuide.css
+ * La guida sotto un grafico: il pulsante con la domanda e la scheda dei passi
+ * (kitCard.js). Un foglio solo per la pagina del sito, che lo importa con il
+ * grafico, e per i programmi scaricabili: la build lo aggiunge in fondo al
+ * loro style.css. I colori vengono dalle variabili di chi lo ospita (prima
+ * quelle del sito, poi quelle dei programmi), percio' segue i due temi da se'.
+ */
+.kit-guide {
+  --kit-accent: var(--accent-text, var(--accent, #d52349));
+  --kit-muted: var(--text-muted, var(--muted, #666666));
+  --kit-line: rgba(128, 128, 128, 0.45);
+  --kit-soft: rgba(128, 128, 128, 0.09);
+  margin: 0.45em 0 0.35em;
+  text-align: left;
+}
+
+/* display: flex vincerebbe sull'attributo hidden */
+.kit-guide [hidden] {
+  display: none !important;
+}
+
+/* il template da' a ogni pulsante maiuscole, ombre, bianco con !important e, sui telefoni, tutta la larghezza */
+.kit-guide button {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-height: 2.1em;
+  padding: 0.25em 0.8em;
+  border: 1px solid var(--kit-line);
+  border-radius: 5px;
+  color: inherit !important;
+  font: inherit;
+  font-size: 0.85em;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* al passaggio del mouse il bordo prende il colore del testo: il rosso e il verde vogliono dire sbagliato e giusto */
+.kit-guide button:hover:not(:disabled) {
+  border-color: currentColor;
+}
+
+.kit-guide button:focus-visible {
+  outline: 2px solid var(--kit-accent);
+  outline-offset: 2px;
+}
+
+.kit-guide button:disabled {
+  cursor: default;
+}
+
+.kit-guide .kit-step-button:disabled {
+  opacity: 0.45;
+}
+
+/* la domanda */
+.kit-guide .kit-ask {
+  justify-content: flex-start;
+  gap: 0.55em;
+  max-width: 100%;
+  padding: 0.25em 0.9em 0.25em 0.35em;
+  border-radius: 1.4em;
+  font-weight: 600;
+}
+
+.kit-guide .kit-ask-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 50%;
+  background: #d52349;
+  color: #ffffff;
+  font-size: 0.95em;
+  line-height: 1;
+}
+
+.kit-guide .kit-ask-mark::before {
+  content: "?";
+}
+
+.kit-guide .kit-ask.is-read .kit-ask-mark {
+  background: #2e7d6b;
+}
+
+.kit-guide .kit-ask.is-read .kit-ask-mark::before {
+  content: "\2713";
+}
+
+/* la scheda: le frecce in fondo, anche quando il passo e' piu' corto di quelli gia' letti */
+.kit-guide .kit-card {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: 46em;
+  margin: 0.55em 0 0.3em;
+  padding: 0.7em 0.95em 0.85em;
+  border: 1px solid var(--kit-line);
+  border-left: 3px solid var(--kit-accent);
+  border-radius: 6px;
+  background: var(--kit-soft);
+  font-size: 0.95em;
+  line-height: 1.55;
+  animation: kit-card-in 0.2s ease both;
+}
+
+@keyframes kit-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.kit-guide .kit-card p {
+  margin: 0 0 0.55em;
+  font-size: 1em;
+  font-weight: 400;
+  text-align: left;
+}
+
+.kit-guide .kit-card-top {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  margin-bottom: 0.35em;
+}
+
+.kit-guide .kit-dots {
+  display: inline-flex;
+  gap: 0.3em;
+}
+
+.kit-guide .kit-dots i {
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: var(--kit-line);
+}
+
+.kit-guide .kit-dots i.is-on {
+  background: var(--kit-accent);
+}
+
+.kit-guide .kit-where {
+  color: var(--kit-muted);
+  font-size: 0.8em;
+}
+
+.kit-guide .kit-close {
+  min-width: 2.1em;
+  margin-left: auto;
+  padding: 0;
+  border-color: transparent;
+  font-size: 1.05em;
+  text-align: center;
+}
+
+.kit-guide .kit-card .kit-words.is-so {
+  font-weight: 600;
+}
+
+.kit-guide .kit-card .kit-note {
+  color: var(--kit-muted);
+  font-size: 0.88em;
+}
+
+.kit-guide .kit-card .kit-after {
+  padding-left: 0.7em;
+  border-left: 2px solid #2e7d6b;
+}
+
+.kit-guide .kit-task {
+  margin: 0 0 0.6em;
+}
+
+.kit-guide .kit-do,
+.kit-guide .kit-steps,
+.kit-guide .kit-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45em;
+}
+
+.kit-guide .kit-do {
+  margin: 0 0 0.6em;
+}
+
+.kit-guide .kit-steps {
+  justify-content: space-between;
+  margin-top: auto;
+  padding-top: 0.5em;
+}
+
+.kit-guide .kit-main,
+.kit-guide .kit-main:hover:not(:disabled) {
+  border-color: #d52349;
+  background: #d52349;
+  color: #ffffff !important;
+  font-weight: 600;
+}
+
+.kit-guide .kit-answer[aria-pressed="true"] {
+  border-color: var(--kit-accent);
+  box-shadow: inset 0 0 0 1px var(--kit-accent);
+}
+
+/* giusto e sbagliato si distinguono anche senza i colori */
+.kit-guide .kit-answer.is-right {
+  border-color: #2e7d6b;
+  box-shadow: inset 0 0 0 1px #2e7d6b;
+}
+
+.kit-guide .kit-answer.is-right::after {
+  content: "\2713";
+  margin-left: 0.5em;
+}
+
+.kit-guide .kit-answer.is-wrong {
+  border-style: dashed;
+  border-color: var(--kit-accent);
+}
+
+.kit-guide .kit-answer.is-wrong::after {
+  content: "\2717";
+  margin-left: 0.5em;
+}
+
+/* il comando della sezione, dentro la scheda */
+.kit-guide .kit-move {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  max-width: 28em;
+}
+
+.kit-guide .kit-move label {
+  margin: 0;
+  color: inherit;
+  font-size: 0.88em;
+  font-weight: 600;
+}
+
+/* il tema toglie l'aspetto nativo a ogni input: il cursore lo riprende */
+.kit-guide .kit-move input[type="range"] {
+  -webkit-appearance: auto;
+  appearance: auto;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  accent-color: var(--slider, var(--accent, #d52349));
+}
+
+/* con un dito i pulsanti sono piu' alti */
+@media (pointer: coarse) {
+  .kit-guide button {
+    min-height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kit-guide .kit-card {
+    animation: none;
+  }
+
+  .kit-guide button {
+    transition: none;
+  }
+}
+
+/* sulla carta niente guida, e una tela sola: quella trasparente sopra il grafico ci finisce dentro (kitChart.js) */
+@media print {
+  .kit-guide,
+  .kit-overlay {
+    display: none;
+  }
+}

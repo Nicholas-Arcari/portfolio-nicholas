@@ -2009,6 +2009,9 @@ function heatmapView(data, width) {
   return { ...L, c0, c1, r0, r1, cw: (L.cols * L.cell) / (c1 - c0), ch: (L.rows * L.cell) / (r1 - r0) };
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+const chartFamilies = new Map([[drawBarChart, 'bars'], [drawHeatmap, 'whole']]);
+
 /**
  * The height, in CSS pixels, that drawBarChart or drawHeatmap gives a canvas
  * of this width: a page can reserve the space before drawing, so that the
@@ -2466,7 +2469,7 @@ function runCli(argv, print = console.log) {
 /** True under Node, where the downloadable program can run runCli. */
 const isNode = typeof process !== 'undefined' && !!(process.versions && process.versions.node);
 
-return { TASK, EXTENSION_PRIMES, EXPLORATION_PRIMES, P_MAX, POOLED_MAX_P, isPrime, mod, modInv, makeCurve, INFINITY, isOnCurve, formatPoint, assertPoint, negate, samePoint, addDetailed, add, curvePoints, groupOrder, pointOrder, explorationCurve, defaultBasePoint, multiples, doubleAndAdd, scalarMultiply, bruteForceLog, prng, bitLength, expectedBitFraction, pearson, spearman, chiSquarePValue, twoSidedNormalTail, SIMULATIONS, exploreSteps, explore, exploreAsync, DEFAULT_PALETTE, animationOps, sceneFrame, createAnimation, drawBarChart, chartHeight, chartHitTest, chartHitAt, chartFrame, withView, attachChartTooltip, attachPointerLabel, drawHeatmap, reportLines, runCli, isNode };
+return { TASK, EXTENSION_PRIMES, EXPLORATION_PRIMES, P_MAX, POOLED_MAX_P, isPrime, mod, modInv, makeCurve, INFINITY, isOnCurve, formatPoint, assertPoint, negate, samePoint, addDetailed, add, curvePoints, groupOrder, pointOrder, explorationCurve, defaultBasePoint, multiples, doubleAndAdd, scalarMultiply, bruteForceLog, prng, bitLength, expectedBitFraction, pearson, spearman, chiSquarePValue, twoSidedNormalTail, SIMULATIONS, exploreSteps, explore, exploreAsync, DEFAULT_PALETTE, animationOps, sceneFrame, createAnimation, drawBarChart, chartFamilies, chartHeight, chartHitTest, chartHitAt, chartFrame, withView, attachChartTooltip, attachPointerLabel, drawHeatmap, reportLines, runCli, isNode };
 })();
 
 // src/pages/statistics/hw1/standalone/cli.js

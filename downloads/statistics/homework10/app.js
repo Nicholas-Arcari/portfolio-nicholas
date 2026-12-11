@@ -174,6 +174,575 @@ const isZoomed = (view) => !!view && (!!view.x || !!view.y);
 return { toPixel, toValue, inPlot, valueAt, pixelAt, fullView, clampView, zoomView, panView, boxView, isZoomed };
 })();
 
+var kitEl$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitEl.js
+// Un elemento della pagina in una riga, per le parti del kit scritte con il
+// DOM. Ogni testo entra con textContent, mai come HTML.
+
+/** el('p', { class: 'note', text: '...' }, child, ...): the text always through textContent. */
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key === 'style') Object.assign(node.style, value);
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? '' : String(value));
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+return { el };
+})();
+
+var kitTracks$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitTracks.js
+// Il tempo dei movimenti di un grafico. Una pista ha un nome ('data', 'view',
+// 'light', ...) e va da 0 a 1 in un certo numero di millisecondi; ferma, vale
+// 1. Chi disegna chiede sempre a che punto e', senza sapere se qualcosa si
+// sta muovendo. Niente DOM e niente orologio: l'ora arriva da fuori (tick),
+// cosi' una pista si prova senza aspettare.
+
+/** How a movement goes: at a constant speed, slow at both ends, slow at its end. */
+const EASE = Object.freeze({
+  linear: (t) => t,
+  smooth: (t) => t * t * (3 - 2 * t),
+  out: (t) => 1 - (1 - t) ** 3,
+});
+
+/** The running movements of one chart: { start, stop, clear, tick, on, at, busy }. */
+function createTracks() {
+  const tracks = new Map();
+  return {
+    /** Starts, or starts again, a track of `ms` milliseconds: its time begins at the next tick. With no time to run the track is already at its end. */
+    start(name, ms, ease = EASE.smooth) {
+      if (ms > 0) tracks.set(name, { ms, ease, from: null, t: 0 });
+      else tracks.delete(name);
+    },
+    stop: (name) => tracks.delete(name),
+    clear: () => tracks.clear(),
+    /** It is now `now` (milliseconds): the tracks at their end go away. */
+    tick(now) {
+      for (const [name, track] of [...tracks]) {
+        if (track.from === null) track.from = now;
+        track.t = Math.min(1, Math.max(0, now - track.from) / track.ms);
+        if (track.t >= 1) tracks.delete(name);
+      }
+    },
+    on: (name) => tracks.has(name),
+    /** Where a track is, from 0 to 1; 1 when it is not running. */
+    at(name) {
+      const track = tracks.get(name);
+      return track ? track.ease(track.t) : 1;
+    },
+    busy: () => tracks.size > 0,
+  };
+}
+
+return { EASE, createTracks };
+})();
+
+var kitMorph$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitMorph.js
+// Le vie di mezzo fra due disegni dello stesso grafico: quando i dati
+// cambiano, le barre e le curve scivolano dal vecchio al nuovo. I dati di un
+// grafico sono oggetti semplici, e la stessa regola vale per tutti: i numeri
+// che dicono dove stanno le cose (GEOMETRY) si mescolano, tutto il resto (i
+// colori, le etichette, i conteggi che legge il puntatore) e' gia' quello
+// nuovo. Sono funzioni pure, e i dati non si toccano mai.
+
+/** The keys of the data of a chart that say where things are, for every drawing function of the homework. */
+const GEOMETRY = Object.freeze([
+  // axes
+  'x', 'xMin', 'xMax', 'yMin', 'yMax', 'x0', 'x1', 'y0', 'y1', 'lo', 'hi', 'xLo', 'xHi', 'yLo', 'yHi', 'max', 'range',
+  // lines, bars, histograms
+  'values', 'band', 'from', 'to', 'value', 'expected', 'curve', 'fisher', 'points', 'marker', 'radius',
+  // planes, scatter plots, quantiles
+  'xs', 'ys', 'y', 'a', 'b', 'list', 'alpha', 'center', 'slope', 'weights',
+  // recurrences, intervals, integrals
+  'mean', 'variance', 'previous', 'est', 'truth', 'tag', 'levels', 'sets', 'left', 'right', 'midpoint', 'lower', 'upper',
+]);
+
+const isList = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
+const isPlain = (v) => v !== null && typeof v === 'object' && !isList(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+const holds = (v) => v !== null && typeof v === 'object';
+const missing = (v) => v === null || v === undefined || Number.isNaN(v);
+
+const SAME = 0;
+const GLIDE = 1;
+const FADE = 2;
+
+// the worst difference between two values: a number that moves glides, something that appears, disappears or counts differently fades
+function differ(a, b, geometry, key) {
+  if (a === b) return SAME;
+  if (typeof a === 'number' && typeof b === 'number') {
+    if (!geometry.has(key) || (Number.isNaN(a) && Number.isNaN(b))) return SAME;
+    return Number.isNaN(a) !== Number.isNaN(b) ? FADE : GLIDE;
+  }
+  if (isList(a) && isList(b)) {
+    // lists of numbers that are not places (the ticks of an axis) change at once
+    if (!geometry.has(key) && !holds(a[0]) && !holds(b[0])) return SAME;
+    if (a.length !== b.length) return FADE;
+    let worst = SAME;
+    for (let i = 0; i < b.length && worst < FADE; i++) worst = Math.max(worst, differ(a[i], b[i], geometry, key));
+    return worst;
+  }
+  if (isPlain(a) && isPlain(b)) {
+    let worst = SAME;
+    for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (worst >= FADE) break;
+      worst = Math.max(worst, differ(a[name], b[name], geometry, name));
+    }
+    return worst;
+  }
+  if (missing(a) && missing(b)) return SAME;
+  return (geometry.has(key) && !(typeof a === 'string' || typeof b === 'string')) || isList(a) || isList(b) || isPlain(a) || isPlain(b) ? FADE : SAME;
+}
+
+/**
+ * How the chart of `a` becomes the chart of `b`: 'same' (nothing moves),
+ * 'glide' (the same things, elsewhere) or 'fade' (something appears,
+ * disappears, or is made of another number of points). `geometry` is the set
+ * of the keys that say where things are.
+ */
+const compare = (a, b, geometry) => ['same', 'glide', 'fade'][differ(a, b, geometry, '')];
+
+/**
+ * The data of a chart a share `k` (0 to 1) of the way from `a` to `b`.
+ * `logs`, a function of the key, says which numbers lie on a logarithmic
+ * axis: those move at a constant speed for the eye.
+ */
+function mixData(a, b, k, geometry, logs = () => false, key = '') {
+  if (typeof b === 'number') {
+    if (!geometry.has(key) || typeof a !== 'number' || !Number.isFinite(a) || !Number.isFinite(b)) return b;
+    return logs(key) && a > 0 && b > 0 ? a * (b / a) ** k : a + (b - a) * k;
+  }
+  if (isList(b)) {
+    if (!isList(a) || a.length !== b.length || (!geometry.has(key) && !holds(b[0]))) return b;
+    if (Array.isArray(b)) return b.map((v, i) => mixData(a[i], v, k, geometry, logs, key));
+    const out = new Float64Array(b.length);
+    for (let i = 0; i < b.length; i++) out[i] = mixData(a[i], b[i], k, geometry, logs, key);
+    return out;
+  }
+  if (isPlain(b) && isPlain(a)) {
+    const out = { ...b };
+    for (const name of Object.keys(b)) if (geometry.has(name) || holds(b[name])) out[name] = mixData(a[name], b[name], k, geometry, logs, name);
+    return out;
+  }
+  return b;
+}
+
+/** The same data with only the ticks inside the axes of its frame: halfway between two ranges the ticks of the new one may still lie outside. */
+function trimTicks(data, frame) {
+  if (!frame) return data;
+  const out = { ...data };
+  const keep = (name, axis) => {
+    if (!axis || !Array.isArray(data[name])) return;
+    const slack = axis.log ? 1e-9 : (axis.max - axis.min) * 1e-9;
+    out[name] = data[name].filter((v) => v >= axis.min - slack && v <= axis.max + slack);
+  };
+  keep('xTicks', frame.x);
+  keep('yTicks', frame.y);
+  return out;
+}
+
+/** The view a share `k` of the way from `a` to `b` (null: the whole chart); `full` is the whole extent, `frame` gives the axes. */
+function mixView(a, b, k, full, frame) {
+  const side = (key) => {
+    const from = a && a[key];
+    const to = b && b[key];
+    const whole = full[key];
+    if ((!from && !to) || !whole) return null;
+    const log = !!(frame[key] && frame[key].log);
+    return [0, 1].map((i) => {
+      const p = (from || whole)[i];
+      const q = (to || whole)[i];
+      return log ? p * (q / p) ** k : p + (q - p) * k;
+    });
+  };
+  return { x: side('x'), y: side('y') };
+}
+
+return { GEOMETRY, compare, mixData, trimTicks, mixView };
+})();
+
+var kitScreen$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitScreen.js
+// Quello che il grafico deve sapere dello schermo prima di muoversi: se chi
+// legge ha chiesto meno movimento, se il grafico si sta vedendo, e se la
+// pagina sta andando in stampa, dove non c'e' niente da aspettare. Un solo
+// osservatore per tutti i grafici della pagina.
+
+/** Whether the reader asked for less movement (or nobody can tell): then nothing moves by itself. */
+const calm = () => typeof window === 'undefined' || typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** The time in milliseconds, from the clock of the animation frames. */
+const clock = () => (typeof performance === 'undefined' ? Date.now() : performance.now());
+
+// a chart counts as seen when its top has come a little above the bottom of the window
+const MARGIN = '0px 0px -8% 0px';
+const watchers = new WeakMap();
+let observer = null;
+
+/** Calls onChange(true or false) when `el` comes on the screen or leaves it, the first time as soon as it is known. Returns the function that stops, or null where nobody can tell. */
+function watchScreen(el, onChange) {
+  if (typeof IntersectionObserver !== 'function') return null;
+  if (!observer) {
+    observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const tell = watchers.get(entry.target);
+        if (tell) tell(entry.isIntersecting);
+      }
+    }, { rootMargin: MARGIN });
+  }
+  watchers.set(el, onChange);
+  observer.observe(el);
+  return () => {
+    watchers.delete(el);
+    observer.unobserve(el);
+  };
+}
+
+/** Calls before() just before the page is printed and after() once it has been. Returns the function that stops. */
+function aroundPrint(before, after) {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('beforeprint', before);
+  window.addEventListener('afterprint', after);
+  return () => {
+    window.removeEventListener('beforeprint', before);
+    window.removeEventListener('afterprint', after);
+  };
+}
+
+return { calm, clock, watchScreen, aroundPrint };
+})();
+
+var kitFamilies$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitFamilies.js
+// Che cosa c'e' dentro un grafico, per le poche famiglie di disegni degli
+// homework (righe, barre, istogrammi, piani, ...). Il kit sa muovere,
+// illuminare e far indovinare una parte di un grafico, ma non sa come si
+// chiamano le parti ne' dove sta una curva nei dati: glielo dice la
+// famiglia. Ogni libreria dice a quale famiglia appartiene ogni sua funzione
+// di disegno (chartFamilies); una famiglia nuova e' una voce in piu' in
+// FAMILIES, e il resto del kit non cambia.
+//
+// Una famiglia e' un oggetto con:
+//   parts(data)              i nomi delle parti che una legenda puo' nascondere
+//   trace(data, part)        i punti [x, y] di una parte che e' una funzione di x, da sinistra a destra, o null
+//   place(data, goal, part)  un posto del grafico: 'max', 'min', 'first', 'last' -> { x, y } o { index }, o null
+//   names(data)              quali assi hanno gia' il loro nome scritto dentro il disegno: { x, y }
+//   bare(data)               gli stessi dati senza quei nomi: per i disegni che vanno sopra un altro
+//   logs(data)               quali numeri stanno su un asse logaritmico: (chiave) -> vero o falso
+//   geometry                 le chiavi dei dati che dicono dove stanno le cose
+//   enter                    come entra in scena: 'grow' (cresce dallo zero) o 'wipe' (si scopre da sinistra)
+const { GEOMETRY } = kitMorph$;
+
+const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+const unique = (list) => [...new Set(list.filter(Boolean))];
+const none = () => false;
+
+/** The special point of a list of points [x, y] (or null): the highest, the lowest, the first or the last. */
+function special(points, goal) {
+  if (!points || !points.length) return null;
+  const pick = { first: () => points[0], last: () => points[points.length - 1], max: () => points.reduce((a, b) => (b[1] > a[1] ? b : a)), min: () => points.reduce((a, b) => (b[1] < a[1] ? b : a)) }[goal];
+  const [x, y] = pick ? pick() : [];
+  return pick ? { x, y } : null;
+}
+
+// the same for a list of bars or cells, by their place in the list
+const specialIndex = (values, goal) => {
+  const at = special(values.map((v, i) => [i, v]).filter(([, v]) => finite(v)), goal);
+  return at && { index: at.x };
+};
+
+const family = (own) => {
+  const out = { parts: () => [], trace: () => null, names: () => ({ x: false, y: false }), bare: (d) => d, logs: () => none, enter: 'wipe', more: [], ...own };
+  return Object.freeze({ place: (data, goal, part) => special(out.trace(data, part), goal), ...out, geometry: new Set([...GEOMETRY, ...out.more]) });
+};
+
+// --- le righe: 'series:0', 'series:1', ...
+const seriesOf = (data, part) => data.series[Number(String(part ?? 'series:0').split(':')[1])];
+const LINES = family({
+  parts: (d) => d.series.map((s, i) => `series:${i}`),
+  trace(d, part) {
+    const s = seriesOf(d, part);
+    return s ? Array.from(d.x, (x, i) => [x, s.values[i]]).filter(([, y]) => finite(y)) : null;
+  },
+  logs: (d) => (key) => (d.logY && ['values', 'band', 'yMin', 'yMax'].includes(key)) || (d.logX && ['x', 'xMin', 'xMax'].includes(key)),
+});
+
+// --- le barre, una per voce (HW1, HW2): l'asse x conta le barre, e il centro della prima e' a meta' della sua unita'
+const BARS = family({
+  parts: (d) => ['bars', ...(d.expected === null || d.expected === undefined ? [] : ['expected']), ...(d.highlight === undefined || d.highlight === null ? [] : ['highlight'])],
+  trace(d, part = 'bars') {
+    if (part === 'bars') return d.values.map((v, i) => [i + 0.5, v]);
+    if (part !== 'expected' || d.expected === null || d.expected === undefined) return null;
+    return d.values.map((v, i) => [i + 0.5, Array.isArray(d.expected) ? d.expected[i] : d.expected]);
+  },
+  place: (d, goal) => specialIndex(d.values, goal),
+  enter: 'grow',
+});
+
+// --- gli istogrammi: le barre su un asse continuo, la legge esatta sopra
+const middle = (b) => (b.from + b.to) / 2;
+const HISTOGRAM = family({
+  parts: (d) => unique(['bars', d.expected && 'expected', d.curve && 'curve', d.fisher && 'fisher', ...(d.curves || []).map((c) => c.part), ...(d.dots || []).map((c) => c.part), finite(d.marker) && 'marker']),
+  trace(d, part = 'bars') {
+    if (part === 'bars') return d.bars.map((b) => [middle(b), b.value]);
+    if (part === 'expected') return d.expected && d.bars.map((b, i) => [middle(b), d.expected[i]]);
+    if (part === 'curve' || part === 'fisher') return d[part];
+    const layer = [...(d.curves || []), ...(d.dots || [])].find((c) => c.part === part);
+    return layer ? layer.points : null;
+  },
+  enter: 'grow',
+});
+
+// --- il piano: strati di punti, curve, poligoni, frecce, celle
+const LAYERS = ['cells', 'polygons', 'segments', 'points', 'lines', 'curves', 'arrows', 'markers', 'texts'];
+const PLANE = family({
+  parts: (d) => unique([d.quadrants && d.quadrants.part, ...LAYERS.flatMap((name) => (d[name] || []).map((layer) => layer.part))]),
+  trace(d, part) {
+    const curve = (d.curves || []).find((c) => c.part === part);
+    if (curve) return curve.points;
+    const cloud = (d.points || []).find((c) => !part || c.part === part);
+    return cloud ? Array.from(cloud.xs, (x, i) => [x, cloud.ys[i]]).sort((a, b) => a[0] - b[0]) : null;
+  },
+  names: (d) => ({ x: !!d.xName, y: !!d.yName }),
+  bare: (d) => ({ ...d, xName: null, yName: null }),
+});
+
+// --- le barre di una lista di tentativi (HW8): la giusta, la piu' alta fra le sbagliate, le altre
+const GUESSES = family({
+  parts: (d) => ['others', 'ghost', 'right', ...(d.band === null || d.band === undefined ? [] : ['band'])],
+  place: (d, goal) => specialIndex(d.values, goal),
+  enter: 'grow',
+});
+
+const ROWS = family({ parts: (d) => (d.rows[0] ? d.rows[0].values.map((v, j) => `seg:${j}`) : []) });
+const GROUPS = family({
+  parts: (d) => d.series.map((s, i) => `series:${i}`),
+  enter: 'grow',
+});
+const ICONS = family({ parts: (d) => d.counts.map((n, k) => `cat:${k}`), more: ['counts'] });
+const QUANTILES = family({ parts: () => ['points', 'line'], trace: (d, part = 'points') => (part === 'points' ? d.points : [[d.lo, d.lo], [d.hi, d.hi]]) });
+const SCATTER = family({ parts: (d) => unique(['points', d.center && 'center', d.center && finite(d.slope) && 'slope']) });
+const STEPS = family({ parts: () => ['band', 'mean', 'points', 'delta', 'after'], trace: (d, part = 'points') => d.rows.slice(0, d.k).map((r) => [r.k, part === 'mean' ? r.mean : r.x]) });
+const INTERVALS = family({ parts: () => ['covered', 'missed', 'truth'] });
+const QUADRATURE = family({ parts: () => ['area', 'pieces', 'curve', 'marker'], trace: (d, part = 'curve') => (part === 'curve' ? d.curve.filter(([, y]) => finite(y)) : null) });
+const INTEGRAL = family({ parts: (d) => [d.mode === 'riemann' ? 'strips' : 'layers', 'curve'], trace: (d, part = 'curve') => (part === 'curve' ? d.curve.filter(([, y]) => finite(y)) : null) });
+/** A drawing with no parts: a map of cells, a strip of events. */
+const WHOLE = family({});
+
+/** The families by name; a library gives its map from the drawing functions to these names. */
+const FAMILIES = Object.freeze({
+  lines: LINES,
+  bars: BARS,
+  histogram: HISTOGRAM,
+  plane: PLANE,
+  guesses: GUESSES,
+  rows: ROWS,
+  groups: GROUPS,
+  icons: ICONS,
+  quantiles: QUANTILES,
+  scatter: SCATTER,
+  steps: STEPS,
+  intervals: INTERVALS,
+  quadrature: QUADRATURE,
+  integral: INTEGRAL,
+  whole: WHOLE,
+});
+
+/** The family of a drawing function, from the map of its library (chartFamilies); a chart nobody described has no parts. */
+const familyOf = (map, draw) => FAMILIES[(map && map.get(draw)) || 'whole'] || WHOLE;
+
+/**
+ * The family of a canvas that draws itself (kitSource.js): a source that says
+ * of which `kind` its drawing is, and gives the data of it as it is now
+ * (data()), has the parts and the curves of that family; any other one is a
+ * drawing with no parts.
+ */
+function familyOfSource(source) {
+  const base = (source.data && FAMILIES[source.kind]) || WHOLE;
+  if (base === WHOLE) return WHOLE;
+  return Object.freeze({ ...base, parts: () => base.parts(source.data()), names: () => base.names(source.data()), bare: (d) => ({ ...d, bare: true }), trace: (data, part) => base.trace(source.data(), part), place: (data, goal, part) => base.place(source.data(), goal, part) });
+}
+
+return { special, FAMILIES, familyOf, familyOfSource };
+})();
+
+var kitPaint$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitPaint.js
+// Come si compone un fotogramma di un grafico che si muove. La funzione di
+// disegno dell'homework sa fare una cosa sola, il grafico intero senza le
+// parti nascoste; qui la si chiama piu' volte, su tele fuori dallo schermo,
+// e si mettono insieme le immagini:
+//   enter   il grafico entra in scena: prima gli assi, poi il resto che cresce dallo zero o si scopre da sinistra
+//   veil    una parte che chi legge deve ancora indovinare: non c'e', o c'e' solo per un pezzo
+//   light   una parte accesa, le altre attenuate
+//   fade    il disegno di prima che svanisce su quello nuovo
+// Senza effetti in corso c'e' un disegno solo, quello di sempre.
+const { pixelAt } = kitView$;
+
+const CLEAR = 'rgba(0, 0, 0, 0)';
+/** How much of the rest of the chart disappears when a part is lit. */
+const DIM = 0.78;
+/** A line that ends on the border of the plot goes past it by half its width: that belongs to the plot too, in pixels. */
+const EDGE = 3;
+const wide = ({ x, y, w, h }) => ({ x: x - EDGE, y: y - EDGE, w: w + 2 * EDGE, h: h + 2 * EDGE });
+
+const clear = (palette) => ({ ...palette, background: CLEAR, grid: CLEAR });
+const density = () => (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+
+/**
+ * The painter of one chart. paint(canvas, scene) draws a frame; the scene is
+ *   data, width, palette, frame   the chart as it must look, and where its plot lies (null: no axes)
+ *   bare                          the same data without the names of the axes: what is drawn over those axes
+ *   stamp                         a number that changes whenever the chart does: the pictures already made are used again until then
+ *   parts, hidden                 the parts of the chart, and those the legend hides
+ *   enter { k, how }, veil { parts, seen }, light { parts, k }, fade   the effects (k, seen, fade from 0 to 1)
+ * keep(canvas) remembers what is on the canvas now, for the next fade.
+ */
+function createPainter(draw) {
+  const pictures = new Map(); // name -> { key, canvas }
+  let used = new Set();
+  let old = null;
+
+  const picture = (name, key, data, palette) => {
+    used.add(name);
+    let p = pictures.get(name);
+    if (!p) {
+      p = { key: null, canvas: document.createElement('canvas') };
+      pictures.set(name, p);
+    }
+    if (p.key !== key) {
+      draw(p.canvas, data, palette);
+      p.key = key;
+    }
+    return p.canvas;
+  };
+  const release = (canvas) => {
+    canvas.width = 0;
+    canvas.height = 0;
+  };
+  // the pictures that the last frame did not need give their memory back
+  const tidy = () => {
+    for (const [name, p] of [...pictures]) {
+      if (used.has(name)) continue;
+      release(p.canvas);
+      pictures.delete(name);
+    }
+    used = new Set();
+  };
+
+  // draws a picture over the canvas, inside a rectangle
+  const over = (ctx, image, width, area, change = null) => {
+    const clip = wide(area);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(clip.x, clip.y, Math.max(0, clip.w), clip.h);
+    ctx.clip();
+    if (change) change(ctx);
+    ctx.drawImage(image, 0, 0, width, image.height / density());
+    ctx.restore();
+  };
+
+  return {
+    paint(canvas, { data, bare, width, palette, frame, stamp, parts, hidden, enter, veil, light, fade }) {
+      const key = (names) => `${stamp}|${density()}|${names.join(' ')}`;
+      const show = (names) => ({ ...data, width, hidden: names });
+      const marks = (names) => ({ ...bare, width, hidden: names });
+      const all = () => {
+        const height = canvas.height / density();
+        return frame ? frame.plot : { x: 0, y: 0, w: width, h: height };
+      };
+
+      if (enter.k < 1 && parts.length) {
+        draw(canvas, show([...hidden, ...parts]), palette);
+        if (enter.k > 0) {
+          const image = picture('marks', key([...hidden, ...veil.parts]), marks([...hidden, ...veil.parts]), clear(palette));
+          const plot = all();
+          const ctx = canvas.getContext('2d');
+          if (enter.how === 'grow' && frame) {
+            const zero = !frame.y.log && frame.y.min <= 0 && frame.y.max >= 0 ? pixelAt(frame, null, 0).y : plot.y + plot.h;
+            over(ctx, image, width, plot, (c) => {
+              c.translate(0, zero);
+              c.scale(1, enter.k);
+              c.translate(0, -zero);
+            });
+          } else over(ctx, image, width, { ...plot, w: plot.w * enter.k });
+        }
+        tidy();
+        return;
+      }
+
+      const veiled = veil.parts.filter((part) => !hidden.includes(part));
+      const lit = light.k > 0 ? light.parts.filter((part) => parts.includes(part) && !veiled.includes(part)) : [];
+      // with a part lit, the axes alone: the rest of the chart goes over them faded, the lit part as it is
+      draw(canvas, show(lit.length ? [...hidden, ...parts] : [...hidden, ...veiled]), palette);
+      const plot = all();
+      const ctx = canvas.getContext('2d');
+      // a chart with no parts to tell apart: what has not entered yet is covered
+      if (enter.k < 1) {
+        ctx.fillStyle = palette.background;
+        ctx.fillRect(plot.x + plot.w * enter.k + 1, plot.y + 1, Math.max(0, plot.w * (1 - enter.k) - 2), plot.h - 2);
+      }
+      if (lit.length) {
+        const rest = [...hidden, ...veiled, ...lit];
+        over(ctx, picture('rest', key(rest), marks(rest), clear(palette)), width, plot, (c) => {
+          c.globalAlpha = 1 - DIM * light.k;
+        });
+        const others = [...hidden, ...veiled, ...parts.filter((part) => !lit.includes(part))];
+        over(ctx, picture('lit', key(others), marks(others), clear(palette)), width, plot);
+      }
+      if (veiled.length && veil.seen > 0) over(ctx, picture('whole', key(hidden), show(hidden), palette), width, { ...plot, w: plot.w * veil.seen });
+      if (old && fade < 1) {
+        ctx.save();
+        ctx.globalAlpha = 1 - fade;
+        ctx.drawImage(old, 0, 0, old.width / density(), old.height / density());
+        ctx.restore();
+      } else if (old) {
+        release(old);
+        old = null;
+      }
+      tidy();
+    },
+    keep(canvas) {
+      if (!canvas.width || !canvas.height) return;
+      if (!old) old = document.createElement('canvas');
+      old.width = canvas.width;
+      old.height = canvas.height;
+      old.getContext('2d').drawImage(canvas, 0, 0);
+    },
+    forget() {
+      used = new Set();
+      tidy();
+      if (old) release(old);
+      old = null;
+    },
+  };
+}
+
+return { createPainter };
+})();
+
 var kitGestures$ = (function () {
 'use strict';
 
@@ -338,15 +907,32 @@ var kitChart$ = (function () {
 //
 // Il controllore non sa che grafico sia: lo sanno le funzioni che riceve
 // (draw, frame, withView, height, hitTest, hitAt, pointerLabel), che ogni
-// libreria fornisce (Dependency Inversion). Le interazioni sono plugin
+// libreria fornisce, e la famiglia del grafico (kitFamilies.js), che ne
+// conosce le parti (Dependency Inversion). Le interazioni sono plugin
 // (kitPlugins.js): un'interazione nuova e' un plugin nuovo, il controllore
 // non cambia (Open/Closed). I gesti passano ai plugin in ordine, e il primo
 // che ne tiene uno lo segue fino alla fine.
+//
+// Il grafico si muove: entra in scena quando compare sullo schermo, scivola
+// dai dati vecchi ai nuovi, ingrandisce e torna indietro senza saltare. I
+// movimenti sono piste del tempo (kitTracks.js), le vie di mezzo le calcola
+// kitMorph.js, e a comporre ogni fotogramma e' kitPaint.js. Con "meno
+// movimento" nelle impostazioni del sistema tutto avviene subito.
 const { attachGestures } = kitGestures$;
-const { clampView, fullView, isZoomed, zoomView } = kitView$;
+const { FAMILIES } = kitFamilies$;
+const { compare, mixData, mixView, trimTicks } = kitMorph$;
+const { createPainter } = kitPaint$;
+const { aroundPrint, calm, clock, watchScreen } = kitScreen$;
+const { EASE, createTracks } = kitTracks$;
+const { clampView, fullView, isZoomed, pixelAt, zoomView } = kitView$;
 
 const requestFrame = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
 const cancelFrame = (id) => (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id));
+
+/** How long the movements last, in milliseconds. */
+const MOVES = Object.freeze({ enter: 850, data: 320, fade: 240, view: 260, light: 150, veil: 900 });
+/** A chart that takes longer than this to draw, in milliseconds, does not glide: it would stutter. */
+const HEAVY = 14;
 
 /**
  * Makes `canvas` an interactive chart. `deps`:
@@ -355,16 +941,22 @@ const cancelFrame = (id) => (typeof cancelAnimationFrame === 'function' ? cancel
  *   withView(draw, data, view) the same data in another view
  *   height(draw, data, width)  the height of the canvas at this width
  *   hitTest, hitAt, pointerLabel   the label under the pointer (as attachChartTooltip)
+ *   family                     the parts of the chart and where its curves are (kitFamilies.js)
  *   describe(hit, hidden)      its text, or null for none; link: the linked table, or null
  *   hidden                     the parts hidden by the legend
  *   plugins                    the interactions, in order of priority
  *   schedule(job)              where the first drawing goes (a queue of frames), optional
+ *   entrance                   false for a chart that must not enter the scene (it replaces another one)
+ *   content()                  what getData gives, for a canvas that draws itself; by default the data
  * Returns the controller: setData, setPalette, setHidden, setDescribe,
- * resize, getFrame, getView, setView, zoomBy, resetView, isZoomed, on,
- * requestOverlay, setCursor, destroy.
+ * setLight, setVeil, unveil, read, resize, getData, getFrame, getView,
+ * setView, zoomBy, resetView, isZoomed, isMoving, on, requestOverlay,
+ * setCursor, destroy.
  */
 function createChart(canvas, deps) {
-  const { draw, frame: frameOf, withView, height: heightOf, hitTest, hitAt, pointerLabel, schedule = null } = deps;
+  const { draw, frame: frameOf, withView, height: heightOf, hitTest, hitAt, pointerLabel, schedule = null, family = FAMILIES.whole, entrance = true } = deps;
+  const painter = createPainter(draw);
+  const tracks = createTracks();
   let data = deps.data;
   let palette = deps.palette;
   let hidden = deps.hidden || [];
@@ -372,7 +964,7 @@ function createChart(canvas, deps) {
   let link = deps.link || null;
   let width = -1;
   let view = null;
-  let viewed = data; // the data as drawn now: hidden parts and view applied
+  let viewed = data; // the data as they are now: hidden parts and view applied
   let frame = null; // where the plot lies now
   let full = null; // the whole extent of the data, without a view
   let frameRequest = 0;
@@ -381,9 +973,26 @@ function createChart(canvas, deps) {
   const listeners = {};
   const plugins = deps.plugins || [];
 
+  // the movements: where the data and the view come from, when the data last changed, how long a drawing takes
+  let from = data;
+  let viewFrom = null;
+  let changedAt = -Infinity;
+  let cost = 0;
+  let stamp = 0; // changes with everything the chart shows, not with the effects over it
+  let midway = false; // the last drawing was halfway between two others
+  // the parts lit by the legend under the pointer, or else by the guide, and how strongly
+  const lights = { legend: null, guide: null };
+  const light = { parts: [], from: 0, to: 0 };
+  // the parts that the reader has still to guess, and how much of them is there
+  let veil = { parts: [], from: 0, to: 0 };
+  // a chart off the screen waits, with its axes only, and enters when it comes into view
+  let onScreen = true;
+  let waiting = false;
+
   // the transparent canvas over the chart, for the marks of the interactions
   const overlay = document.createElement('canvas');
   overlay.setAttribute('aria-hidden', 'true');
+  overlay.className = 'kit-overlay';
   Object.assign(overlay.style, { position: 'absolute', pointerEvents: 'none', left: '0px', top: '0px' });
   canvas.after(overlay);
   // Chromium looks at what lies on top to decide whether a finger has to wait for the page: over the
@@ -395,10 +1004,23 @@ function createChart(canvas, deps) {
   overlay.addEventListener('touchmove', waitForPage, { passive: false });
 
   const emit = (name, payload) => (listeners[name] || []).forEach((fn) => fn(payload));
-  const shown = () => (hidden.length ? { ...data, hidden } : data);
+  const strength = () => light.from + (light.to - light.from) * tracks.at('light');
+  const seen = () => veil.from + (veil.to - veil.from) * tracks.at('veil');
+  // a part that is lit is there, also when the legend hides it
+  const hiddenNow = () => (light.to ? hidden.filter((part) => !light.parts.includes(part)) : hidden);
+  const unread = () => [...hiddenNow(), ...(seen() < 1 ? veil.parts : [])];
+  const shown = (what) => {
+    const off = hiddenNow();
+    return off.length ? { ...what, hidden: off } : what;
+  };
 
+  const density = () => (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+  // what the interactions draw: usually on the canvas above, for the print on the chart itself
+  const drawExtras = (ctx) => {
+    for (const plugin of plugins) if (plugin.overlay && (frame || plugin.frameless)) plugin.overlay(ctx, frame, palette);
+  };
   const drawOverlay = () => {
-    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const dpr = density();
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     Object.assign(overlay.style, { left: `${canvas.offsetLeft}px`, top: `${canvas.offsetTop}px`, width: `${w}px`, height: `${h}px` });
@@ -409,36 +1031,98 @@ function createChart(canvas, deps) {
     const ctx = overlay.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    if (!frame) return;
-    for (const plugin of plugins) if (plugin.overlay) plugin.overlay(ctx, frame, palette);
+    if (!waiting) drawExtras(ctx);
   };
 
   const render = () => {
     frameRequest = 0;
     if (destroyed || width <= 0) return;
-    const base = shown();
+    const now = clock();
+    tracks.tick(now);
+    const base = shown(data);
     const fullFrame = frameOf(draw, base, width);
     full = fullFrame ? fullView(fullFrame) : null;
     // a view that the new data no longer allows (other limits) is brought back inside them
     if (view && fullFrame) view = clampView(view, fullFrame, full);
     if (!fullFrame) view = null;
     viewed = view ? withView(draw, base, view) : base;
-    canvas.style.height = `${heightOf(draw, viewed, width)}px`;
-    draw(canvas, { ...viewed, width }, palette);
-    frame = frameOf(draw, viewed, width);
+    // what is drawn: the data and the view as they are, or on their way there
+    let picture = viewed;
+    const gliding = tracks.on('data');
+    if (gliding || tracks.on('view')) {
+      const mid = gliding ? shown(mixData(from, data, tracks.at('data'), family.geometry, family.logs(data))) : base;
+      const at = tracks.on('view') && fullFrame ? mixView(viewFrom, view, tracks.at('view'), full, fullFrame) : view;
+      picture = at ? withView(draw, mid, at) : mid;
+    }
+    if (midway || picture !== viewed) stamp += 1;
+    midway = picture !== viewed;
+    frame = frameOf(draw, picture, width);
+    if (gliding) picture = trimTicks(picture, frame);
+    canvas.style.height = `${heightOf(draw, picture, width)}px`;
+    const quiet = !tracks.busy() && !light.to;
+    painter.paint(canvas, {
+      data: picture,
+      bare: family.bare(picture),
+      width,
+      palette,
+      frame,
+      stamp,
+      parts: family.parts(picture),
+      hidden: picture.hidden || [],
+      enter: { k: waiting ? 0 : tracks.at('enter'), how: family.enter },
+      veil: { parts: veil.parts, seen: seen() },
+      light: { parts: light.parts, k: strength() },
+      fade: tracks.at('fade'),
+    });
+    if (quiet) cost = cost ? cost * 0.7 + (clock() - now) * 0.3 : clock() - now;
+    if (!tracks.on('veil') && veil.to === 1) veil = { parts: [], from: 0, to: 0 };
+    if (!tracks.on('light') && !light.to) light.parts = [];
+    if (!waiting && !tracks.on('enter')) canvas.classList.remove('is-entering');
     canvas.tabIndex = frame ? 0 : -1;
     drawOverlay();
     // the label under a still pointer follows the chart that changed under it
     if (detachLabel && detachLabel.refresh) detachLabel.refresh();
     emit('render', { frame, view });
+    if (tracks.busy()) request();
   };
 
-  /** Draws again at the next frame (several changes in the same frame draw once). */
-  const redraw = () => {
+  // another frame, for the movements; redraw() says that what the chart shows may have changed too
+  const request = () => {
     if (!frameRequest && !destroyed) frameRequest = requestFrame(render);
   };
+  /** Draws again at the next frame (several changes in the same frame draw once). */
+  const redraw = () => {
+    stamp += 1;
+    request();
+  };
 
-  // the label under the pointer, attached once: it always reads the data as drawn now
+  /** Whether a change may take its time: the chart is drawn and seen, light enough, and movement is welcome. */
+  const mayMove = () => firstDrawn && width > 0 && onScreen && !waiting && cost < HEAVY && !calm() && !document.hidden;
+  const move = (name, ms = MOVES[name], ease = EASE.smooth) => tracks.start(name, mayMove() ? ms : 0, ease);
+
+  // new data: the same things elsewhere glide there, other things fade in. Data that change many times in a
+  // row (a slider dragged, an animation) are followed at their own pace, without staying behind
+  const follow = (next) => {
+    const now = clock();
+    const since = now - changedAt;
+    changedAt = now;
+    const before = tracks.on('data') ? mixData(from, data, tracks.at('data'), family.geometry, family.logs(data)) : data;
+    data = next;
+    const how = mayMove() && before !== next ? compare(before, next, family.geometry) : 'same';
+    const row = since < MOVES.data;
+    if (how === 'glide') {
+      from = before;
+      move('data', row ? since : MOVES.data, row ? EASE.linear : EASE.smooth);
+    } else {
+      tracks.stop('data');
+      if (how === 'fade' && !row) {
+        painter.keep(canvas);
+        move('fade');
+      }
+    }
+  };
+
+  // the label under the pointer, attached once: it always reads the data as they are now
   let detachLabel = null;
   const attachLabel = () => {
     if (detachLabel || !describe) return;
@@ -447,7 +1131,8 @@ function createChart(canvas, deps) {
       (x, y, w) => {
         if (!describe) return null;
         const hit = hitTest(draw, viewed, w, x, y);
-        const text = hit && describe(hit, hidden);
+        const text = hit && describe(hit, unread());
+        emit('hit', text ? { hit, text } : null);
         return text ? { rect: hit.rect, text, row: link ? link.row(hit) : -1 } : null;
       },
       link && {
@@ -461,22 +1146,42 @@ function createChart(canvas, deps) {
   };
   attachLabel();
 
+  const relight = () => {
+    const next = lights.legend || lights.guide;
+    const on = next ? 1 : 0;
+    if (on === light.to && (!on || next.join(' ') === light.parts.join(' '))) return;
+    light.from = strength();
+    light.to = on;
+    if (on) light.parts = next;
+    move('light');
+    redraw();
+  };
+
   const api = {
     canvas,
     overlay,
+    family,
     get palette() {
       return palette;
     },
     setData(next) {
-      data = next;
+      follow(next);
+      emit('data', next);
       redraw();
     },
+    /** The data as given, without the view or the hidden parts. */
+    getData: () => (deps.content ? deps.content() : data),
     setPalette(next) {
       palette = next;
       redraw();
     },
     setHidden(parts) {
-      hidden = parts || [];
+      const next = parts || [];
+      if (next.join(' ') !== hidden.join(' ') && mayMove()) {
+        painter.keep(canvas);
+        move('fade');
+      }
+      hidden = next;
       redraw();
     },
     setDescribe(fn) {
@@ -486,13 +1191,51 @@ function createChart(canvas, deps) {
     setLink(next) {
       link = next;
     },
+    /** Lights some parts and dims the rest (null: everything as usual). `who` asks: the legend under the pointer comes before the guide. */
+    setLight(parts, who = 'legend') {
+      lights[who] = parts && parts.length ? parts : null;
+      relight();
+    },
+    /** Hides some parts that the reader has still to guess; `share` of the plot, from the left, shows them already. */
+    setVeil(parts, share = 0) {
+      if (!parts.length && !veil.parts.length) return;
+      if (mayMove()) {
+        painter.keep(canvas);
+        move('fade');
+      }
+      tracks.stop('veil');
+      veil = { parts, from: share, to: share };
+      redraw();
+    },
+    /** Shows the hidden parts, from left to right. */
+    unveil() {
+      if (!veil.parts.length) return;
+      veil = { ...veil, from: seen(), to: 1 };
+      move('veil');
+      redraw();
+    },
+    /** What the label says at a place of the chart, { x, y } on the axes or { index }: { hit, text }, or null. */
+    read(place) {
+      if (!place || width <= 0) return null;
+      let hit = null;
+      if (place.index !== undefined) {
+        const at = hitAt(draw, viewed, width, place.index);
+        hit = at && { data: viewed, ...at };
+      } else if (frame) {
+        const at = pixelAt(frame, place.x, place.y);
+        const inside = (v, lo, size) => Math.min(lo + size - 1, Math.max(lo + 1, v));
+        hit = hitTest(draw, viewed, width, at.x, inside(at.y, frame.plot.y, frame.plot.h));
+      }
+      return hit ? { hit, text: (describe && describe(hit, unread())) || null } : null;
+    },
     /** The width the canvas gets in the page (from a ResizeObserver): the first drawing goes through the queue, if any. */
     resize(next) {
       if (next <= 0 || next === width) return;
       width = next;
+      stamp += 1;
       if (!firstDrawn && schedule) {
         firstDrawn = true;
-        canvas.style.height = `${heightOf(draw, shown(), width)}px`;
+        canvas.style.height = `${heightOf(draw, shown(data), width)}px`;
         schedule(() => {
           if (!destroyed && canvas.isConnected) render();
         });
@@ -506,24 +1249,30 @@ function createChart(canvas, deps) {
     getFrame: () => frame,
     getFullView: () => full,
     getView: () => view,
-    setView(next) {
+    /** Another view; `glide` goes there without jumping. */
+    setView(next, { glide = false } = {}) {
       const before = JSON.stringify(view);
+      const start = tracks.on('view') ? mixView(viewFrom, view, tracks.at('view'), full, frame) : view;
       view = next && frame ? clampView(next, frame, full) : null;
-      if (JSON.stringify(view) !== before) {
-        emit('view', view);
-        redraw();
-      }
+      if (JSON.stringify(view) === before) return;
+      viewFrom = start;
+      if (glide && full && frame) move('view');
+      else tracks.stop('view');
+      emit('view', view);
+      redraw();
     },
     /** Zooms about the centre of the plot (k > 1 enlarges). */
     zoomBy(k) {
       if (!frame || !full) return;
-      api.setView(zoomView(view, frame, full, frame.plot.x + frame.plot.w / 2, frame.plot.y + frame.plot.h / 2, k));
+      api.setView(zoomView(view, frame, full, frame.plot.x + frame.plot.w / 2, frame.plot.y + frame.plot.h / 2, k), { glide: true });
     },
     resetView() {
-      api.setView(null);
+      api.setView(null, { glide: true });
     },
     isZoomed: () => isZoomed(view),
     canZoom: () => !!frame,
+    /** Whether the axes or the data are still on their way. */
+    isMoving: () => waiting || ['enter', 'data', 'view'].some((name) => tracks.on(name)),
     setCursor(cursor) {
       canvas.style.cursor = cursor || '';
     },
@@ -537,12 +1286,45 @@ function createChart(canvas, deps) {
     destroy() {
       destroyed = true;
       cancelFrame(frameRequest);
+      if (unwatch) unwatch();
+      unprint();
+      tracks.clear();
+      painter.forget();
       detachGestures();
       if (detachLabel) detachLabel();
       for (const plugin of plugins) if (plugin.uninstall) plugin.uninstall();
       overlay.remove();
     },
   };
+
+  const unwatch = watchScreen(canvas, (on) => {
+    onScreen = on;
+    if (!on || !waiting) return;
+    waiting = false;
+    tracks.start('enter', calm() ? 0 : MOVES.enter, EASE.out);
+    request();
+  });
+  if (unwatch) {
+    onScreen = false;
+    waiting = entrance && !calm();
+    canvas.classList.toggle('is-entering', waiting);
+  }
+
+  // on paper nothing enters the scene and nothing is on its way; and there is one canvas only, because the
+  // transparent one does not follow the width of the sheet, and Chromium prints it white (kitGuide.css hides it)
+  const unprint = aroundPrint(() => {
+    // a section that has never been near the screen has no measures yet: here they are asked for
+    if (width <= 0) width = Math.round(canvas.clientWidth);
+    if (width <= 0) return;
+    firstDrawn = true;
+    waiting = false;
+    tracks.clear();
+    cancelFrame(frameRequest);
+    render();
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(density(), 0, 0, density(), 0, 0);
+    drawExtras(ctx);
+  }, redraw);
 
   // the gestures go to the plugins in order: the first that takes a press follows it to the end
   let active = null;
@@ -604,9 +1386,13 @@ var kitPlugins$ = (function () {
 //   doubleClick(p), wheel(p, { deltaY, ctrl }), pinch({ x, y, scale, dx, dy }), key(event) -> true se usati
 //   overlay(ctx, frame, palette): i suoi segni sulla tela trasparente sopra il grafico
 // Un'interazione nuova e' un plugin nuovo: il controllore non cambia.
+const { calm, clock } = kitScreen$;
 const { boxView, inPlot, panView, pixelAt, valueAt, zoomView } = kitView$;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+/** The beats of a line that a guide asks to drag: how long one is, and how many. */
+const CALL_MS = 1000;
+const CALLS = 6;
 
 /**
  * Zoom and panning: ctrl (or cmd) + wheel and two fingers zoom about the
@@ -673,7 +1459,7 @@ function zoomPan({ drag = true, panKeys = 'arrows' } = {}) {
           const y1 = tall ? box.y1 : plot.y + plot.h;
           const next = boxView(chart.getView(), f, chart.getFullView(), x0, y0, x1, y1);
           const view = chart.getView();
-          chart.setView({ x: wide ? next && next.x : view && view.x, y: tall ? next && next.y : view && view.y });
+          chart.setView({ x: wide ? next && next.x : view && view.x, y: tall ? next && next.y : view && view.y }, { glide: true });
         }
       }
       mode = null;
@@ -752,11 +1538,22 @@ function zoomPan({ drag = true, panKeys = 'arrows' } = {}) {
  * min, max, step?, values? (the allowed ones), label? }], in the units of
  * the axes. onChange(id, value) receives the new value while dragging; the
  * line itself moves when the spec gives the new value back (setSpecs).
+ * call(id) makes the knob of a line beat, to say "take me" (null: no more);
+ * onTop() says whether the knob of a vertical line stands along the top edge.
  */
 function handles({ onChange, onEnd = null }) {
   let chart = null;
   let specs = [];
   let grabbed = null;
+  let called = null; // { id, since } while a guide points at a line
+  let calling = 0;
+  const beat = () => (called && !grabbed && !calm() ? ((clock() - called.since) % CALL_MS) / CALL_MS : 0);
+  const callAgain = () => {
+    calling = 0;
+    if (!called || !chart) return;
+    chart.requestOverlay();
+    if (!calm() && clock() - called.since < CALLS * CALL_MS) calling = requestAnimationFrame(callAgain);
+  };
   const where = (f, spec) => {
     const at = spec.axis === 'x' ? pixelAt(f, spec.value, null).x : pixelAt(f, null, spec.value).y;
     if (at === null || !Number.isFinite(at)) return null;
@@ -797,9 +1594,20 @@ function handles({ onChange, onEnd = null }) {
     install(c) {
       chart = c;
     },
+    uninstall() {
+      cancelAnimationFrame(calling);
+      called = null;
+    },
     setSpecs(next) {
       specs = next || [];
       if (chart) chart.requestOverlay();
+    },
+    onTop: () => specs.some((spec) => spec.axis === 'x'),
+    call(id) {
+      called = id === null || id === undefined ? null : { id, since: clock() };
+      cancelAnimationFrame(calling);
+      callAgain();
+      if (!called && chart) chart.requestOverlay();
     },
     hover(p) {
       const spec = near(p);
@@ -827,6 +1635,8 @@ function handles({ onChange, onEnd = null }) {
       if (grabbed && onEnd) onEnd(grabbed.id);
       grabbed = null;
       chart.setCursor('');
+      // the line is thin again as soon as it is let go
+      chart.requestOverlay();
     },
     overlay(ctx, f, pal) {
       for (const spec of specs) {
@@ -852,6 +1662,14 @@ function handles({ onChange, onEnd = null }) {
         const kx = spec.axis === 'x' ? at : f.plot.x + 9;
         let ky = at;
         if (spec.axis === 'x') ky = low ? f.plot.y + f.plot.h - 9 : f.plot.y + 9;
+        const k = called && called.id === spec.id ? beat() : 0;
+        if (k > 0) {
+          ctx.globalAlpha = 0.5 * (1 - k);
+          ctx.beginPath();
+          ctx.arc(kx, ky, 6 + 14 * k, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
         ctx.beginPath();
         ctx.arc(kx, ky, active ? 7 : 6, 0, 2 * Math.PI);
         ctx.fill();
@@ -875,6 +1693,482 @@ function handles({ onChange, onEnd = null }) {
 }
 
 return { zoomPan, handles };
+})();
+
+var kitMarks$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitMarks.js
+// I segni con cui una guida indica qualcosa sul grafico: che cosa c'e' su un
+// asse, un punto, una distanza, un pezzo dell'asse, una riga. Stanno sulla
+// tela trasparente sopra il grafico, nelle unita' degli assi, quindi
+// seguono lo zoom e i movimenti. Un segno nuovo e' una funzione in piu' in
+// SHAPES: { type, ...dove, text? }.
+const { calm, clock } = kitScreen$;
+const { pixelAt } = kitView$;
+
+const FONT = '600 12px system-ui, sans-serif';
+const BEAT_MS = 900;
+const BEATS = 3;
+/** The height of what may already be written along an edge of the plot, in pixels. */
+const BUSY = 15;
+
+const clamp = (v, lo, hi) => Math.min(Math.max(lo, hi), Math.max(lo, v));
+
+/** A short text on a pill, kept inside the plot; (x, y) is its middle. */
+function pill(ctx, pal, plot, text, x, y) {
+  if (!text) return;
+  ctx.font = FONT;
+  const w = ctx.measureText(text).width + 14;
+  const h = 20;
+  const left = clamp(x - w / 2, plot.x + 2, plot.x + plot.w - w - 2);
+  const top = clamp(y - h / 2, plot.y + 2, plot.y + plot.h - h - 2);
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(left, top, w, h, 10);
+  else ctx.rect(left, top, w, h);
+  ctx.fillStyle = pal.background;
+  ctx.fill();
+  ctx.strokeStyle = pal.highlight;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = pal.text;
+  ctx.textAlign = 'center';
+  ctx.fillText(text, left + w / 2, top + 14);
+}
+
+/** A line with an arrow head at its end, and at its start when both is true. */
+function arrow(ctx, x0, y0, x1, y1, both = false) {
+  const angle = Math.atan2(y1 - y0, x1 - x0);
+  const tip = (x, y, turn) => {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 8 * Math.cos(turn - 0.45), y - 8 * Math.sin(turn - 0.45));
+    ctx.lineTo(x - 8 * Math.cos(turn + 0.45), y - 8 * Math.sin(turn + 0.45));
+    ctx.closePath();
+    ctx.fill();
+  };
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+  tip(x1, y1, angle);
+  if (both) tip(x0, y0, angle + Math.PI);
+}
+
+const SHAPES = {
+  /** What an axis means: { axis: 'x' or 'y', text, busy }. busy: something is already written at that edge of the plot (the name of the axis, the knob of a line), and the arrow keeps clear of it. */
+  axis(ctx, f, pal, m) {
+    const { x, y, w, h } = f.plot;
+    const inside = m.busy ? BUSY : 0;
+    if (m.axis === 'x') {
+      const at = y + h - 9 - inside;
+      arrow(ctx, x + 22, at, x + w - 10, at);
+      pill(ctx, pal, f.plot, m.text, x + w * 0.56, at - 15);
+    } else {
+      arrow(ctx, x + 11, y + h - 20, x + 11, y + 10 + inside);
+      ctx.font = FONT;
+      pill(ctx, pal, f.plot, m.text, x + 26 + ctx.measureText(m.text || '').width / 2, y + 18 + inside);
+    }
+  },
+  /** A point: { x, y, text }. */
+  point(ctx, f, pal, m, beat) {
+    const at = pixelAt(f, m.x, m.y);
+    if (at.x === null) return;
+    ring(ctx, at.x, at.y, beat);
+    const above = at.y - 26 > f.plot.y;
+    pill(ctx, pal, f.plot, m.text, at.x, above ? at.y - 24 : at.y + 26);
+  },
+  /** The rectangle of something under the pointer, in pixels: { rect, text }. */
+  rect(ctx, f, pal, m, beat) {
+    const { x, y, width, height } = m.rect;
+    ctx.globalAlpha = 0.14 + 0.14 * (1 - beat);
+    ctx.fillRect(x - 2, y, Math.max(6, width) + 4, height);
+    ctx.globalAlpha = 1;
+    ctx.strokeRect(x - 2, y + 1, Math.max(6, width) + 4, height - 2);
+    if (f) pill(ctx, pal, f.plot, m.text, x + width / 2, y + 16);
+  },
+  /** A vertical line at x: { x, text }. */
+  here(ctx, f, pal, m) {
+    const at = pixelAt(f, m.x, null).x;
+    if (at === null) return;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(at, f.plot.y);
+    ctx.lineTo(at, f.plot.y + f.plot.h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    pill(ctx, pal, f.plot, m.text, at, f.plot.y + 16);
+  },
+  /** A horizontal line at y: { y, text }. */
+  level(ctx, f, pal, m) {
+    const at = pixelAt(f, null, m.y).y;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(f.plot.x, at);
+    ctx.lineTo(f.plot.x + f.plot.w, at);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    pill(ctx, pal, f.plot, m.text, f.plot.x + f.plot.w * 0.5, at - 14 > f.plot.y + 8 ? at - 14 : at + 14);
+  },
+  /** A stretch of the x axis: { x0, x1, text }. */
+  span(ctx, f, pal, m) {
+    const lo = f.plot.x;
+    const hi = f.plot.x + f.plot.w;
+    const a = clamp(pixelAt(f, m.x0, null).x ?? lo, lo, hi);
+    const b = clamp(pixelAt(f, m.x1, null).x ?? hi, lo, hi);
+    ctx.globalAlpha = 0.13;
+    ctx.fillRect(a, f.plot.y, b - a, f.plot.h);
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (const x of [a, b]) {
+      ctx.moveTo(x, f.plot.y);
+      ctx.lineTo(x, f.plot.y + f.plot.h);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    pill(ctx, pal, f.plot, m.text, (a + b) / 2, f.plot.y + 16);
+  },
+  /** A stretch of the y axis: { y0, y1, text }. */
+  strip(ctx, f, pal, m) {
+    const lo = f.plot.y;
+    const hi = f.plot.y + f.plot.h;
+    const a = clamp(pixelAt(f, null, m.y1).y, lo, hi);
+    const b = clamp(pixelAt(f, null, m.y0).y, lo, hi);
+    ctx.globalAlpha = 0.13;
+    ctx.fillRect(f.plot.x, a, f.plot.w, b - a);
+    ctx.globalAlpha = 1;
+    pill(ctx, pal, f.plot, m.text, f.plot.x + f.plot.w * 0.5, (a + b) / 2);
+  },
+  /** How far apart two heights are at x: { x, y0, y1, text }. */
+  gap(ctx, f, pal, m) {
+    const a = pixelAt(f, m.x, m.y0);
+    const b = pixelAt(f, m.x, m.y1);
+    if (a.x === null || !Number.isFinite(a.y) || !Number.isFinite(b.y)) return;
+    const top = clamp(Math.min(a.y, b.y), f.plot.y, f.plot.y + f.plot.h);
+    const bottom = clamp(Math.max(a.y, b.y), f.plot.y, f.plot.y + f.plot.h);
+    if (bottom - top > 22) arrow(ctx, a.x, bottom, a.x, top, true);
+    else {
+      ctx.beginPath();
+      ctx.moveTo(a.x, top);
+      ctx.lineTo(a.x, bottom);
+      ctx.stroke();
+    }
+    const right = a.x < f.plot.x + f.plot.w * 0.6;
+    ctx.font = FONT;
+    const half = ctx.measureText(m.text || '').width / 2 + 16;
+    pill(ctx, pal, f.plot, m.text, right ? a.x + half : a.x - half, (top + bottom) / 2);
+  },
+};
+
+/** A ring around a point, and a wider one that goes away at every beat. */
+function ring(ctx, x, y, beat) {
+  ctx.beginPath();
+  ctx.arc(x, y, 8, 0, 2 * Math.PI);
+  ctx.stroke();
+  if (beat <= 0 || beat >= 1) return;
+  ctx.globalAlpha = 1 - beat;
+  ctx.beginPath();
+  ctx.arc(x, y, 8 + 14 * beat, 0, 2 * Math.PI);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+/** The plugin of the marks: set(list) shows them, set([]) takes them away. They beat a few times when they arrive, then stay still. */
+function marks() {
+  let chart = null;
+  let list = [];
+  let request = 0;
+  let born = 0;
+  const beat = () => {
+    const t = (clock() - born) / BEAT_MS;
+    return t < BEATS ? t % 1 : 0;
+  };
+  const step = () => {
+    request = 0;
+    if (!chart) return;
+    chart.requestOverlay();
+    if (clock() - born < BEATS * BEAT_MS) request = requestAnimationFrame(step);
+  };
+  return {
+    name: 'marks',
+    // a rectangle can be drawn also on a chart without axes
+    frameless: true,
+    install(c) {
+      chart = c;
+    },
+    uninstall() {
+      cancelAnimationFrame(request);
+      chart = null;
+    },
+    set(next, { still = false } = {}) {
+      list = next || [];
+      if (!chart) return;
+      if (!still) born = calm() || !list.length ? -Infinity : clock();
+      cancelAnimationFrame(request);
+      request = 0;
+      step();
+    },
+    overlay(ctx, f, pal) {
+      for (const m of list) {
+        if (!f && m.type !== 'rect') continue;
+        ctx.save();
+        ctx.strokeStyle = pal.highlight;
+        ctx.fillStyle = pal.highlight;
+        ctx.lineWidth = 2;
+        SHAPES[m.type](ctx, f, pal, m, beat());
+        ctx.restore();
+      }
+    },
+  };
+}
+
+return { marks };
+})();
+
+var kitSketch$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitSketch.js
+// "Indovinate, poi scoprite": chi legge disegna sul grafico la curva che si
+// aspetta, con il mouse, con un dito o con le frecce, e poi la confronta con
+// quella vera. Qui ci sono la matita (un plugin del grafico) e il conto di
+// quanto il disegno e' lontano dalla curva, in frazioni dell'altezza del
+// grafico. Chi nasconde la curva e la scopre e' la guida (kitGuide.js).
+const { inPlot, toPixel, toValue, valueAt } = kitView$;
+
+/** The columns a drawn line is made of. */
+const COLUMNS = 48;
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const scaled = (axis, v) => (axis.log ? Math.log10(v) : v);
+
+/** The height of a line through the points [x, y] (x growing) at x, straight between two points on the axes of the chart; null outside them. */
+function heightAt(points, x, frame) {
+  if (!points.length || x < points[0][0] || x > points[points.length - 1][0]) return null;
+  let i = 1;
+  while (i < points.length && points[i][0] < x) i++;
+  if (i >= points.length) return points[points.length - 1][1];
+  const [x0, y0] = points[i - 1];
+  const [x1, y1] = points[i];
+  if (x1 === x0) return y1;
+  const t = (scaled(frame.x, x) - scaled(frame.x, x0)) / (scaled(frame.x, x1) - scaled(frame.x, x0));
+  if (frame.y.log && y0 > 0 && y1 > 0) return y0 * (y1 / y0) ** t;
+  return y0 + (y1 - y0) * t;
+}
+
+/** How far the drawn heights `ys` at the places `xs` are from the true line: the mean distance as a share of the height of the chart, from 0 to 1. */
+function gapOf(xs, ys, points, frame) {
+  const share = (v) => clamp(toPixel(frame.y, v, 0, 1), 0, 1);
+  let sum = 0;
+  let count = 0;
+  xs.forEach((x, i) => {
+    const truth = heightAt(points, x, frame);
+    if (ys[i] === null || truth === null) return;
+    sum += Math.abs(share(ys[i]) - share(truth));
+    count += 1;
+  });
+  return count ? sum / count : 1;
+}
+
+/** The heights with the empty columns filled: straight between two drawn ones, flat beyond the last. */
+function filled(ys) {
+  const known = ys.map((y, i) => [i, y]).filter(([, y]) => y !== null);
+  if (!known.length) return ys;
+  return ys.map((y, i) => {
+    if (y !== null) return y;
+    const before = known.filter(([k]) => k < i).pop();
+    const after = known.find(([k]) => k > i);
+    if (!before) return after[1];
+    if (!after) return before[1];
+    return before[1] + ((after[1] - before[1]) * (i - before[0])) / (after[0] - before[0]);
+  });
+}
+
+/**
+ * The pencil, a plugin of the chart. start({ points, given, hint,
+ * onChange }) asks for a line over the points [x, y] of the hidden one:
+ * `given`, from 0 to 1, is the share of it already on the chart, `hint` what
+ * is written where nothing is drawn yet. ready() says whether enough has been
+ * drawn; reveal() ends the drawing and gives the gap; clear() starts again;
+ * stop() takes everything away.
+ */
+function sketch() {
+  let chart = null;
+  let job = null;
+  let last = null;
+
+  const column = (f, px) => {
+    const at = toValue(f.x, clamp(px, f.plot.x, f.plot.x + f.plot.w), f.plot.x, f.plot.x + f.plot.w);
+    let best = job.first;
+    for (let i = job.first; i < COLUMNS; i++) if (Math.abs(scaled(f.x, job.xs[i]) - scaled(f.x, at)) < Math.abs(scaled(f.x, job.xs[best]) - scaled(f.x, at))) best = i;
+    return best;
+  };
+  const height = (f, py) => valueAt(f, f.plot.x, clamp(py, f.plot.y, f.plot.y + f.plot.h)).y;
+  const changed = () => {
+    chart.requestOverlay();
+    job.onChange();
+  };
+  // from the last column to this one, so that a fast pointer leaves no holes
+  const put = (p) => {
+    const f = chart.getFrame();
+    if (!f) return;
+    const i = column(f, p.x);
+    const py = clamp(p.y, f.plot.y, f.plot.y + f.plot.h);
+    const from = last || { i, py };
+    const n = Math.max(1, Math.abs(i - from.i));
+    for (let s = 0; s <= n; s++) job.ys[Math.round(from.i + ((i - from.i) * s) / n)] = height(f, from.py + ((py - from.py) * s) / n);
+    last = { i, py };
+    job.cursor = i;
+    changed();
+  };
+  const drawing = () => !!job && !job.done;
+
+  return {
+    name: 'sketch',
+    install(c) {
+      chart = c;
+    },
+    start({ points, given = 0, hint = '', onChange = () => {} }) {
+      const f = chart.getFrame();
+      if (!f || !f.x || !points || points.length < 2) return false;
+      const x0 = Math.max(f.x.min, points[0][0]);
+      const x1 = Math.min(f.x.max, points[points.length - 1][0]);
+      const at = (t) => toValue({ ...f.x, min: x0, max: x1 }, t, 0, 1);
+      const xs = Array.from({ length: COLUMNS }, (_, i) => at(i / (COLUMNS - 1)));
+      // the columns the curve already fills: never so many that nothing is left to draw
+      const first = Math.min(COLUMNS - 8, xs.filter((x) => toPixel(f.x, x, 0, 1) < given).length);
+      job = { points, xs, ys: new Array(COLUMNS).fill(null), first, cursor: first, hint, onChange, done: false };
+      last = null;
+      chart.requestOverlay();
+      return true;
+    },
+    ready: () => !!job && job.ys.filter((y) => y !== null).length >= (COLUMNS - job.first) * 0.5,
+    started: () => !!job && job.ys.some((y) => y !== null),
+    clear() {
+      if (!job) return;
+      job.ys.fill(null);
+      job.done = false;
+      job.cursor = job.first;
+      last = null;
+      changed();
+    },
+    reveal() {
+      const f = chart.getFrame();
+      if (!job || !f) return null;
+      job.ys = job.ys.map((y, i) => (i < job.first ? null : y));
+      const full = filled(job.ys.slice(job.first));
+      job.ys = [...new Array(job.first).fill(null), ...full];
+      job.done = true;
+      chart.requestOverlay();
+      return gapOf(job.xs, job.ys, job.points, f);
+    },
+    stop() {
+      job = null;
+      last = null;
+      if (chart) chart.requestOverlay();
+    },
+    hover(p) {
+      return drawing() && inPlot(chart.getFrame(), p.x, p.y) ? 'crosshair' : '';
+    },
+    pointerDown(p) {
+      if (!drawing() || !inPlot(chart.getFrame(), p.x, p.y, 10)) return false;
+      last = null;
+      put(p);
+      return true;
+    },
+    pointerMove: (p) => put(p),
+    pointerUp() {
+      last = null;
+    },
+    // while a line is drawn the chart keeps still: its axes are the paper
+    wheel: (p, w) => drawing() && w.ctrl,
+    pinch: () => drawing(),
+    doubleClick: () => drawing(),
+    key(e) {
+      if (!drawing() || e.ctrlKey || e.metaKey || e.altKey) return false;
+      const f = chart.getFrame();
+      const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      const lift = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (!f || (!move && !lift)) return false;
+      const pixel = (v) => toPixel(f.y, v, f.plot.y + f.plot.h, f.plot.y);
+      const middle = f.plot.y + f.plot.h / 2;
+      const now = job.ys[job.cursor];
+      if (move) {
+        // the line goes on at the same height, which up and down then change
+        const next = clamp(job.cursor + move, job.first, COLUMNS - 1);
+        if (now === null) job.ys[job.cursor] = height(f, middle);
+        if (job.ys[next] === null) job.ys[next] = job.ys[job.cursor];
+        job.cursor = next;
+      } else job.ys[job.cursor] = height(f, (now === null ? middle : pixel(now)) + lift * f.plot.h * 0.04);
+      changed();
+      return true;
+    },
+    overlay(ctx, f, pal) {
+      if (!job || !f || !f.x) return;
+      const px = (x) => toPixel(f.x, x, f.plot.x, f.plot.x + f.plot.w);
+      const py = (y) => clamp(toPixel(f.y, y, f.plot.y + f.plot.h, f.plot.y), f.plot.y, f.plot.y + f.plot.h);
+      const line = job.xs.map((x, i) => (job.ys[i] === null ? null : [px(x), py(job.ys[i])]));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(f.plot.x, f.plot.y, f.plot.w, f.plot.h);
+      ctx.clip();
+      if (job.done) {
+        // the space between the two lines: what the guess missed
+        const pairs = job.xs.map((x, i) => [line[i], heightAt(job.points, x, f)]).filter(([p, y]) => p && y !== null);
+        ctx.globalAlpha = 0.16;
+        ctx.fillStyle = pal.highlight;
+        ctx.beginPath();
+        pairs.forEach(([p], k) => (k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+        for (let k = pairs.length - 1; k >= 0; k--) ctx.lineTo(pairs[k][0][0], py(pairs[k][1]));
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      } else {
+        // the paper: where the drawing begins, and what to do there
+        const x = px(job.xs[job.first]);
+        ctx.globalAlpha = 0.06;
+        ctx.fillStyle = pal.highlight;
+        ctx.fillRect(x, f.plot.y, f.plot.x + f.plot.w - x, f.plot.h);
+        ctx.globalAlpha = 1;
+        if (!line.some(Boolean) && job.hint) {
+          ctx.font = '600 13px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = pal.highlight;
+          // a border in the colour of the background: the words are read over the other lines too
+          ctx.strokeStyle = pal.background;
+          ctx.lineWidth = 5;
+          ctx.lineJoin = 'round';
+          const at = [(x + f.plot.x + f.plot.w) / 2, f.plot.y + f.plot.h * 0.45];
+          ctx.strokeText(job.hint, ...at);
+          ctx.fillText(job.hint, ...at);
+        }
+      }
+      ctx.strokeStyle = pal.highlight;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash(job.done ? [1, 6] : []);
+      ctx.beginPath();
+      line.forEach((p, i) => p && (i && line[i - 1] ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const at = drawing() && line[job.cursor];
+      if (at) {
+        ctx.beginPath();
+        ctx.arc(at[0], at[1], 6, 0, 2 * Math.PI);
+        ctx.fillStyle = pal.highlight;
+        ctx.fill();
+        ctx.strokeStyle = pal.background;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+  };
+}
+
+return { COLUMNS, heightAt, gapOf, filled, sketch };
 })();
 
 var kitPlayer$ = (function () {
@@ -1147,7 +2441,12 @@ var kitLabels$ = (function () {
 
 // src/pages/statistics/chartkit/kitLabels.js
 // I testi dei comandi dei grafici interattivi, uguali in ogni homework: lo
-// zoom, il suggerimento, il lettore delle animazioni.
+// zoom, il suggerimento, il lettore delle animazioni, la guida (quello che
+// dice in ogni grafico; le parole di un grafico solo sono in hwN/guides.js).
+
+/** What a drawing so far from the true curve deserves: the first row whose limit is above the gap. */
+const verdict = (rows, gap) => rows.find(([limit]) => gap < limit)[1];
+const percent = (gap) => Math.max(1, Math.round(100 * gap));
 
 const KIT_LABELS = Object.freeze({
   it: Object.freeze({
@@ -1165,6 +2464,35 @@ const KIT_LABELS = Object.freeze({
     speed: 'Velocità',
     position: (t, n) => `Passo ${t} di ${n}`,
     pending: 'Simulazione in corso...',
+    guide: Object.freeze({
+      region: 'Guida al grafico',
+      close: 'Chiudi la guida',
+      step: (i, n) => `${i} di ${n}`,
+      back: 'Indietro',
+      next: 'Avanti',
+      end: 'Fine',
+      show: 'Mostra',
+      play: 'Avvia',
+      pause: 'Pausa',
+      replay: 'Ancora',
+      find: Object.freeze({
+        max: 'Trovate il punto più alto: passateci sopra, o toccatelo.',
+        min: 'Trovate il punto più basso: passateci sopra, o toccatelo.',
+        first: 'Trovate il primo punto a sinistra: passateci sopra, o toccatelo.',
+        last: 'Trovate l\'ultimo punto a destra: passateci sopra, o toccatelo.',
+        place: 'Trovate questo punto sul grafico: passateci sopra, o toccatelo.',
+      }),
+      read: (text) => `Il grafico dice: "${text}".`,
+      right: 'Esatto.',
+      wrong: 'Non proprio.',
+      pencil: 'Disegnate sul grafico, con il mouse o con un dito. Dalla tastiera, le frecce muovono la matita.',
+      here: 'disegnate qui',
+      reveal: 'Scopri la curva vera',
+      give: 'Mostrala e basta',
+      again: 'Ridisegna',
+      gap: (gap) =>
+        `In media il vostro disegno dista dalla curva vera il ${percent(gap)}% dell'altezza del grafico: ${verdict([[0.05, 'quasi identico.'], [0.12, 'ci siete andati molto vicino.'], [0.25, 'l\'idea è quella, la misura no.'], [2, 'la curva vera fa tutt\'altro, ed è proprio quello che il grafico vuole mostrare.']], gap)}`,
+    }),
   }),
   en: Object.freeze({
     tools: 'Chart zoom',
@@ -1181,6 +2509,35 @@ const KIT_LABELS = Object.freeze({
     speed: 'Speed',
     position: (t, n) => `Step ${t} of ${n}`,
     pending: 'Simulating...',
+    guide: Object.freeze({
+      region: 'Guide to the chart',
+      close: 'Close the guide',
+      step: (i, n) => `${i} of ${n}`,
+      back: 'Back',
+      next: 'Next',
+      end: 'Done',
+      show: 'Show me',
+      play: 'Play',
+      pause: 'Pause',
+      replay: 'Again',
+      find: Object.freeze({
+        max: 'Find the highest point: move over it, or tap it.',
+        min: 'Find the lowest point: move over it, or tap it.',
+        first: 'Find the first point on the left: move over it, or tap it.',
+        last: 'Find the last point on the right: move over it, or tap it.',
+        place: 'Find this point on the chart: move over it, or tap it.',
+      }),
+      read: (text) => `The chart says: "${text}".`,
+      right: 'Right.',
+      wrong: 'Not quite.',
+      pencil: 'Draw on the chart, with the mouse or with a finger. From the keyboard, the arrows move the pencil.',
+      here: 'draw here',
+      reveal: 'Reveal the true curve',
+      give: 'Just show it',
+      again: 'Draw again',
+      gap: (gap) =>
+        `On average your drawing is ${percent(gap)}% of the height of the chart away from the true curve: ${verdict([[0.05, 'almost the same.'], [0.12, 'very close.'], [0.25, 'the right idea, the wrong size.'], [2, 'the true curve does something else, and that is exactly what the chart wants to show.']], gap)}`,
+    }),
   }),
 });
 
@@ -1188,6 +2545,714 @@ const KIT_LABELS = Object.freeze({
 const kitLabels = (lang) => KIT_LABELS[lang] || KIT_LABELS.en;
 
 return { KIT_LABELS, kitLabels };
+})();
+
+var kitSteps$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitSteps.js
+// Le parole con cui si scrive la guida di un grafico (hwN/guides.js): una
+// domanda di tutti i giorni e pochi passi. Una guida e' un dato, non codice:
+// chi la scrive dice che cosa far vedere, e kitGuide.js sa come.
+//
+//   guide(domanda, look(...), light(...), find(...), so(...))
+//
+// Ogni testo e' [italiano, inglese], oppure una funzione (c) => [italiano,
+// inglese] quando contiene numeri: c e' { data, params, F, lang }, i dati del
+// grafico com'e' adesso, i parametri dei comandi della sezione, e le
+// funzioni che scrivono i numeri. I numeri quindi non si scrivono mai a mano,
+// e seguono i comandi. Vale anche per le parti da accendere e per i segni.
+
+/** A guide: the question the chart answers, and the steps. */
+const guide = (ask, ...steps) => Object.freeze({ ask, steps: Object.freeze(steps.flat().filter(Boolean)) });
+
+// ---- i segni sul grafico (kitMarks.js)
+
+/** What an axis means, written along it. */
+const axis = (name, text) => ({ type: 'axis', axis: name, text });
+/** A ring around the point (x, y). */
+const point = (x, y, text = null) => ({ type: 'point', x, y, text });
+/** A vertical line at x. */
+const here = (x, text = null) => ({ type: 'here', x, text });
+/** A horizontal line at y. */
+const level = (y, text = null) => ({ type: 'level', y, text });
+/** A stretch of the x axis. */
+const span = (x0, x1, text = null) => ({ type: 'span', x0, x1, text });
+/** A stretch of the y axis. */
+const strip = (y0, y1, text = null) => ({ type: 'strip', y0, y1, text });
+/** How far apart two heights are, at x. */
+const gap = (x, y0, y1, text = null) => ({ type: 'gap', x, y0, y1, text });
+
+// ---- i passi (kitGuide.js, KINDS)
+
+/** Words, with marks on the chart if any. */
+const tell = (text, more = {}) => ({ kind: 'say', text, ...more });
+
+/** What the chart shows: the two axes in everyday words, written on the chart too. */
+const look = (text, { x = null, y = null, ...more } = {}) => tell(text, { marks: [x && axis('x', x), y && axis('y', y)].filter(Boolean), ...more });
+
+/** One part of the chart lit, the others dimmed, and what it is. */
+const light = (parts, text, more = {}) => tell(text, { light: parts, ...more });
+
+/** The answer to the question. */
+const so = (text, more = {}) => tell(text, { so: true, ...more });
+
+/**
+ * A place to find on the chart with the pointer or with a finger: 'max',
+ * 'min', 'first', 'last' of a part (its family knows where), or a function
+ * (c) => { x, y } or { index }. Once found, the label under the pointer goes in
+ * the card, followed by `after`.
+ */
+const find = (goal, { part = null, text = null, after = null, ...more } = {}) => ({ kind: 'find', goal, part, text, after, ...more });
+
+/** A question with a few answers, [text, whether it is right, why]; `hide`, the parts of the chart that would give it away. */
+const pick = (text, answers, { hide = null, after = null, ...more } = {}) => ({ kind: 'pick', text, answers, hide, after, ...more });
+
+/** A curve to draw before seeing it: `part` is hidden until then, `given` is the share of it that is there from the start. */
+const sketch = (part, text, { given = 0, after = null, ...more } = {}) => ({ kind: 'sketch', part, text, given, after, ...more });
+
+/**
+ * Something to change: the control `key` of the section, which the card shows
+ * too; `handle` is the line of the chart that does the same when dragged, and
+ * beats meanwhile. Both may be functions of c. The step is done when
+ * until(params, c) is true. Without a key the reader moves something on the
+ * chart itself or presses a button of the page.
+ */
+const move = (key, until, text, { handle = null, after = null, ...more } = {}) => ({ kind: 'move', key, until, text, handle, after, ...more });
+
+/** The animation of the chart, to start and watch to its end. */
+const watch = (text, { after = null, ...more } = {}) => ({ kind: 'watch', text, after, ...more });
+
+/** A text of a guide in the language of the page; null stays null. F.finish, if the homework has one, gives the words their last touch. */
+function inWords(text, c) {
+  const said = typeof text === 'function' ? text(c) : text;
+  if (said === null || said === undefined) return null;
+  const words = Array.isArray(said) ? said[c.lang === 'it' ? 0 : 1] : String(said);
+  return c.F && c.F.finish ? c.F.finish(words) : words;
+}
+
+return { guide, axis, point, here, level, span, strip, gap, tell, look, light, so, find, pick, sketch, move, watch, inWords };
+})();
+
+var kitCard$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitCard.js
+// La scheda di una guida: sotto il grafico il pulsante con la domanda, e
+// sotto il pulsante, solo quando lo si preme, le parole del passo, i suoi
+// comandi e le frecce. E' DOM puro, la stessa nella pagina React e nel
+// programma scaricabile, e non decide niente: mostra quello che kitGuide.js
+// le dice (update) e riferisce che cosa si e' premuto (act).
+const { el } = kitEl$;
+const { applyControl, sliderIndex } = kitSpec$;
+
+let uid = 0;
+
+const say = (node, text) => {
+  const next = text || '';
+  if (node.textContent !== next) node.textContent = next;
+  node.hidden = !next;
+};
+
+/** One control of the section (kitSpec) inside the card: it moves the parameters of the section, like the one above the charts. */
+function controlNode({ spec, read, change }) {
+  const turn = (value) => change(applyControl(spec, read(), value));
+  if (spec.kind === 'slider') {
+    const id = `kit-c${(uid += 1)}`;
+    const label = el('label', { for: id });
+    const input = el('input', { id, type: 'range', min: 0, max: spec.values.length - 1, step: 1, oninput: (e) => turn(Number(e.target.value)) });
+    const node = el('div', { class: 'kit-move' }, label, input);
+    node.update = (next) => {
+      const index = sliderIndex(next.spec, next.read());
+      const text = next.spec.label(next.spec.values[index]);
+      say(label, text);
+      if (Number(input.value) !== index) input.value = String(index);
+      input.setAttribute('aria-valuetext', text);
+    };
+    return node;
+  }
+  if (spec.kind === 'choice') {
+    const buttons = spec.options.map(([value, name]) => el('button', { type: 'button', class: 'kit-answer', text: name, onclick: () => turn(value) }));
+    const node = el('div', { class: 'kit-answers', role: 'group', 'aria-label': spec.label }, buttons);
+    node.update = (next) => buttons.forEach((b, i) => {
+      b.setAttribute('aria-pressed', String(next.read()[spec.key] === next.spec.options[i][0]));
+      say(b, next.spec.options[i][1]);
+    });
+    return node;
+  }
+  const node = el('div', { class: 'kit-answers' }, el('button', { type: 'button', class: 'kit-answer', text: spec.label, onclick: () => turn() }));
+  node.update = () => {};
+  return node;
+}
+
+/**
+ * The card inside `host`. act(action, value) receives what the reader does:
+ * 'toggle', 'close', 'back', 'next', 'answer' (its place), or the id of one
+ * of the actions of the step. update(view) shows a view:
+ *   question, finished, open, labels (kitLabels(lang).guide)
+ *   index, count, last       where the guide is
+ *   text, so, note, after    the words: the step, whether it is the answer to the question, how to do it, what came of it
+ *   answers [{ label, state: 'right', 'wrong' or null }], locked
+ *   control { spec, read, change }, actions [{ id, label, main, off }]
+ *   waiting                  the step asks for something that has not been done yet
+ */
+function createCard(host, act) {
+  const id = `kit-guide-${(uid += 1)}`;
+  const closing = (e) => e.key === 'Escape' && act('close');
+  const question = el('span', { class: 'kit-ask-text' });
+  const ask = el('button', { type: 'button', class: 'kit-ask', 'aria-expanded': 'false', onclick: () => act('toggle'), onkeydown: closing }, el('span', { class: 'kit-ask-mark', 'aria-hidden': 'true' }), question);
+  host.append(ask);
+  let panel = null;
+
+  const build = () => {
+    const dots = el('span', { class: 'kit-dots', 'aria-hidden': 'true' });
+    const where = el('span', { class: 'kit-where' });
+    const close = el('button', { type: 'button', class: 'kit-close', text: '×', onclick: () => act('close') });
+    const text = el('p', { class: 'kit-words' });
+    const note = el('p', { class: 'kit-note' });
+    const after = el('p', { class: 'kit-after' });
+    const middle = el('div', { class: 'kit-task' });
+    const actions = el('div', { class: 'kit-do' });
+    const back = el('button', { type: 'button', class: 'kit-step-button', onclick: () => act('back') });
+    const next = el('button', { type: 'button', class: 'kit-step-button kit-next', onclick: () => act('next') });
+    const node = el(
+      'div',
+      { id, class: 'kit-card', role: 'region', onkeydown: closing },
+      el('div', { class: 'kit-card-top' }, dots, where, close),
+      el('div', { 'aria-live': 'polite' }, text),
+      middle,
+      note,
+      actions,
+      el('div', { 'aria-live': 'polite' }, after),
+      el('div', { class: 'kit-steps' }, back, next),
+    );
+    host.append(node);
+    return { node, dots, where, close, text, note, after, middle, actions, back, next, index: -1, control: null, answers: [], buttons: new Map(), width: 0, tall: 0 };
+  };
+
+  // the part of the card that belongs to one step: made when the step arrives, then kept up to date where it is
+  const task = (p, view) => {
+    if (p.index !== view.index) {
+      p.index = view.index;
+      p.control = view.control ? controlNode(view.control) : null;
+      p.answers = view.answers.map((a, i) => el('button', { type: 'button', class: 'kit-answer', onclick: () => act('answer', i) }));
+      p.middle.replaceChildren(...[p.control, p.answers.length ? el('div', { class: 'kit-answers' }, p.answers) : null].filter(Boolean));
+      p.buttons = new Map();
+      p.actions.replaceChildren();
+    }
+    if (p.control && view.control) p.control.update(view.control);
+    p.answers.forEach((b, i) => {
+      const a = view.answers[i];
+      say(b, a.label);
+      b.disabled = view.locked;
+      b.classList.toggle('is-right', a.state === 'right');
+      b.classList.toggle('is-wrong', a.state === 'wrong');
+    });
+    const wanted = new Set(view.actions.map((a) => a.id));
+    for (const [key, b] of [...p.buttons]) {
+      if (wanted.has(key)) continue;
+      b.remove();
+      p.buttons.delete(key);
+    }
+    for (const a of view.actions) {
+      let b = p.buttons.get(a.id);
+      if (!b) {
+        b = el('button', { type: 'button', class: a.main ? 'kit-step-button kit-main' : 'kit-step-button', onclick: () => act(a.id) });
+        p.buttons.set(a.id, b);
+        p.actions.append(b);
+      }
+      say(b, a.label);
+      b.disabled = !!a.off;
+    }
+    p.middle.hidden = !p.middle.childNodes.length;
+    p.actions.hidden = !view.actions.length;
+  };
+
+  // an open card never gets shorter: the arrows stay where the reader pressed them, and what lies under the
+  // card does not slide under the pointer. Another width, another height
+  const keepTall = (p) => {
+    if (p.node.offsetWidth !== p.width) {
+      p.width = p.node.offsetWidth;
+      p.tall = 0;
+      p.node.style.minHeight = '';
+    }
+    p.tall = Math.max(p.tall, p.node.offsetHeight);
+    p.node.style.minHeight = `${p.tall}px`;
+  };
+
+  return {
+    update(view) {
+      say(question, view.question);
+      ask.classList.toggle('is-read', !!view.finished);
+      ask.setAttribute('aria-expanded', String(view.open));
+      if (!view.open) {
+        ask.removeAttribute('aria-controls');
+        if (panel) panel.node.remove();
+        panel = null;
+        return;
+      }
+      if (!panel) panel = build();
+      const p = panel;
+      const L = view.labels;
+      ask.setAttribute('aria-controls', id);
+      p.node.setAttribute('aria-label', L.region);
+      p.close.setAttribute('aria-label', L.close);
+      p.close.title = L.close;
+      say(p.where, L.step(view.index + 1, view.count));
+      if (p.dots.childNodes.length !== view.count) p.dots.replaceChildren(...Array.from({ length: view.count }, () => el('i')));
+      p.dots.childNodes.forEach((dot, i) => {
+        dot.className = i <= view.index ? 'is-on' : '';
+      });
+      say(p.text, view.text);
+      p.text.classList.toggle('is-so', !!view.so);
+      say(p.after, view.after);
+      say(p.note, view.note);
+      task(p, view);
+      say(p.back, L.back);
+      p.back.disabled = view.index === 0;
+      say(p.next, view.last ? L.end : L.next);
+      p.next.classList.toggle('kit-main', !view.waiting);
+      keepTall(p);
+    },
+    /** The keyboard goes back to the question. */
+    focus: () => ask.focus(),
+    destroy() {
+      ask.remove();
+      if (panel) panel.node.remove();
+      panel = null;
+    },
+  };
+}
+
+return { createCard };
+})();
+
+var kitGuide$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitGuide.js
+// La guida di un grafico, per chi non conosce la statistica: la domanda a cui
+// il grafico risponde e pochi passi con parole di tutti i giorni, che
+// accendono una parte alla volta e chiedono di toccare, spostare, scegliere,
+// disegnare. Che cosa dicono i passi e' scritto nelle guide dell'homework
+// (kitSteps.js); qui c'e' come si fa, un tipo di passo alla volta (KINDS): un
+// tipo nuovo e' una voce in piu' nella tabella. Le parole vanno nella scheda
+// (kitCard.js), il resto lo fa il grafico (kitChart.js) con i suoi plugin.
+const { createCard } = kitCard$;
+const { kitLabels } = kitLabels$;
+const { inWords } = kitSteps$;
+const { pixelAt } = kitView$;
+
+const listOf = (v) => (v === null || v === undefined ? [] : Array.isArray(v) ? v : [v]);
+const given = (v, c) => (typeof v === 'function' ? v(c) : v);
+
+/** How often a step that waits for something looks whether it has happened. */
+const LOOK_MS = 150;
+
+/** How close, in pixels, the pointer must come to the place to find. */
+const NEAR = 10;
+
+/** The controls of the page that change the parameter `key` (or any, without a key): the nearest before the chart, as an object { list, params, onChange } that their adapter puts on the node. */
+function controlsNear(host, key) {
+  const boxes = [...document.querySelectorAll('.kit-controls')].filter((box) => box.kitControls && (!key || box.kitControls.list.some((control) => control.key === key)));
+  const before = boxes.filter((box) => box.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const box = before.length ? before[before.length - 1] : boxes[0];
+  return box ? box.kitControls : null;
+}
+
+const specOf = (near, key) => near && near.list.find((control) => control.key === key);
+
+// the place a `find` step asks for: from its function, or from the family of the chart
+const placeOf = (step, stage) => (typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
+
+// whether the thing under the pointer is the one to find
+function reached(hit, place, chart) {
+  if (!place) return false;
+  // many bars in one column of pixels: the pointer is on all of them
+  if (place.index !== undefined) return hit.index === undefined ? place.index >= hit.from && place.index < hit.to : hit.index === place.index;
+  const f = chart.getFrame();
+  if (!f || !hit.rect) return false;
+  const at = pixelAt(f, place.x, place.y);
+  const { x, y, width, height } = hit.rect;
+  return at.x >= x - NEAR && at.x <= x + width + NEAR && at.y >= y - NEAR && at.y <= y + height + NEAR;
+}
+
+/**
+ * The kinds of steps. A kind has only the methods it needs; `m` is what the
+ * step remembers while the guide is open (m.done: the reader did it), `stage`
+ * the chart and its tools:
+ *   task                     the step asks for something
+ *   enter(step, m, stage)    prepares the chart; may return the function that puts it back
+ *   check(step, m, stage)    whether the thing asked for has happened, looked at every now and then
+ *   view(step, m, stage)     what the card shows besides the words: { text, note, after, answers, control, actions }
+ *   act(id, value, step, m, stage)   the reader pressed something
+ */
+const KINDS = {
+  say: {},
+
+  find: {
+    task: true,
+    enter(step, m, stage) {
+      return stage.chart.on('hit', (said) => {
+        if (m.done || !said || !reached(said.hit, placeOf(step, stage), stage.chart)) return;
+        m.said = said.text;
+        stage.done();
+      });
+    },
+    view: (step, m, { labels }) => ({
+      text: labels.find[typeof step.goal === 'string' ? step.goal : 'place'],
+      after: m.said ? labels.read(m.said) : null,
+      actions: m.done ? [] : [{ id: 'show', label: labels.show }],
+    }),
+    act(id, value, step, m, stage) {
+      const place = placeOf(step, stage);
+      const said = place && stage.chart.read(place);
+      m.said = said && said.text;
+      stage.done();
+    },
+    marks(step, m, stage) {
+      const place = m.done && placeOf(step, stage);
+      if (!place) return [];
+      if (place.index === undefined) return [{ type: 'point', x: place.x, y: place.y }];
+      const said = stage.chart.read(place);
+      return said ? [{ type: 'rect', rect: said.hit.rect }] : [];
+    },
+  },
+
+  pick: {
+    task: true,
+    enter(step, m, { chart }) {
+      const hide = listOf(step.hide);
+      if (!hide.length || m.done) return null;
+      chart.setVeil(hide);
+      return () => chart.setVeil([]);
+    },
+    view(step, m, { labels, say, context }) {
+      const right = (answer) => !!given(answer[1], context());
+      const chosen = m.done ? step.answers[m.answer] : null;
+      return {
+        locked: !!m.done,
+        answers: step.answers.map((answer, i) => ({ label: say(answer[0]), state: m.done && right(answer) ? 'right' : m.done && m.answer === i ? 'wrong' : null })),
+        after: chosen && [right(chosen) ? labels.right : labels.wrong, say(chosen[2])].filter(Boolean).join(' '),
+      };
+    },
+    act(id, value, step, m, stage) {
+      if (m.done || id !== 'answer') return;
+      m.answer = value;
+      stage.chart.unveil();
+      stage.done();
+    },
+  },
+
+  sketch: {
+    task: true,
+    enter(step, m, stage) {
+      if (m.done) return null;
+      const { chart, pencil, labels } = stage;
+      const hide = [...new Set([...listOf(step.part), ...listOf(step.hide)])];
+      chart.resetView();
+      chart.setVeil(hide, step.given);
+      // the pencil needs to know where the axes are, so it starts with the first drawing of the chart as it is now
+      const start = () => pencil.start({ points: chart.family.trace(chart.getData(), listOf(step.part)[0]), given: step.given, hint: labels.here, onChange: stage.refresh });
+      let off = chart.on('render', () => {
+        if (chart.isMoving() || !start()) return;
+        off();
+        off = null;
+      });
+      chart.redraw();
+      // other data, another curve to guess
+      const again = chart.on('data', () => {
+        if (!m.done) start();
+        stage.refresh();
+      });
+      return () => {
+        if (off) off();
+        again();
+        pencil.stop();
+        chart.setVeil([]);
+      };
+    },
+    view: (step, m, { pencil, labels }) => ({
+      note: m.done ? null : labels.pencil,
+      after: m.done && m.gap !== null ? labels.gap(m.gap) : null,
+      actions: m.done ? [{ id: 'again', label: labels.again }] : [{ id: 'reveal', label: labels.reveal, main: true, off: !pencil.ready() }, { id: 'give', label: labels.give }],
+    }),
+    act(id, value, step, m, stage) {
+      const { chart, pencil } = stage;
+      if (id === 'again') {
+        m.done = false;
+        stage.restart();
+        return;
+      }
+      m.gap = id === 'reveal' ? pencil.reveal() : null;
+      if (id === 'give') pencil.stop();
+      chart.unveil();
+      stage.done();
+    },
+  },
+
+  move: {
+    task: true,
+    enter(step, m, { handles, context }) {
+      const handle = given(step.handle, context());
+      if (!handles || !handle) return null;
+      handles.call(handle);
+      return () => handles.call(null);
+    },
+    check(step, m, { controls, context }) {
+      const near = controls(given(step.key, context()));
+      return !!step.until(near ? near.params : {}, context());
+    },
+    view(step, m, { controls, context }) {
+      const key = given(step.key, context());
+      const spec = key && specOf(controls(key), key);
+      // the control is looked up again at every use: the page may have made it anew
+      return { control: spec ? { spec, read: () => controls(key).params, change: (next) => controls(key).onChange(next) } : null };
+    },
+  },
+
+  watch: {
+    task: true,
+    check: (step, m, { player }) => !!m.started && !!player && !player.state().playing && player.state().t >= player.state().frames - 1,
+    view: (step, m, { player, labels }) => ({ actions: player ? [{ id: 'play', label: player.state().playing ? labels.pause : m.done ? labels.replay : labels.play, main: !m.done }] : [] }),
+    act(id, value, step, m, { player, refresh }) {
+      m.started = true;
+      player.toggle();
+      refresh();
+    },
+  },
+};
+
+/**
+ * The guide of a chart, inside `host` (an empty node under it). The tools:
+ * chart (kitChart.js), marks and pencil (its plugins kitMarks.js and
+ * kitSketch.js), handles (the plugin of its lines to drag) and player, when
+ * the chart has them. set(guide, { lang, format }) gives the guide (kitSteps.js;
+ * null for none), the language and the functions that write the numbers:
+ * called again, it changes them where they are. destroy() takes everything away.
+ */
+function attachGuide(host, { chart, marks, pencil, handles = null, player = null }) {
+  let now = null; // the guide
+  let lang = 'en';
+  let format = null;
+  let open = false;
+  let finished = false;
+  let index = 0;
+  let memory = [];
+  let undo = null;
+  let timer = 0;
+  let waiting = 0; // a refresh asked for
+  let card = null;
+  let marked = '';
+
+  const controls = (key) => controlsNear(host, key);
+  const context = () => {
+    const near = controls();
+    return { data: chart.getData(), params: near ? near.params : {}, F: format, lang };
+  };
+  const say = (text) => inWords(text, context());
+  const step = () => now.steps[index];
+  const kind = () => KINDS[step().kind];
+
+  const stage = {
+    chart,
+    marks,
+    pencil,
+    handles,
+    player,
+    controls,
+    context,
+    say,
+    get labels() {
+      return kitLabels(lang).guide;
+    },
+    /** The reader did what the step asked. */
+    done() {
+      memory[index].done = true;
+      show();
+    },
+    /** The step from its beginning. */
+    restart() {
+      leave();
+      enter(index);
+    },
+    /** The card and the marks again, at the next free moment: something they show may have changed. */
+    refresh() {
+      if (waiting || !open) return;
+      waiting = setTimeout(() => {
+        waiting = 0;
+        if (open) show();
+      }, 60);
+    },
+  };
+
+  const showMarks = () => {
+    const s = step();
+    const c = context();
+    const own = kind().marks ? kind().marks(s, memory[index], stage) : [];
+    // the edges of the plot where something is written already
+    const names = chart.family.names(c.data);
+    const busy = { x: names.x, y: names.y || (!!handles && handles.onTop()) };
+    const list = [...listOf(given(s.marks, c)), ...own].map((m) => ({ ...m, busy: busy[m.axis], text: inWords(m.text, c) }));
+    // marks that only follow the chart stay still; new ones beat
+    const key = `${index}|${list.length}`;
+    marks.set(list, { still: key === marked });
+    marked = key;
+  };
+
+  function show() {
+    if (!now) return;
+    const labels = kitLabels(lang).guide;
+    if (!open) {
+      card.update({ question: say(now.ask), finished, open: false, labels });
+      return;
+    }
+    const s = step();
+    const m = memory[index];
+    const more = kind().view ? kind().view(s, m, stage) : {};
+    const after = m.done ? [more.after, say(s.after)].filter(Boolean).join(' ') : null;
+    card.update({
+      question: say(now.ask),
+      finished,
+      open: true,
+      labels,
+      index,
+      count: now.steps.length,
+      last: index === now.steps.length - 1,
+      so: s.so,
+      answers: [],
+      actions: [],
+      control: null,
+      note: null,
+      locked: false,
+      ...more,
+      text: say(s.text) || more.text,
+      after,
+      waiting: !!kind().task && !m.done,
+    });
+    showMarks();
+  }
+
+  function leave() {
+    if (undo) undo();
+    undo = null;
+    clearInterval(timer);
+    timer = 0;
+  }
+
+  function enter(i) {
+    index = i;
+    if (!memory[i]) memory[i] = {};
+    const m = memory[i];
+    chart.setLight(listOf(given(step().light, context())), 'guide');
+    undo = (kind().enter && kind().enter(step(), m, stage)) || null;
+    if (kind().check) {
+      const look = () => {
+        if (!m.done && kind().check(step(), m, stage)) stage.done();
+      };
+      look();
+      timer = setInterval(look, LOOK_MS);
+    }
+    show();
+  }
+
+  const start = () => {
+    open = true;
+    memory = [];
+    enter(0);
+  };
+  const stop = () => {
+    if (!open) return;
+    leave();
+    open = false;
+    chart.setLight(null, 'guide');
+    marks.set([]);
+    marked = '';
+    show();
+  };
+
+  const act = (action, value) => {
+    if (action === 'toggle') {
+      if (open) stop();
+      else start();
+    } else if (action === 'close') {
+      stop();
+      card.focus();
+    } else if (action === 'back') {
+      leave();
+      enter(Math.max(0, index - 1));
+    } else if (action === 'next') {
+      if (index < now.steps.length - 1) {
+        leave();
+        enter(index + 1);
+      } else {
+        finished = true;
+        stop();
+        card.focus();
+      }
+    } else if (kind().act) kind().act(action, value, step(), memory[index], stage);
+  };
+
+  const off = chart.on('render', () => stage.refresh());
+
+  return {
+    set(next, { lang: language = lang, format: f = format } = {}) {
+      const other = next !== now;
+      lang = language;
+      format = f;
+      if (!next) {
+        stop();
+        if (card) card.destroy();
+        card = null;
+        now = null;
+        return;
+      }
+      if (other && open) stop();
+      now = next;
+      if (!card) card = createCard(host, act);
+      show();
+    },
+    isOpen: () => open,
+    destroy() {
+      stop();
+      off();
+      clearTimeout(waiting);
+      if (card) card.destroy();
+      card = null;
+      now = null;
+    },
+  };
+}
+
+return { KINDS, attachGuide };
+})();
+
+var kitPoint$ = (function () {
+'use strict';
+
+// src/pages/statistics/chartkit/kitPoint.js
+// Una voce della legenda sotto il mouse, o raggiunta con la tastiera, accende
+// la sua parte del grafico. Le stesse quattro reazioni per la legenda della
+// pagina (React) e per quella dei programmi (DOM). Conta il mouse che si
+// muove, non quello fermo a cui la pagina, spostandosi, porta sotto una voce
+// (il browser dice che e' entrato, ma nessuno ha indicato niente).
+
+/** The reactions of a legend item: onPoint(parts) when the mouse moves over it or the keyboard is on it, onPoint(null) when it leaves. A finger has no "over": its tap hides and shows. */
+function pointing(parts, onPoint) {
+  const over = (e) => {
+    if (e.pointerType !== 'touch') onPoint(parts);
+  };
+  const leave = () => onPoint(null);
+  const focus = (e) => {
+    if (e.target.matches(':focus-visible')) onPoint(parts);
+  };
+  return {
+    react: { onPointerMove: over, onPointerLeave: leave, onFocus: focus, onBlur: leave },
+    dom: { onpointermove: over, onpointerleave: leave, onfocus: focus, onblur: leave },
+  };
+}
+
+return { pointing };
 })();
 
 var kitReveal$ = (function () {
@@ -1226,13 +3291,18 @@ var kitSource$ = (function () {
 // degli altri grafici (kitChart.js): la tela gli passa solo le sue funzioni.
 
 const { createChart } = kitChart$;
+const { familyOfSource } = kitFamilies$;
 
 /**
  * Makes `canvas` a chart of the kit, drawn by `source`:
- *   draw(canvas, view, width, palette)   its state as it is now, in this view (null: the whole of it)
+ *   draw(canvas, view, width, palette, hidden, bare)   its state as it is now, in this view (null: the whole of it); for a
+ *                                        source that has data(), `hidden` are the parts to leave out besides its own, and
+ *                                        `bare` asks for no names of the axes, because it is drawn over them
  *   frame(view, width)                   where the plot lies and what it shows, as chartFrame of the libraries
  *   height(width)                        the height of the canvas at this width
  *   locate(x, y, view, width)            optional: what is under the pointer, { rect, text } or null
+ *   kind, data()                         optional: the family of its drawing (kitFamilies.js) and the data of it as they are now,
+ *                                        for a source that can draw its parts one by one: the kit can then light them
  * `options`: palette, pointerLabel (the attachPointerLabel of the library),
  * plugins (zoomPan, ...), schedule. The source asks for a new drawing with
  * chart.redraw() when its state changes. Returns the chart (kitChart.js).
@@ -1240,7 +3310,7 @@ const { createChart } = kitChart$;
 function createSourceChart(canvas, source, { palette, pointerLabel, plugins = [], schedule = null }) {
   const viewOf = (data) => data.view || null;
   return createChart(canvas, {
-    draw: (target, data, pal) => source.draw(target, viewOf(data), data.width, pal),
+    draw: (target, data, pal) => source.draw(target, viewOf(data), data.width, pal, data.hidden || [], !!data.bare),
     data: { view: null },
     palette,
     frame: (draw, data, width) => source.frame(viewOf(data), width),
@@ -1252,6 +3322,9 @@ function createSourceChart(canvas, source, { palette, pointerLabel, plugins = []
     describe: source.locate ? (hit) => hit.text : null,
     plugins,
     schedule,
+    family: familyOfSource(source),
+    content: source.data ? () => source.data() : null,
+    entrance: false,
   });
 }
 
@@ -1265,17 +3338,24 @@ var kitDom$ = (function () {
 // L'adattatore del kit dei grafici interattivi per i programmi scaricabili:
 // lo stesso grafico della pagina (ChartFigure.jsx), costruito con il DOM, senza
 // React. Un grafico e' una <figure> con, dall'alto: il riquadro del canvas
-// con i pulsanti dello zoom, il lettore dell'animazione, la legenda a
-// pulsanti, la nota e la didascalia. I comandi di una sezione (controlsOf,
-// modelControls) stanno sopra i suoi grafici e seguono il suo modello
-// (kitSpec.createModel). Le classi sono quelle di style.css dei programmi.
+// con i pulsanti dello zoom, la guida (kitGuide.js), il lettore
+// dell'animazione, la legenda a pulsanti, la nota e la didascalia. I comandi
+// di una sezione (controlsOf, modelControls) stanno sopra i suoi grafici e
+// seguono il suo modello (kitSpec.createModel). Le classi sono quelle di
+// style.css dei programmi.
 //
 // Ogni testo entra con textContent, mai come HTML.
 const { createChart } = kitChart$;
 const { createSourceChart } = kitSource$;
+const { el } = kitEl$;
+const { familyOf } = kitFamilies$;
+const { attachGuide } = kitGuide$;
 const { kitLabels } = kitLabels$;
+const { marks: marksPlugin } = kitMarks$;
 const { createPlayer } = kitPlayer$;
 const { handles: handlesPlugin, zoomPan } = kitPlugins$;
+const { pointing } = kitPoint$;
+const { sketch: sketchPlugin } = kitSketch$;
 const { applyControl, createModel: makeModel, sliderIndex } = kitSpec$;
 
 const HINT_MS = 2200;
@@ -1283,24 +3363,6 @@ const HINT_MS = 2200;
 /** The model of a section with controls (kitSpec.createModel), for the programs. */
 const createModel = makeModel;
 let uid = 0;
-
-/** el('p', { class: 'note', text: '...' }, child, ...): the text always through textContent. */
-function el(tag, attrs, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') node.className = value;
-    else if (key === 'text') node.textContent = value;
-    else if (key === 'style') Object.assign(node.style, value);
-    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return node;
-}
 
 /** The parts of the drawing covered by the hidden items of a legend. */
 const partsOf = (items, hidden) => items.flatMap((item, i) => (hidden.has(i) ? item.parts || [] : []));
@@ -1315,9 +3377,10 @@ function hideParts(table, parts) {
  * The legend of a chart: { label, color? | paletteKey?, dashed?, box?,
  * parts }. Every item is a button: pressed its parts are on screen,
  * released they are hidden; onChange(parts) receives the hidden parts.
- * `hidden`, the set of the hidden items, outlives the legend.
+ * `hidden`, the set of the hidden items, outlives the legend. onPoint(parts)
+ * receives the parts of the item under the mouse (null: none), to light them.
  */
-function legend(items, onChange, hidden, palette) {
+function legend(items, onChange, hidden, palette, onPoint = null) {
   return el(
     'ul',
     { class: 'series-legend' },
@@ -1343,6 +3406,11 @@ function legend(items, onChange, hidden, palette) {
         el('span', { class: swatch, 'aria-hidden': 'true', style: { borderColor: color, backgroundColor: item.box ? color : 'transparent' } }),
         item.label,
       );
+      if (onPoint) {
+        // an item that is hidden now has nothing to light
+        const react = pointing(item.parts, (parts) => onPoint(hidden.has(i) ? null : parts)).dom;
+        for (const [name, fn] of Object.entries(react)) button.addEventListener(name.slice(2), fn);
+      }
       return el('li', null, button);
     }),
   );
@@ -1387,6 +3455,14 @@ function controlsOf(controls, getParams, onChange, pendingLabel = '') {
     })
     .filter(Boolean);
   const box = el('div', { class: 'kit-controls' }, blocks, pending);
+  // the guide of a chart (kitGuide.js) finds here the control it speaks of
+  box.kitControls = {
+    list: controls,
+    get params() {
+      return getParams();
+    },
+    onChange,
+  };
   box.update = (busy = false) => {
     const now = getParams();
     let k = 0;
@@ -1464,8 +3540,9 @@ const sizes = typeof ResizeObserver === 'function'
  *   table (the id of the linked table: the legend hides its parts too), onHide(parts) (anything else the legend hides), note, wide
  *   animation ({ frames, at(t) -> data, ms }: the chart step by step, with the player)
  *   handles ({ items, onChange(id, value) }: the lines to drag), pending (a simulation is running)
+ *   guide (kitSteps.js: the question the chart answers and its steps), format (what writes the numbers in it)
  * Returns the <figure>, with figure.kit = { chart, setData, setTip, setLabel,
- * setNote, relabel, setHidden, setAnimation, setHandles, setPending, destroy }.
+ * setNote, relabel, setHidden, setAnimation, setHandles, setGuide, setPending, destroy }.
  */
 function createFigure(options) {
   const { label, draw, palette, lib, schedule = null, lang = 'en', items = null, note = null, link = null, table = null, wide = true } = options;
@@ -1491,6 +3568,8 @@ function createFigure(options) {
   const noteEl = el('p', { class: 'figure-note', text: note || '', hidden: !note });
 
   const handles = options.handles ? handlesPlugin({ onChange: (key, value) => onHandle && onHandle(key, value) }) : null;
+  const marks = marksPlugin();
+  const pencil = sketchPlugin();
   const chart = createChart(canvas, {
     draw,
     data: dataNow(),
@@ -1504,8 +3583,10 @@ function createFigure(options) {
     describe: options.tip || null,
     link,
     hidden: items ? partsOf(items, hidden) : [],
-    plugins: handles ? [handles, zoomPan()] : [zoomPan()],
+    plugins: [pencil, handles, zoomPan(), marks].filter(Boolean),
     schedule,
+    family: familyOf(lib.chartFamilies, draw),
+    entrance: !replacing(),
   });
   if (handles) handles.setSpecs(options.handles.items);
   zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
@@ -1544,6 +3625,10 @@ function createFigure(options) {
   bar.hidden = !animation;
   bar.update(player.state());
 
+  const guideHost = el('div', { class: 'kit-guide' });
+  const guide = attachGuide(guideHost, { chart, marks, pencil, handles, player: animation ? player : null });
+  guide.set(options.guide || null, { lang, format: options.format || null });
+
   const legendEl = items
     ? legend(
       items,
@@ -1554,12 +3639,14 @@ function createFigure(options) {
       },
       hidden,
       palette,
+      (parts) => chart.setLight(parts),
     )
     : null;
   const figure = el(
     'figure',
     { class: `${wide ? 'figure wide' : 'figure'} kit-figure${options.pending ? ' is-pending' : ''}` },
     el('div', { class: 'kit-stage' }, plot, tools, hint, busy),
+    guideHost,
     bar,
     legendEl,
     noteEl,
@@ -1602,6 +3689,7 @@ function createFigure(options) {
       onHandle = next.onChange;
       handles.setSpecs(next.items);
     },
+    setGuide: (next, format) => guide.set(next || null, { format }),
     setPending(on) {
       busy.hidden = !on;
       figure.classList.toggle('is-pending', !!on);
@@ -1610,6 +3698,7 @@ function createFigure(options) {
     destroy() {
       clearTimeout(hintTimer);
       if (sizes) sizes.unobserve(canvas);
+      guide.destroy();
       player.destroy();
       chart.destroy();
     },
@@ -1620,9 +3709,16 @@ function createFigure(options) {
   return figure;
 }
 
+// charts made right after others went away take their place (another language, another theme): they do not enter the scene again
+const REPLACED_MS = 1500;
+let releasedAt = -Infinity;
+const replacing = () => Date.now() - releasedAt < REPLACED_MS;
+
 /** Releases the charts and the controls inside a region that is about to be replaced. */
 function releaseFigures(region) {
-  for (const figure of region.querySelectorAll('figure.kit-figure')) if (figure.kit) figure.kit.destroy();
+  const figures = region.querySelectorAll('figure.kit-figure');
+  if (figures.length) releasedAt = Date.now();
+  for (const figure of figures) if (figure.kit) figure.kit.destroy();
   for (const box of region.querySelectorAll('.kit-controls, .kit-stage')) if (box.kitRelease) box.kitRelease();
 }
 
@@ -1633,11 +3729,12 @@ function releaseFigures(region) {
  * follows its width. `options`: palette, lib (the library of the homework),
  * lang, plugins (zoomPan(zoom) by default), zoom (the options of that
  * zoomPan: { drag: false } leaves the mouse and one finger to the canvas,
- * panKeys: 'shift' moves the view with shift + arrows), schedule. Returns { stage, chart }:
+ * panKeys: 'shift' moves the view with shift + arrows), schedule, guide and
+ * format (as in createFigure). Returns { stage, chart }:
  * the stage takes the place of the canvas in the page, and carries
  * kitRelease (releaseFigures calls it).
  */
-function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null }) {
+function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null, format = null }) {
   const labels = kitLabels(lang);
   const plot = el('div', { class: 'kit-plot' }, canvas);
   const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
@@ -1645,8 +3742,13 @@ function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins 
   const reset = el('button', { type: 'button', 'aria-label': labels.reset, title: labels.reset, text: '⤢', disabled: true });
   const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
   const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
-  const stage = el('div', { class: 'kit-stage kit-source' }, plot, tools, hint);
-  const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: plugins || [zoomPan(zoom)], schedule });
+  const guideHost = el('div', { class: 'kit-guide' });
+  const stage = el('div', { class: 'kit-stage kit-source' }, plot, tools, hint, guideHost);
+  const marks = marksPlugin();
+  const pencil = sketchPlugin();
+  const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: [pencil, ...(plugins || [zoomPan(zoom)]), marks], schedule });
+  const guide = attachGuide(guideHost, { chart, marks, pencil });
+  guide.set(words, { lang, format });
   zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
   zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
   reset.addEventListener('click', () => chart.resetView());
@@ -1677,10 +3779,11 @@ function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins 
   stage.kitRelease = () => {
     clearTimeout(hintTimer);
     if (observer) observer.disconnect();
+    guide.destroy();
     chart.destroy();
     stage.kitRelease = null;
   };
-  return { stage, chart };
+  return { stage, chart, guide };
 }
 
 return { createModel, partsOf, hideParts, legend, controlsOf, modelControls, createFigure, releaseFigures, createSourceStage };
@@ -2005,6 +4108,7 @@ const bridgeFacts = (n) => ({ walk: hw.walkDistance(n), poisson: hw.poissonDista
 // --- 1.2, 1.3 Le traiettorie di un processo
 
 const FAN_PATHS = Array.from({ length: hw.SHOWN }, (_, i) => `series:${i + 1}`);
+/** The places of the lines of a fan chart after the trajectories; the guides (guides.js) light them one at a time. */
 const FAN = Object.freeze({ band: 0, mean: hw.SHOWN + 1, median: hw.SHOWN + 2, measured: hw.SHOWN + 3 });
 
 /** The vertical range of the trajectories: the band that holds nine in ten of them, with some room. */
@@ -2698,10 +4802,10 @@ function alarmData(f, F) {
  *   controls   { model, list }                the controls of a model (kitSpec)
  *   buttons    { label, list: [{ label, pressed, run }] }, with or without the label
  *   charts     { list }                       figures side by side when there is room
- *   figure     { title, draw, data, tip, legend, link, note, animation, handles, pending }
+ *   figure     { title, draw, data, tip, legend, link, note, animation, handles, pending, guide, format }
  *   linked     { figure, table }              a figure and the table its legend hides parts of
  *   table      { id, title, headers: [{ text, part }], rows: [{ part, cells: [{ text, head }] }], note }
- *   editor     { name, label, setup, handles, params, describe, tip, legend, onChange }
+ *   editor     { name, label, setup, handles, params, describe, tip, legend, onChange, guide, format }
  *   caption    { text }                       the reading of the numbers on screen, announced when it changes
  *   check      { ok, text }                   a line with its outcome
  *   details    { summary, open, blocks }      blocks that open on request
@@ -3664,10 +5768,23 @@ const withKeys = (blocks) =>
     ...(b.type === 'charts' ? { list: withKeys(b.list) } : {}),
   }));
 
+/** Every chart of a section with its guide (guides.js, found by 'section/figure') and the functions that write the numbers in it. */
+const withGuides = (blocks, key, text) => {
+  const guided = (b) => (text.guides[`${key}/${b.key}`] ? { ...b, guide: text.guides[`${key}/${b.key}`], format: text.fmt } : b);
+  const walk = (list) =>
+    list.map((b) => {
+      if (b.type === 'figure' || b.type === 'editor') return guided(b);
+      if (b.type === 'linked') return { ...b, figure: guided(b.figure) };
+      if (b.type === 'charts') return { ...b, list: b.list.map(guided) };
+      return b.blocks ? { ...b, blocks: walk(b.blocks) } : b;
+    });
+  return walk(blocks);
+};
+
 /** The blocks of a section, given the states of its models in the order of `uses`. */
 function blocksOf(section, states, { text, set }) {
   const byModel = Object.fromEntries(section.uses.map((key, i) => [key, states[i]]));
-  return withKeys(PANELS[section.key]({ text, set, states: byModel }));
+  return withKeys(withGuides(PANELS[section.key]({ text, set, states: byModel }), section.key, text));
 }
 
 // ---------------------------------------------------------------------------
@@ -3705,7 +5822,651 @@ function scheduleFrameJob(job) {
   }
 }
 
-return { SECTIONS, tocEntries, GROUPS, MODELS, createModels, joinModels, histogramOf, bridgeData, normalDistanceData, bridgeFacts, fanData, fanAnimation, lawData, lawAnimation, endRows, varianceData, memoryData, PAIR_LIMITS, pairData, pairHandles, noiseData, leftData, errorData, halving, eulerData, nullData, powerData, quizData, factsOfSeries, seriesData, residualData, mapCells, mapScene, MAP_STEP, mapHandles, mapConstrain, distanceData, limitFacts, massHandles, MASS_STEP, massConstrain, massSettle, massParams, massScene, survivalData, densityData, densitySurvival, lawsFor, tailsData, TIGHT, tighterData, NEEDED, NEEDED_LEVELS, alarmData, followBlock, isTry, isFar, testRows, PANELS, blocksOf, pParts, scheduleFrameJob };
+return { SECTIONS, tocEntries, GROUPS, MODELS, createModels, joinModels, histogramOf, bridgeData, normalDistanceData, bridgeFacts, FAN_PATHS, FAN, fanData, fanAnimation, lawData, lawAnimation, endRows, varianceData, memoryData, PAIR_LIMITS, pairData, pairHandles, noiseData, leftData, errorData, halving, eulerData, nullData, powerData, quizData, factsOfSeries, seriesData, residualData, mapCells, mapScene, MAP_STEP, mapHandles, mapConstrain, distanceData, limitFacts, massHandles, MASS_STEP, massConstrain, massSettle, massParams, massScene, survivalData, densityData, densitySurvival, lawsFor, tailsData, TIGHT, tighterData, NEEDED, NEEDED_LEVELS, alarmData, followBlock, isTry, isFar, testRows, PANELS, blocksOf, pParts, scheduleFrameJob };
+})();
+
+var guides$ = (function () {
+'use strict';
+
+// src/pages/statistics/hw10/guides.js
+// Le guide dei grafici dell'Homework #10, per chi non conosce la statistica:
+// di ogni grafico la domanda a cui risponde, e pochi passi con parole di
+// tutti i giorni (il vocabolario e' in chartkit/kitSteps.js). La chiave e'
+// 'sezione/grafico', la stessa di view.js, che le attacca ai blocchi. Le due
+// lingue stanno una accanto all'altra, [italiano, inglese], perche' dicano la
+// stessa cosa. I numeri arrivano dal grafico, dai comandi o dalla libreria:
+// nessuno e' scritto a mano, e tutti seguono i cursori.
+const hw = Homework10;
+const { FAN, FAN_PATHS, lawsFor } = view$;
+const { find, gap, guide, level, light, look, move, pick, sketch, so, tell, watch } = kitSteps$;
+
+// ---------------------------------------------------------------------------
+// I numeri che le guide citano
+// ---------------------------------------------------------------------------
+
+/** The last number of a list that may have gaps. */
+const last = (list) => list.reduce((found, v) => (Number.isFinite(v) ? v : found), null);
+const valuesOf = (c, i) => c.data.series[i].values;
+/** The value of a line of the chart where the axis is worth x. */
+const valueAt = (c, i, x) => valuesOf(c, i)[c.data.x.indexOf(x)];
+/** A probability as a number out of 100, which needs no article before it. */
+const ofHundred = (c, v) => (v > 0 && v < 0.001 ? c.F.sig(100 * v, 2) : c.F.plain(Number((100 * v).toFixed(v < 0.0995 ? 1 : 0))));
+/** By how much the last doubling of the steps divides an error. */
+const halved = (c, i) => valuesOf(c, i)[valuesOf(c, i).length - 2] / last(valuesOf(c, i));
+/** The middle of the highest bar of a histogram. */
+const peakOf = (c) => {
+  const top = c.data.bars.reduce((a, b) => (b.value > a.value ? b : a));
+  return (top.from + top.to) / 2;
+};
+/** The cell of the map with the largest probability. */
+const likeliest = (c) => c.data.cells.reduce((a, b) => (b[c.params.show] > a[c.params.show] ? b : a));
+/** How many times a path passes from one side to the other of a height. */
+const crossings = (list, y) => list.reduce((n, v, i) => n + (i > 0 && (v > y) !== (list[i - 1] > y) ? 1 : 0), 0);
+
+const THE_TIME = ['il tempo che passa', 'time goes by'];
+const POWERS = ['Ogni riga della griglia vale 10 volte quella sotto.', 'Every line of the grid is worth 10 times the one below.'];
+
+// ---------------------------------------------------------------------------
+// 1. I due processi
+// ---------------------------------------------------------------------------
+
+const bridgePaths = guide(
+  ['Tanti piccoli salti possono fare una linea continua?', 'Can many small jumps make a continuous line?'],
+  look(
+    ['Ogni linea è una grandezza che cambia a caso mentre il tempo passa. Parte da zero e va dove capita.', 'Each line is a quantity that changes at random while time goes by. It starts from zero and goes wherever chance takes it.'],
+    { x: THE_TIME, y: ['quanto è salita o scesa', 'how far up or down it is'] },
+  ),
+  light('walk', (c) => [
+    `Questa è una passeggiata a caso: ${c.F.int(c.params.n)} lanci di moneta, testa un passo in su, croce un passo in giù.`,
+    `This one is a random walk: ${c.F.int(c.params.n)} tosses of a coin, heads one step up, tails one step down.`,
+  ]),
+  light('poisson', [
+    'Questa conta cose che capitano a caso, come gli attacchi a un server. Sale a ogni arrivo, e fra un arrivo e l\'altro scende piano, perché qualche arrivo ce lo si aspettava.',
+    'This one counts things that happen at random, such as attacks on a server. It goes up at every arrival and slides down in between, because some arrivals were expected anyway.',
+  ]),
+  move('n', (p) => p.n >= 1000, (c) => [`Portate i salti ad almeno ${c.F.int(1000)} e guardate che fine fanno i gradini.`, `Take the jumps to at least ${c.F.int(1000)} and see what happens to the steps.`], {
+    after: ['Spariti: le due linee sono frastagliate come la terza, che di gradini non ne ha mai avuti.', 'Gone: the two lines are as jagged as the third, which never had any.'],
+  }),
+  so([
+    'Sì. Quando i salti sono tanti e piccoli non si vede più da dove viene la linea: resta il moto browniano, il mattone dei due processi che seguono.',
+    'Yes. When the jumps are many and small you can no longer tell where the line came from: what is left is Brownian motion, the building block of the two processes below.',
+  ]),
+);
+
+const bridgeDistance = guide(
+  ['Quanti salti servono per arrivare alla curva a campana?', 'How many jumps does the bell curve need?'],
+  look(
+    ['Dopo tanti salti il punto di arrivo segue la famosa curva a campana. Ogni pallino dice quanto manca: più è in basso, più le somiglia.', 'After many jumps the place of arrival follows the famous bell curve. Each dot says how far off it still is: the lower, the closer.'],
+    { x: ['sempre più salti', 'more and more jumps'], y: ['quanto manca alla campana', 'how far from the bell'] },
+  ),
+  pick(
+    ['Con 100 volte più salti, di quanto ci si avvicina?', 'With 100 times more jumps, how much closer do we get?'],
+    [
+      [['100 volte', '100 times'], false, (c) => [`Molto meno. Da ${c.F.int(10)} a ${c.F.int(1000)} salti la passeggiata passa da ${c.F.sig3(valueAt(c, 0, 10))} a ${c.F.sig3(valueAt(c, 0, 1000))}: circa 10 volte.`, `Much less. From ${c.F.int(10)} to ${c.F.int(1000)} jumps the walk goes from ${c.F.sig3(valueAt(c, 0, 10))} to ${c.F.sig3(valueAt(c, 0, 1000))}: about 10 times.`]],
+      [['10 volte', '10 times'], true, (c) => [`Da ${c.F.int(10)} a ${c.F.int(1000)} salti la passeggiata passa da ${c.F.sig3(valueAt(c, 0, 10))} a ${c.F.sig3(valueAt(c, 0, 1000))}.`, `From ${c.F.int(10)} to ${c.F.int(1000)} jumps the walk goes from ${c.F.sig3(valueAt(c, 0, 10))} to ${c.F.sig3(valueAt(c, 0, 1000))}.`]],
+      [['Per niente', 'Not at all'], false, ['Si avvicina sempre, solo che lo fa piano: seguite una delle due linee.', 'It always gets closer, only slowly: follow one of the two lines.']],
+    ],
+  ),
+  move('n', (p) => p.n >= 250, (c) => [`Trascinate la linea verticale verso destra, fino ad almeno ${c.F.int(250)} salti.`, `Drag the vertical line to the right, to at least ${c.F.int(250)} jumps.`], {
+    handle: 'n',
+    after: ['I due pallini grandi scendono insieme, e nel grafico accanto i gradini diventano più fini.', 'The two large dots go down together, and in the other chart the steps get finer.'],
+  }),
+  so(['Dipende da quanta precisione si vuole: per sbagliare la metà ci vogliono 4 volte più salti.', 'It depends on how close you want to be: to be off by half as much you need 4 times as many jumps.']),
+);
+
+const gbmFan = guide(
+  [`Dove può finire un prezzo che parte da ${hw.START}?`, `Where can a price that starts at ${hw.START} end up?`],
+  look(
+    ['Ogni linea sottile è un futuro possibile dello stesso prezzo: a ogni istante sale o scende di una percentuale a caso.', 'Each thin line is one possible future of the same price: at every moment it goes up or down by a random percentage.'],
+    { x: THE_TIME, y: ['il prezzo', 'the price'] },
+  ),
+  light(`series:${FAN.band}`, ['In questa fascia stanno 90 futuri su 100. Più si guarda lontano, più è larga: del domani si sa qualcosa, del futuro lontano quasi niente.', 'This band holds 90 futures out of 100. The further ahead you look, the wider it gets: we know something about tomorrow, almost nothing about the far future.'], {
+    marks: (c) => {
+      const i = Math.round(0.96 * (c.data.x.length - 1));
+      return [gap(c.data.x[i], ...c.data.series[FAN.band].band[i], ['90 su 100', '90 in 100'])];
+    },
+  }),
+  light([`series:${FAN.mean}`, `series:${FAN.median}`], (c) => [
+    `La linea piena è la media: alla fine vale ${c.F.num(last(valuesOf(c, FAN.mean)), 0)}. Quella tratteggiata è la strada di mezzo, con metà dei futuri sopra e metà sotto: finisce a ${c.F.num(last(valuesOf(c, FAN.median)), 0)}.`,
+    `The solid line is the average: it ends at ${c.F.num(last(valuesOf(c, FAN.mean)), 0)}. The dashed one is the middle road, with half of the futures above and half below: it ends at ${c.F.num(last(valuesOf(c, FAN.median)), 0)}.`,
+  ]),
+  pick(
+    ['Perché la media finisce più in alto della strada di mezzo?', 'Why does the average end above the middle road?'],
+    [
+      [['Pochi futuri altissimi la tirano su', 'A few very high futures pull it up'], true, ['Un prezzo non può scendere sotto zero, ma può salire quanto vuole: bastano pochi fortunati.', 'A price cannot fall below zero, but it can rise without limit: a few lucky ones are enough.']],
+      [['Quasi tutti i futuri salgono', 'Almost every future goes up'], false, ['No: metà dei futuri sta sempre sotto la linea tratteggiata, anche quando la media sale.', 'No: half of the futures are always below the dashed line, even when the average goes up.']],
+      [['È un errore del computer', 'It is a computer error'], false, ['No: i pallini, che vengono dalle simulazioni, stanno sulla linea calcolata con la formula.', 'No: the dots, which come from the simulations, lie on the line given by the formula.']],
+    ],
+  ),
+  so((c) => {
+    const [lo, hi] = c.data.series[FAN.band].band[c.data.x.length - 1].map((v) => c.F.num(v, 0));
+    return [
+      `Fra ${lo} e ${hi}, in 90 casi su 100. E chi guarda solo la media si illude: il futuro tipico è quello tratteggiato.`,
+      `Between ${lo} and ${hi}, 90 times out of 100. And the average alone is misleading: the typical future is the dashed one.`,
+    ];
+  }),
+);
+
+const gbmLaw = guide(
+  ['Fra tutti i futuri, quali prezzi sono i più comuni?', 'Among all the futures, which prices are the most common?'],
+  look(
+    ['Ogni barra raccoglie i futuri che finiscono in quel pezzetto di prezzi. Più è alta, più sono.', 'Each bar collects the futures that end in that small range of prices. The taller, the more there are.'],
+    { x: ['il prezzo', 'the price'], y: ['quanti futuri', 'how many futures'] },
+  ),
+  find('max', {
+    part: 'bars',
+    text: ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'],
+    after: (c) => (peakOf(c) < c.data.marker
+      ? ['Sono i prezzi più comuni, e stanno più in basso della media, che è la linea tratteggiata.', 'These are the most common prices, and they lie below the average, the dashed line.']
+      : ['Sono i prezzi più comuni. Con oscillazioni così piccole stanno quasi sulla media, la linea tratteggiata.', 'These are the most common prices. With swings this small they are almost on the average, the dashed line.']),
+  }),
+  light('curve', ['Questa curva viene da una formula, senza simulare niente. Le barre le stanno addosso: la simulazione fa quello che deve.', 'This curve comes from a formula, with nothing simulated. The bars follow it closely: the simulation does what it should.']),
+  watch(['Premete Avvia e guardate i prezzi sparpagliarsi col passare del tempo.', 'Press Play and watch the prices spread out as time goes by.'], {
+    after: ['La coda si allunga a destra: verso l\'alto non c\'è limite, verso il basso c\'è lo zero.', 'The tail grows to the right: there is no limit upwards, while downwards there is zero.'],
+  }),
+  so(['Quelli un po\' sotto la media. I prezzi altissimi sono rari, ma ci sono, e sono loro a spostare la media.', 'Those a little below the average. Very high prices are rare, but they exist, and they are what moves the average.']),
+);
+
+const ouFan = guide(
+  ['E se qualcosa riporta sempre tutto al suo posto?', 'What if something always pulls things back into place?'],
+  look(
+    (c) => [
+      `Ogni linea è una grandezza con un valore normale, come il carico di un server. Qui il valore normale è ${c.F.plain(hw.OU_DEFAULT.level)}, e si parte lontano: da ${c.F.plain(hw.OU_DEFAULT.start)}.`,
+      `Each line is a quantity with a normal value, like the load of a server. Here the normal value is ${c.F.plain(hw.OU_DEFAULT.level)}, and we start far from it: from ${c.F.plain(hw.OU_DEFAULT.start)}.`,
+    ],
+    { x: THE_TIME, y: ['il valore', 'the value'] },
+  ),
+  light(`series:${FAN.median}`, ['Questo è il valore normale. Più una linea se ne allontana, più forte è la spinta che la riporta indietro, come una molla.', 'This is the normal value. The further a line moves away, the stronger the pull that brings it back, like a spring.']),
+  sketch(`series:${FAN.mean}`, ['Che strada fanno, in media? Disegnatela dalla partenza in poi.', 'Which way do they go, on average? Draw it from the start onwards.'], {
+    given: 0.03,
+    hide: [`series:${FAN.band}`, `series:${FAN.measured}`, ...FAN_PATHS],
+    after: ['Lontano dal valore normale corre, vicino rallenta: la molla tira sempre meno.', 'Far from the normal value it runs, near it it slows down: the spring pulls less and less.'],
+  }),
+  move('theta', (p) => p.theta >= 5, (c) => [`Ora una molla più dura: portate il richiamo ad almeno ${c.F.plain(5)}.`, `Now a stiffer spring: take the pull to at least ${c.F.plain(5)}.`], {
+    after: ['Tornano subito, e la fascia intorno al valore normale si stringe.', 'They come back at once, and the band around the normal value narrows.'],
+  }),
+  so(['Allora niente scappa: ci si sparpaglia solo fino a un certo punto. Per questo qui si può dire quando un valore è strano.', 'Then nothing runs away: things spread out only up to a point. That is why here we can say when a value is odd.']),
+);
+
+const ouLaw = guide(
+  ['Dove si ferma di solito una grandezza così?', 'Where does such a quantity usually settle?'],
+  look(
+    ['Ogni barra raccoglie le linee che hanno quel valore. Più è alta, più sono.', 'Each bar collects the lines with that value. The taller, the more there are.'],
+    { x: ['il valore', 'the value'], y: ['quante linee', 'how many lines'] },
+  ),
+  find('max', {
+    part: 'bars',
+    text: ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'],
+    after: (c) => [`I valori più comuni stanno vicino alla media, ${c.F.num(c.data.marker, 0)}.`, `The most common values are near the average, ${c.F.num(c.data.marker, 0)}.`],
+  }),
+  light('curve', ['La curva della formula è simmetrica, la famosa campana: qui gli scarti in su e quelli in giù capitano allo stesso modo.', 'The curve from the formula is symmetric, the famous bell: here swings up and swings down happen equally often.']),
+  watch((c) => [`Premete Avvia: partono tutte da ${c.F.plain(hw.OU_DEFAULT.start)}.`, `Press Play: they all start from ${c.F.plain(hw.OU_DEFAULT.start)}.`], {
+    after: (c) => (c.params.theta >= 1
+      ? ['Scivolano verso il valore normale, e poi la forma non cambia più: il caso le sparpaglia, la molla le raccoglie.', 'They slide towards the normal value, and then the shape stays the same: chance spreads them, the spring gathers them.']
+      : ['Con una molla così debole non fanno in tempo ad arrivare al valore normale: provate ad aumentare il richiamo.', 'With a spring this weak they do not have time to reach the normal value: try a stronger pull.']),
+  }),
+  so(['Intorno al suo valore normale, sempre con la stessa larghezza. Il prezzo del grafico precedente, invece, non si ferma mai.', 'Around its normal value, always with the same width. The price of the previous chart, instead, never settles.']),
+);
+
+/** Whether the variance of the process with the spring has stopped growing by the end of the chart. */
+const settled = (c) => last(valuesOf(c, 1)) < 1.15 * valuesOf(c, 1)[Math.floor(valuesOf(c, 1).length / 2)];
+const compareVariance = guide(
+  ['Più tempo passa, meno si sa?', 'The more time goes by, the less we know?'],
+  look(
+    ['Qui si misura quanto sono sparpagliate le linee dei due grafici precedenti, istante per istante.', 'This measures how spread out the lines of the two previous charts are, moment by moment.'],
+    { x: THE_TIME, y: ['quanto sono sparpagliate', 'how spread out they are'] },
+  ),
+  tell(POWERS),
+  sketch('series:1', ['Questa è la linea del prezzo. Disegnate come andrà quella con la molla.', 'This is the line of the price. Draw what the one with the spring will do.'], {
+    given: 0.1,
+    hide: 'series:4',
+    after: (c) => (settled(c)
+      ? ['Sale come l\'altra, poi si ferma: la molla toglie quello che il caso aggiunge.', 'It rises like the other, then it stops: the spring takes away what chance adds.']
+      : ['Sale meno dell\'altra, ma con una molla così debole non ha ancora finito di salire.', 'It rises less than the other, but with a spring this weak it has not finished rising yet.']),
+  }),
+  so(['Per il prezzo sì: l\'incertezza si accumula. Con una molla no: oltre un certo tempo, domani e fra un anno sono incerti uguale.', 'For the price, yes: uncertainty piles up. With a spring, no: after a while, tomorrow and next year are equally uncertain.']),
+);
+
+const compareMemory = guide(
+  ['Per quanto tempo il passato conta ancora?', 'For how long does the past still matter?'],
+  look(
+    ['Sapere il valore di adesso aiuta a indovinare quello di dopo? In alto vuol dire molto, a zero vuol dire per niente.', 'Does knowing the value now help to guess the one later? High means a lot, zero means not at all.'],
+    { x: ['quanto tempo dopo', 'how much later'], y: ['quanto aiuta', 'how much it helps'] },
+  ),
+  light(['series:0', 'series:2'], (c) => [`Il prezzo ricorda a lungo: alla fine del grafico il passato conta ancora ${c.F.num(last(valuesOf(c, 0)), 2)}.`, `The price remembers for long: at the end of the chart the past still counts for ${c.F.num(last(valuesOf(c, 0)), 2)}.`]),
+  find('last', {
+    part: 'series:1',
+    text: ['E con la molla? Andate in fondo a destra: passateci sopra, o toccatelo.', 'And with the spring? Go to the far right: move over it, or tap it.'],
+    after: (c) => (last(valuesOf(c, 1)) < 0.5 ? ['Il passato non conta quasi più.', 'The past hardly counts any more.'] : ['Conta ancora parecchio, perché la molla è debole: provate ad aumentare il richiamo nella sezione precedente.', 'It still counts a lot, because the spring is weak: try a stronger pull in the previous section.']),
+  }),
+  so(['Per il prezzo a lungo, con la molla poco: un giorno strano viene presto dimenticato.', 'For the price, long; with the spring, not much: an odd day is soon forgotten.']),
+);
+
+// --- le prove
+
+/** What is left at the end of the push given to the process with the spring, as a share. */
+const leftOver = (c) => Math.exp(-c.params.theta * (hw.HORIZON - c.params.shockAt));
+const pairChart = guide(
+  ['Dopo uno scossone, chi torna come prima?', 'After a shock, who goes back to normal?'],
+  look(
+    ['Le due linee ricevono le stesse sorprese negli stessi istanti. Cambia la regola: una è un prezzo, l\'altra ha una molla che la tira verso il suo livello.', 'The two lines get the same surprises at the same moments. Only the rule differs: one is a price, the other has a spring that pulls it to its level.'],
+    { x: THE_TIME, y: ['il valore', 'the value'] },
+  ),
+  move('shock', (p) => p.shock !== 0, ['Date a tutte e due lo stesso scossone.', 'Give them both the same shock.'], {
+    after: ['Le linee tratteggiate mostrano che cosa sarebbe successo senza.', 'The dashed lines show what would have happened without it.'],
+  }),
+  pick(
+    (c) => (c.params.shock === 0
+      ? ['Serve prima uno scossone: tornate indietro di un passo. Poi: chi ne porta ancora i segni alla fine?', 'It takes a shock first: go back one step. Then: who still shows it at the end?']
+      : ['Guardate la fine del grafico: chi porta ancora i segni dello scossone?', 'Look at the end of the chart: who still shows the shock?']),
+    [
+      [['Solo il prezzo', 'Only the price'], (c) => leftOver(c) < 0.2, (c) => [`Alla linea con la molla resta ${ofHundred(c, leftOver(c))} su 100 dello scossone, al prezzo tutto, in proporzione.`, `The line with the spring keeps ${ofHundred(c, leftOver(c))} out of 100 of the shock, the price all of it, in proportion.`]],
+      [['Tutti e due', 'Both of them'], (c) => leftOver(c) >= 0.2, (c) => [`Alla linea con la molla resta ${ofHundred(c, leftOver(c))} su 100 dello scossone, al prezzo tutto, in proporzione.`, `The line with the spring keeps ${ofHundred(c, leftOver(c))} out of 100 of the shock, the price all of it, in proportion.`]],
+      [['Nessuno dei due', 'Neither'], false, ['Il prezzo sì: la sua linea e quella tratteggiata restano separate fino in fondo.', 'The price does: its line and the dashed one stay apart to the very end.']],
+    ],
+  ),
+  so(['Chi ha la molla. Un prezzo invece riparte da dove lo scossone lo ha lasciato, e non torna più indietro da solo.', 'The one with the spring. A price, instead, starts again from where the shock left it, and does not come back by itself.']),
+);
+
+const pairNoise = guide(
+  ['Le due linee hanno avuto la stessa fortuna?', 'Did the two lines have the same luck?'],
+  look(
+    ['Queste sono le sorprese, sommate una dopo l\'altra. Il grafico qui sopra le usa per tutte e due le linee.', 'These are the surprises, added up one after the other. The chart above uses them for both lines.'],
+    { x: THE_TIME, y: ['somma delle sorprese', 'sum of the surprises'] },
+  ),
+  find('max', { part: 'series:0', after: ['Cercate lo stesso istante nel grafico qui sopra: ogni saltello del prezzo viene da qui, uno per uno.', 'Look for the same moment in the chart above: every little jump of the price comes from here, one by one.'] }),
+  so(['Sì, identica. Se le due linee finiscono in posti diversi è solo per la regola che seguono.', 'Yes, exactly the same. If the two lines end in different places, it is only because of the rule they follow.']),
+);
+
+const pairLeft = guide(
+  ['Quanto resta di uno scossone dopo un po\'?', 'How much of a shock is left after a while?'],
+  look(
+    ['Uno vuol dire tutto, zero vuol dire niente. La linea piatta è il prezzo: non dimentica.', 'One means all of it, zero means nothing. The flat line is the price: it does not forget.'],
+    { x: ['tempo dopo lo scossone', 'time since the shock'], y: ['quanto ne resta', 'how much is left'] },
+  ),
+  sketch('series:1', ['Disegnate la linea di chi ha la molla: parte da uno anche lei.', 'Draw the line of the one with the spring: it starts from one too.'], {
+    given: 0.04,
+    after: (c) => [`Ne perde metà ogni ${c.F.num(hw.halfLife(c.params.theta), 2)} unità di tempo, sempre la stessa.`, `It loses half of it every ${c.F.num(hw.halfLife(c.params.theta), 2)} units of time, always the same.`],
+  }),
+  move('theta', (p) => p.theta >= 5, (c) => [`Provate una molla più dura: richiamo ad almeno ${c.F.plain(5)}.`, `Try a stiffer spring: a pull of at least ${c.F.plain(5)}.`], { after: ['Lo scossone sparisce quasi subito.', 'The shock is gone almost at once.'] }),
+  so(['Con la molla si dimezza a intervalli regolari, come una medicina nel sangue. Senza, resta tutto.', 'With the spring it halves at regular intervals, like a medicine in the blood. Without it, all of it stays.']),
+);
+
+const errorChart = guide(
+  ['Conviene fare i conti a passi più corti?', 'Is it worth computing with shorter steps?'],
+  look(
+    ['Il computer non segue il tempo con continuità: va a passi, e a ogni passo sbaglia un po\'. Più una linea è in basso, meno quel metodo sbaglia.', 'A computer does not follow time continuously: it takes steps, and errs a little at each. The lower a line, the smaller the error of that method.'],
+    { x: ['sempre più passi', 'more and more steps'], y: ['quanto sbaglia', 'how large the error is'] },
+  ),
+  light(['series:0', 'series:3'], (c) => [`Il metodo più semplice, sul prezzo: con il doppio dei passi l'errore si divide solo per ${c.F.num(halved(c, 0), 1)}.`, `The simplest method, on the price: with twice the steps the error is divided by ${c.F.num(halved(c, 0), 1)} only.`]),
+  light(['series:1', 'series:4'], (c) => [`Lo stesso metodo con una correzione in più: con il doppio dei passi l'errore si divide per ${c.F.num(halved(c, 1), 1)}.`, `The same method with one more correction: with twice the steps the error is divided by ${c.F.num(halved(c, 1), 1)}.`]),
+  pick(
+    ['Con il metodo semplice, per sbagliare 10 volte meno quanti passi in più servono?', 'With the simple method, how many more steps for an error 10 times smaller?'],
+    [
+      [['10 volte', '10 times'], false, ['Non bastano: 10 volte i passi riducono l\'errore di circa 3 volte. Ne servono 100 volte tanti.', 'Not enough: 10 times the steps make the error about 3 times smaller. It takes 100 times as many.']],
+      [['100 volte', '100 times'], true, ['È il prezzo di un metodo semplice. Con la correzione ne bastano circa 10 volte tanti.', 'That is the price of a simple method. With the correction about 10 times as many are enough.']],
+    ],
+  ),
+  so(['Sì, ma conviene di più un metodo migliore: a parità di passi sbaglia molto meno.', 'Yes, but a better method pays more: with the same steps its error is much smaller.']),
+);
+
+const tooLong = (p) => p.process === 'ou' && (p.theta * hw.HORIZON) / p.steps > 2;
+const eulerChart = guide(
+  ['Quanto corti devono essere i passi?', 'How short do the steps have to be?'],
+  look(
+    ['La linea sottile è quella giusta. L\'altra la insegue a passi: a ogni pallino guarda dove andare, poi tira dritto fino al successivo.', 'The thin line is the right one. The other chases it in steps: at each dot it looks where to go, then goes straight until the next.'],
+    { x: THE_TIME, y: ['il valore', 'the value'] },
+  ),
+  move('steps', (p) => p.steps >= 64, (c) => [`Aumentate i passi, almeno fino a ${c.F.int(64)}.`, `Increase the steps, to at least ${c.F.int(64)}.`], { after: ['Le due linee quasi si sovrappongono.', 'The two lines almost coincide.'] }),
+  move('steps', (p) => p.steps <= 4, (c) => [`Ora pochissimi: ${c.F.int(4)} o meno.`, `Now very few: ${c.F.int(4)} or fewer.`], {
+    after: (c) => (tooLong(c.params)
+      ? ['Ogni passo scavalca il livello e finisce più lontano di prima: il conto impazzisce.', 'Every step jumps over the level and lands further away than before: the computation goes wild.']
+      : ['L\'inseguitore taglia le curve e arriva da un\'altra parte.', 'The chaser cuts the corners and ends up somewhere else.']),
+  }),
+  so(['Abbastanza corti da non scavalcare il bersaglio: più la molla è dura, più devono essere corti.', 'Short enough not to overshoot the target: the stiffer the spring, the shorter they must be.']),
+);
+
+// --- riconoscere il processo
+
+const nullChart = guide(
+  ['Quanto deve essere strano un risultato per crederci?', 'How odd must a result be before we believe it?'],
+  look(
+    (c) => [
+      `Si prendono ${c.F.int(c.data.total)} linee che di sicuro non hanno nessuna molla, e a ognuna si dà un voto: più è a sinistra, più sembra che la molla ci sia.`,
+      `Take ${c.F.int(c.data.total)} lines that certainly have no spring, and give each a score: the further left, the more it looks as if there were one.`,
+    ],
+    { x: ['il voto della linea', 'the score of the line'], y: ['quante linee', 'how many lines'] },
+  ),
+  light('fisher', ['Verrebbe spontaneo usare la curva a campana. Ma le barre vere stanno molto più a sinistra: qui la campana inganna.', 'The bell curve would be the natural choice. But the true bars lie much further left: here the bell misleads.']),
+  light('marker', (c) => [
+    `Solo ${ofHundred(c, hw.SIGNIFICANCE)} linee su 100 finiscono per puro caso a sinistra di ${c.F.num(c.data.marker, 2)}. Da lì in poi si dice: qui la molla c'è.`,
+    `Only ${ofHundred(c, hw.SIGNIFICANCE)} lines out of 100 land left of ${c.F.num(c.data.marker, 2)} by pure chance. From there on we say: here there is a spring.`,
+  ]),
+  pick(
+    (c) => [`Fidandosi della campana la soglia sarebbe ${c.F.num(hw.normalQuantile(hw.SIGNIFICANCE), 2)}. Quante volte si vedrebbe una molla che non c'è?`, `Trusting the bell, the threshold would be ${c.F.num(hw.normalQuantile(hw.SIGNIFICANCE), 2)}. How often would we see a spring that is not there?`],
+    [
+      [['5 volte su 100', '5 times in 100'], false, ['È quello che la campana promette, ma non è quello che succede: guardate quante barre stanno a sinistra di quella soglia.', 'That is what the bell promises, not what happens: see how many bars lie left of that threshold.']],
+      [['Quasi una volta su due', 'Almost one time in two'], true, ['Con la soglia sbagliata il test non varrebbe quasi niente.', 'With the wrong threshold the test would be worth almost nothing.']],
+    ],
+  ),
+  so(['Più strano di quello che il caso fa quasi sempre. E per sapere che cosa fa il caso, qui lo si è simulato.', 'Odder than what chance does almost always. And to know what chance does, here we simulated it.']),
+);
+
+const powerChart = guide(
+  ['Quanto a lungo bisogna guardare per accorgersene?', 'How long must we watch before we notice?'],
+  look(
+    ['Qui la molla c\'è davvero. Ogni pallino dice quante volte il test se ne accorge.', 'Here the spring is really there. Each dot says how often the test notices it.'],
+    { x: ['si guarda sempre più a lungo', 'watching longer and longer'], y: ['quante volte se ne accorge', 'how often it notices'] },
+  ),
+  sketch('series:1', ['Disegnate quante volte, secondo voi, se ne accorge guardando sempre più a lungo.', 'Draw how often you think it notices, watching longer and longer.'], {
+    hide: 'series:0',
+    after: ['All\'inizio quasi mai, poi quasi sempre: in mezzo c\'è una salita ripida.', 'Almost never at first, then almost always: in between there is a steep climb.'],
+  }),
+  pick(
+    (c) => [`Stessa durata, ma ${c.F.int(hw.POWER_POINTS[1])} misure invece di ${c.F.int(hw.POWER_POINTS[0])}: aiuta?`, `The same time, but ${c.F.int(hw.POWER_POINTS[1])} measures instead of ${c.F.int(hw.POWER_POINTS[0])}: does it help?`],
+    [
+      [['Moltissimo', 'A lot'], false, ['No: le due linee quasi coincidono.', 'No: the two lines almost coincide.']],
+      [['Quasi per niente', 'Hardly at all'], true, ['Conta per quanto tempo si guarda, non quante volte.', 'What counts is how long you watch, not how many times.']],
+    ],
+  ),
+  so(['Abbastanza da vedere la linea andarsene e tornare parecchie volte. Guardare più spesso non basta.', 'Long enough to see the line leave and come back several times. Looking more often is not enough.']),
+);
+
+const middleOf = (c) => (Math.min(...valuesOf(c, 0)) + Math.max(...valuesOf(c, 0))) / 2;
+const quizChart = guide(
+  ['Questa linea ha una molla o va per conto suo?', 'Does this line have a spring, or does it wander?'],
+  look(
+    ['Una linea sola, nata da una delle due regole. Tocca a voi dire quale.', 'A single line, born from one of the two rules. It is up to you to say which.'],
+    { x: THE_TIME, y: ['il valore', 'the value'] },
+  ),
+  tell((c) => [
+    `Un trucco: guardate la riga a metà altezza. Chi ha la molla la attraversa di continuo, chi non ce l'ha resta a lungo da una parte. Questa la attraversa ${c.F.int(crossings(valuesOf(c, 0), middleOf(c)))} volte.`,
+    `A trick: look at the line halfway up. With a spring the path crosses it all the time, without one it stays on one side for long. This one crosses it ${c.F.int(crossings(valuesOf(c, 0), middleOf(c)))} times.`,
+  ], { marks: (c) => [level(middleOf(c))] }),
+  move(null, (p) => !!p.guesses && hw.quizAnswer(p) !== null, ['Scegliete con i pulsanti sotto il grafico: Ornstein-Uhlenbeck è quello con la molla.', 'Choose with the buttons below the chart: Ornstein-Uhlenbeck is the one with the spring.'], {
+    after: (c) => (hw.quizPath(c.params).truth === 'ou' ? ['La molla c\'era.', 'There was a spring.'] : ['Nessuna molla: andava per conto suo.', 'No spring: it was wandering.']),
+  }),
+  so(['A occhio ci si sbaglia facilmente: anche una linea senza molla ogni tanto sembra tornare. Per questo serve un test.', 'The eye is easily fooled: even a line with no spring sometimes seems to come back. That is why we need a test.']),
+);
+
+const isScans = (c) => c.params.series === 'scans';
+const seriesChart = guide(
+  ['E nella realtà, quale delle due regole vale?', 'And in the real world, which of the two rules holds?'],
+  look(
+    (c) => (isScans(c)
+      ? ['Due anni, giorno per giorno: quanti indirizzi hanno bussato alla porta SSH di una rete di sensori.', 'Two years, day by day: how many addresses knocked on the SSH port of a network of sensors.']
+      : ['Due anni, giorno per giorno: quanti dollari valeva un ether.', 'Two years, day by day: how many dollars an ether was worth.']),
+    { x: ['due anni, giorno per giorno', 'two years, day by day'], y: ['quanto vale quel giorno', 'its value on that day'] },
+  ),
+  light('series:0', ['Se il modello fosse giusto, 95 giorni su 100 starebbero in questa fascia.', 'If the model were right, 95 days out of 100 would be in this band.']),
+  move('series', (p) => p.series === 'ether', ['Passate al prezzo di Ethereum.', 'Switch to the price of Ethereum.'], {
+    after: ['Qui nessuna molla si vede: la linea se ne va da una parte e ci resta per mesi.', 'No spring to be seen here: the line drifts to one side and stays there for months.'],
+  }),
+  so(['Le scansioni hanno una molla: dopo un giorno strano tornano presto al solito livello. Il prezzo no, o almeno in due anni non si vede.', 'The scans have a spring: after an odd day they soon return to the usual level. The price does not, or at least two years do not show it.']),
+);
+
+/** The bar with something in it that lies furthest from the middle, and once in how many years the normal law would give a day like it or worse. */
+const farthest = (c) => c.data.bars.reduce((best, b, i) => (b.count > 0 && (best < 0 || Math.abs(b.from + b.to) > Math.abs(c.data.bars[best].from + c.data.bars[best].to)) ? i : best), -1);
+const yearsApart = (c) => {
+  const b = c.data.bars[farthest(c)];
+  return 1 / (2 * hw.normalSf(Math.min(Math.abs(b.from), Math.abs(b.to))) * 365.25);
+};
+const residualsChart = guide(
+  ['Il modello si aspetta anche i giorni eccezionali?', 'Does the model expect exceptional days too?'],
+  look(
+    ['Ogni giorno il modello prevede il successivo. Qui si contano i suoi errori: in mezzo i piccoli, ai lati i grossi.', 'Every day the model predicts the next. Here are its errors: the small ones in the middle, the large ones at the sides.'],
+    { x: ['quanto ha sbagliato', 'how wrong it was'], y: ['quanti giorni', 'how many days'] },
+  ),
+  light('curve', ['Se il modello fosse giusto le barre seguirebbero questa curva.', 'If the model were right the bars would follow this curve.']),
+  find((c) => ({ index: farthest(c) }), {
+    text: ['Trovate la barra più lontana dal centro: è piccolissima, cercatela ai due estremi.', 'Find the bar furthest from the middle: it is tiny, look at the two ends.'],
+    after: (c) => [`Secondo la curva un giorno così capita una volta ogni ${c.F.int(Math.max(1, yearsApart(c)))} anni.`, `According to the curve a day like this happens once every ${c.F.int(Math.max(1, yearsApart(c)))} years.`],
+  }),
+  so(['No: nella realtà i giorni estremi sono molto più frequenti di quanto il modello creda. Va bene per i giorni normali.', 'No: in reality extreme days are far more frequent than the model believes. It is fine for ordinary days.']),
+);
+
+// ---------------------------------------------------------------------------
+// 2. Dalla multinomiale alla Poisson
+// ---------------------------------------------------------------------------
+
+const COUNTS = { x: ['eventi del primo tipo', 'events of the first type'], y: ['eventi del secondo tipo', 'events of the second type'] };
+const mapDifference = guide(
+  ['La formula semplice può sostituire quella vera?', 'Can the simple formula stand in for the true one?'],
+  look(
+    (c) => [
+      `Si fanno ${c.F.int(c.params.n)} prove, e ognuna può dare un evento di due tipi oppure niente. Ogni casella è un risultato possibile.`,
+      `Make ${c.F.int(c.params.n)} trials, each of which gives an event of one of two types, or nothing. Each cell is a possible outcome.`,
+    ],
+    COUNTS,
+  ),
+  light('more', ['Più il colore è pieno, meno le due formule sono d\'accordo. Su queste caselle la formula vera dà più probabilità di quella semplice.', 'The fuller the colour, the less the two formulas agree. On these cells the true one gives more probability than the simple one.']),
+  light('less', ['Su queste ne dà di meno: sono i risultati con tanti eventi, che con poche prove non ci stanno.', 'On these it gives less: they are the outcomes with many events, which do not fit in a few trials.']),
+  move('n', (p) => p.n >= 100, (c) => [`Aumentate le prove, almeno fino a ${c.F.int(100)}.`, `Increase the trials, to at least ${c.F.int(100)}.`], { after: ['La mappa si svuota: le due formule dicono quasi la stessa cosa.', 'The map fades out: the two formulas say almost the same.'] }),
+  so(['Sì, quando le prove sono tante e gli eventi rari: basta la formula di Poisson, una per ogni tipo di evento.', 'Yes, when the trials are many and the events rare: Poisson\'s formula is enough, one for each type of event.']),
+);
+
+const mapProbability = guide(
+  ['Quali risultati sono i più probabili?', 'Which outcomes are the most likely?'],
+  look(['Ogni casella è un risultato possibile: quanti eventi del primo tipo e quanti del secondo. Più è colorata, più è probabile.', 'Each cell is a possible outcome: how many events of the first type and how many of the second. The stronger the colour, the more likely.'], COUNTS),
+  find((c) => likeliest(c), {
+    text: ['Trovate la casella più colorata: passateci sopra, o toccatela.', 'Find the cell with the strongest colour: move over it, or tap it.'],
+    after: ['Sta vicino al punto, che segna quanti eventi ci si aspetta in media.', 'It lies near the point, which marks how many events we expect on average.'],
+  }),
+  tell(['Ora trascinate il punto da un\'altra parte: la macchia di colore lo segue.', 'Now drag the point somewhere else: the patch of colour follows it.'], { light: 'mean' }),
+  so(['Quelli vicini ai conteggi attesi. Più ci si allontana, più il colore svanisce.', 'Those near the expected counts. The further away, the more the colour fades.']),
+);
+
+const distancesChart = guide(
+  ['Quanto si sbaglia usando la formula semplice?', 'How far off is the simple formula?'],
+  look(
+    ['Quanto sono diverse le due formule, con sempre più prove. In basso vuol dire quasi uguali.', 'How different the two formulas are, with more and more trials. Low means almost equal.'],
+    { x: ['sempre più prove', 'more and more trials'], y: ['quanto sono diverse', 'how different they are'] },
+  ),
+  pick(
+    ['Con 10 volte più prove, quanto si riduce l\'errore?', 'With 10 times more trials, how much smaller is the error?'],
+    [
+      [['Circa 10 volte', 'About 10 times'], true, (c) => [`Da ${c.F.int(1000)} a ${c.F.int(10000)} prove passa da ${c.F.sig3(valueAt(c, 0, 1000))} a ${c.F.sig3(valueAt(c, 0, 10000))}.`, `From ${c.F.int(1000)} to ${c.F.int(10000)} trials it goes from ${c.F.sig3(valueAt(c, 0, 1000))} to ${c.F.sig3(valueAt(c, 0, 10000))}.`]],
+      [['Circa 3 volte', 'About 3 times'], false, (c) => [`Di più: da ${c.F.int(1000)} a ${c.F.int(10000)} prove passa da ${c.F.sig3(valueAt(c, 0, 1000))} a ${c.F.sig3(valueAt(c, 0, 10000))}, circa 10 volte.`, `More: from ${c.F.int(1000)} to ${c.F.int(10000)} trials it goes from ${c.F.sig3(valueAt(c, 0, 1000))} to ${c.F.sig3(valueAt(c, 0, 10000))}, about 10 times.`]],
+    ],
+  ),
+  light(['series:2', 'series:3'], ['Queste due linee sono garanzie: l\'errore vero non le supera mai. Sono più alte del necessario, ma si calcolano in un attimo.', 'These two lines are guarantees: the true error never goes above them. They are higher than needed, but they take a moment to compute.']),
+  so(['Poco, e sempre meno: l\'errore scende allo stesso ritmo con cui crescono le prove.', 'Little, and less and less: the error falls as fast as the trials grow.']),
+);
+
+// ---------------------------------------------------------------------------
+// 3. Le disuguaglianze
+// ---------------------------------------------------------------------------
+
+const isMarkov = (c) => c.params.inequality === 'markov';
+const massesChart = guide(
+  ['Quanta probabilità può stare oltre una soglia?', 'How much probability can lie beyond a threshold?'],
+  look(
+    ['Ogni barra dice quanto è probabile un numero. Tutte insieme fanno 1.', 'Each bar says how likely a number is. All together they make 1.'],
+    { x: ['il numero che esce', 'the number that comes up'], y: ['quanto è probabile', 'how likely it is'] },
+  ),
+  light(['beyond', 'threshold'], (c) => {
+    const f = hw.massFacts(c.params);
+    return isMarkov(c)
+      ? [`Queste barre stanno dalla soglia in su. Insieme valgono ${c.F.num(f.exact, 3)}.`, `These bars are at the threshold or above it. Together they are worth ${c.F.num(f.exact, 3)}.`]
+      : [`Queste barre stanno lontano dalla media, da una parte o dall'altra. Insieme valgono ${c.F.num(f.exact, 3)}.`, `These bars are far from the average, on one side or the other. Together they are worth ${c.F.num(f.exact, 3)}.`];
+  }),
+  move(null, (p) => (p.inequality === 'markov' ? p.a >= 8 : p.eps >= 5), (c) => [`Trascinate verso destra il punto sull'asse${isMarkov(c) ? `, almeno fino a ${c.F.plain(8)}` : ''}.`, `Drag the point on the axis to the right${isMarkov(c) ? `, at least to ${c.F.plain(8)}` : ''}.`], {
+    after: (c) => {
+      const f = hw.massFacts(c.params);
+      return [`Ora oltre la soglia c'è ${c.F.num(f.exact, 3)}, e la garanzia è scesa a ${c.F.num(Math.min(1, f.bound), 3)}.`, `Now ${c.F.num(f.exact, 3)} lies beyond the threshold, and the guarantee has dropped to ${c.F.num(Math.min(1, f.bound), 3)}.`];
+    },
+  }),
+  so((c) => {
+    const f = hw.massFacts(c.params);
+    return isMarkov(c)
+      ? [`Mai più della media divisa per la soglia, qui ${c.F.num(Math.min(1, f.bound), 3)}. Vale qualunque forma abbiano le barre: provate a cambiarle.`, `Never more than the average divided by the threshold, here ${c.F.num(Math.min(1, f.bound), 3)}. It holds whatever the shape of the bars: try to change them.`]
+      : [`Mai più di ${c.F.num(Math.min(1, f.bound), 3)}: lo garantiscono la media e quanto le barre sono sparpagliate, qualunque forma abbiano.`, `Never more than ${c.F.num(Math.min(1, f.bound), 3)}: the average and the spread of the bars guarantee it, whatever their shape.`];
+  }),
+);
+
+/** The same picture for the box of 3.3 and for the continuous laws of 3.4: the area under the curve and the rectangle inside it. `factsOf(c)` gives its numbers, `ask` the question. */
+const areaChart = (factsOf, ask) => {
+  const markov = (c) => factsOf(c).inequality === 'markov';
+  return guide(
+    ask,
+    look(
+      (c) => (markov(c)
+        ? ['La curva dice quanto è probabile arrivare almeno a una certa soglia. Parte da 1 e scende.', 'The curve says how likely it is to reach at least a certain threshold. It starts from 1 and goes down.']
+        : ['La curva dice quanto è probabile allontanarsi dalla media almeno di un tanto (qui al quadrato). Parte da 1 e scende.', 'The curve says how likely it is to be at least so far from the average (here squared). It starts from 1 and goes down.']),
+      { x: ['soglia sempre più alta', 'a higher and higher threshold'], y: ['probabilità di arrivarci', 'probability of reaching it'] },
+    ),
+    light('area', (c) => {
+      const area = c.F.num(factsOf(c).area, 2);
+      return markov(c)
+        ? [`Tutta l'area sotto la curva vale ${area}: è proprio la media.`, `The whole area under the curve is ${area}: exactly the average.`]
+        : [`Tutta l'area sotto la curva vale ${area}: è la varianza, cioè quanto i valori sono sparpagliati.`, `The whole area under the curve is ${area}: it is the variance, that is how spread out the values are.`];
+    }),
+    light('rectangle', (c) => {
+      const f = factsOf(c);
+      return [`Questo rettangolo è largo quanto la soglia e alto quanto la probabilità di superarla: la sua area è ${c.F.num(f.level * f.exact, 2)}.`, `This rectangle is as wide as the threshold and as tall as the probability of passing it: its area is ${c.F.num(f.level * f.exact, 2)}.`];
+    }),
+    pick(
+      ['Può il rettangolo avere più area della curva?', 'Can the rectangle have more area than the curve?'],
+      [
+        [['Sì, con una soglia giusta', 'Yes, with the right threshold'], false, ['No: provate a spostare la soglia. Il rettangolo tocca la curva solo con l\'angolo, e il resto le sta sotto.', 'No: try to move the threshold. The rectangle touches the curve only with its corner, and the rest lies below it.']],
+        [['No, ci sta sempre dentro', 'No, it always fits inside'], true, ['Tocca la curva solo con l\'angolo, e il resto le sta sotto.', 'It touches the curve only with its corner, and the rest lies below it.']],
+      ],
+    ),
+    so((c) => (markov(c)
+      ? ['Perché il rettangolo sta sempre dentro l\'area: soglia per probabilità non può superare la media.', 'Because the rectangle always fits inside the area: threshold times probability cannot exceed the average.']
+      : ['Perché il rettangolo sta sempre dentro l\'area: soglia per probabilità non può superare la varianza.', 'Because the rectangle always fits inside the area: threshold times probability cannot exceed the variance.'])),
+  );
+};
+
+/** The share of the probability beyond the threshold, in words. */
+const beyondOf = (c) => {
+  const f = hw.densityFacts(c.params);
+  return { exact: ofHundred(c, f.exact), bound: ofHundred(c, Math.min(1, f.bound)), markov: f.inequality === 'markov' };
+};
+const densityChart = guide(
+  ['Quanto è raro finire oltre la soglia?', 'How rare is it to land beyond the threshold?'],
+  look(
+    ['Dove la curva è alta i valori sono comuni, dove è bassa sono rari. La probabilità è l\'area sotto la curva, e tutta insieme fa 1.', 'Where the curve is high the values are common, where it is low they are rare. Probability is the area under the curve, and all of it makes 1.'],
+    { x: ['il valore che esce', 'the value that comes up'], y: ['quanto è comune', 'how common it is'] },
+  ),
+  light('tail', (c) => {
+    const { exact, markov } = beyondOf(c);
+    return markov
+      ? [`La parte colorata è oltre la soglia: ${exact} su 100.`, `The coloured part is beyond the threshold: ${exact} out of 100.`]
+      : [`La parte colorata è lontana dalla media, da una parte e dall'altra: ${exact} su 100.`, `The coloured part is far from the average, on both sides: ${exact} out of 100.`];
+  }),
+  move((c) => (beyondOf(c).markov ? 'a' : 'k'), (p) => (hw.densityFacts(p).inequality === 'markov' ? p.a >= 4 : p.k >= 3), (c) => {
+    const to = c.F.plain(beyondOf(c).markov ? 4 : 3);
+    return [`Trascinate la soglia verso destra, almeno fino a ${to}.`, `Drag the threshold to the right, at least to ${to}.`];
+  }, {
+    handle: (c) => (beyondOf(c).markov ? 'a' : 'k'),
+    after: (c) => {
+      const { exact, bound } = beyondOf(c);
+      return [`Ora oltre la soglia resta ${exact} su 100. La disuguaglianza, senza guardare la curva, ne garantiva al più ${bound}.`, `Now ${exact} out of 100 is left beyond it. The inequality, without looking at the curve, guaranteed at most ${bound}.`];
+    },
+  }),
+  so(['Quasi sempre molto più raro di quanto la disuguaglianza prometta: lei deve valere per ogni curva, anche per la peggiore.', 'Almost always much rarer than the inequality promises: it has to hold for every curve, even for the worst.']),
+);
+
+const LAWS = { uniform: ['Uniforme', 'Uniform'], exponential: ['Esponenziale', 'Exponential'], lognormal: ['Lognormale', 'Lognormal'], pareto: ['Pareto', 'Pareto'], normal: ['Normale', 'Normal'] };
+const tailsChart = (inequality) => {
+  // the law whose true probability is the largest at the end of the chart
+  const closest = (c) => lawsFor(inequality).reduce((best, key, i) => (last(valuesOf(c, i + 1)) > last(valuesOf(c, best + 1)) ? i : best), 0);
+  const why = (c) => {
+    const i = closest(c);
+    const [bound, exact] = [last(valuesOf(c, 0)), last(valuesOf(c, i + 1))].map((v) => c.F.sig3(v));
+    return [`All'ultimo valore la garanzia è ${bound}, e la più vicina è ${LAWS[lawsFor(inequality)[i]][0]} con ${exact}: ha la coda più pesante, cioè i valori estremi meno rari.`, `At the last value the guarantee is ${bound}, and the closest is ${LAWS[lawsFor(inequality)[i]][1]} with ${exact}: it has the heaviest tail, so extreme values are less rare.`];
+  };
+  return guide(
+    ['La garanzia è molto più larga della realtà?', 'Is the guarantee much looser than reality?'],
+    look(
+      ['La linea spessa è la garanzia: la probabilità vera non la supera mai. Le altre sono le probabilità vere di leggi diverse.', 'The thick line is the guarantee: the true probability never goes above it. The others are the true probabilities of different laws.'],
+      { x: ['soglia sempre più lontana', 'a threshold further and further'], y: ['probabilità di superarla', 'probability of passing it'] },
+    ),
+    tell([`${POWERS[0]} Anche una distanza piccola sul disegno, quindi, è grande davvero.`, `${POWERS[1]} So even a small distance on the drawing is a large one.`]),
+    pick(
+      ['Guardate in fondo a destra: quale legge resta più vicina alla garanzia?', 'Look at the far right: which law stays closest to the guarantee?'],
+      lawsFor(inequality).map((key, i) => [LAWS[key], (c) => closest(c) === i, why]),
+    ),
+    so(['Quasi sempre sì: è il prezzo di una promessa che vale per tutte le leggi, senza sapere quale si ha davanti.', 'Almost always, yes: that is the price of a promise that holds for every law, without knowing which one we have.']),
+  );
+};
+
+const THREE = 3;
+const boundsChart = guide(
+  ['Sapere di più permette di promettere di più?', 'Does knowing more let us promise more?'],
+  look(
+    ['Ogni linea continua è una promessa: "oltre questa distanza dalla media, non più di tanto". Più è in basso, più è utile.', 'Each solid line is a promise: "beyond this distance from the average, no more than this much". The lower, the more useful.'],
+    { x: ['sempre più lontano dalla media', 'further from the average'], y: ['probabilità di arrivarci', 'probability of getting there'] },
+  ),
+  light('series:0', (c) => [`Chebyshev non sa niente della forma. A ${THREE} deviazioni standard promette al più ${ofHundred(c, hw.chebyshevBound(THREE))} su 100.`, `Chebyshev knows nothing about the shape. At ${THREE} standard deviations it promises at most ${ofHundred(c, hw.chebyshevBound(THREE))} out of 100.`]),
+  light('series:1', (c) => [`Se si sa che la curva ha un solo picco, si scende a ${ofHundred(c, hw.unimodalBound(THREE))}.`, `If we know that the curve has a single peak, it goes down to ${ofHundred(c, hw.unimodalBound(THREE))}.`]),
+  find((c) => ({ index: c.data.x.indexOf(THREE) }), {
+    text: ['Trovate il punto a 3 deviazioni standard e leggete tutti i numeri insieme.', 'Find the point at 3 standard deviations and read all the numbers together.'],
+    after: (c) => [`Le linee tratteggiate sono la curva a campana vera: appena ${ofHundred(c, hw.normalTwoSided(THREE).p)} su 100.`, `The dashed lines are the true bell curve: barely ${ofHundred(c, hw.normalTwoSided(THREE).p)} out of 100.`],
+  }),
+  so(['Sì, e molto. Ma se quello che si credeva di sapere è falso, la promessa non vale più.', 'Yes, and by a lot. But if what we thought we knew is false, the promise no longer holds.']),
+);
+
+const ruleRow = (c, rule) => hw.alarmFacts(c.params).rows.find((r) => r.rule === rule);
+const days = (c, share) => (Math.round(100 * share) === 1 ? ['1 giorno su 100', '1 day out of 100'] : [`${ofHundred(c, share)} giorni su 100`, `${ofHundred(c, share)} days out of 100`]);
+const alarmChart = guide(
+  ['Quando deve suonare un allarme?', 'When should an alarm go off?'],
+  look(
+    ['Quanti indirizzi hanno bussato, giorno per giorno. Ogni linea tratteggiata è una regola: sopra la linea, l\'allarme suona.', 'How many addresses knocked, day by day. Each dashed line is a rule: above the line, the alarm goes off.'],
+    { x: ['due anni, giorno per giorno', 'two years, day by day'], y: ['indirizzi al giorno', 'addresses per day'] },
+  ),
+  light('series:2', (c) => {
+    const t = ruleRow(c, 'markov').threshold;
+    const times = c.F.num(t / hw.alarmFacts(c.params).mean, 0);
+    return [`Markov conosce solo la media, e per non sbagliare mette la soglia a ${c.F.int(t)}: ${times} volte la media. Non suona quasi mai.`, `Markov knows only the average, and to be safe puts the threshold at ${c.F.int(t)}: ${times} times the average. It almost never goes off.`];
+  }),
+  light('series:8', (c) => {
+    const [it, en] = days(c, c.params.alpha);
+    return [`Questa regola guarda i giorni passati, e sceglie la soglia superata solo in ${it}: ${c.F.int(ruleRow(c, 'quantile').threshold)}.`, `This rule looks at the past days, and picks the threshold passed on only ${en}: ${c.F.int(ruleRow(c, 'quantile').threshold)}.`];
+  }),
+  move('alpha', (p) => p.alpha <= 0.01, (c) => [`Chiedete meno falsi allarmi: al più ${days(c, 0.01)[0]}.`, `Ask for fewer false alarms: at most ${days(c, 0.01)[1]}.`], {
+    after: ['Tutte le soglie salgono: meno falsi allarmi, ma è più facile che un attacco passi inosservato.', 'All the thresholds go up: fewer false alarms, but an attack goes unnoticed more easily.'],
+  }),
+  so(['Dipende da quanto ci si fida che domani somigli a ieri. Chi non si fida di niente mette una soglia sicura, ma quasi inutile.', 'It depends on how much we trust tomorrow to look like yesterday. Trusting nothing gives a threshold that is safe, but almost useless.']),
+);
+
+// ---------------------------------------------------------------------------
+
+/** The guides by the name of their chart: 'section/figure', as in view.js. */
+const GUIDES = Object.freeze({
+  'bridge/paths': bridgePaths,
+  'bridge/distance': bridgeDistance,
+  'gbm/fan': gbmFan,
+  'gbm/law': gbmLaw,
+  'ou/fan': ouFan,
+  'ou/law': ouLaw,
+  'compare/variance': compareVariance,
+  'compare/memory': compareMemory,
+  'tryPair/pair': pairChart,
+  'tryPair/noise': pairNoise,
+  'tryPair/left': pairLeft,
+  'error/errors': errorChart,
+  'tryEuler/euler': eulerChart,
+  'recognize/null': nullChart,
+  'recognize/power': powerChart,
+  'tryGuess/quiz': quizChart,
+  'real/series': seriesChart,
+  'real/residuals': residualsChart,
+  'tryLimit/map-difference': mapDifference,
+  'tryLimit/map-probability': mapProbability,
+  'tryLimit/distances': distancesChart,
+  'tryMasses/masses': massesChart,
+  'tryMasses/survival': areaChart((c) => hw.massFacts(c.params), ['Perché quel limite non si può superare?', 'Why can that limit never be broken?']),
+  'continuous/density': densityChart,
+  'continuous/survival': areaChart((c) => hw.densityFacts(c.params), ['Perché la garanzia vale per ogni curva?', 'Why does the guarantee hold for every curve?']),
+  'continuous/tails-markov': tailsChart('markov'),
+  'continuous/tails-chebyshev': tailsChart('chebyshev'),
+  'tighter/bounds': boundsChart,
+  'alarm/alarm': alarmChart,
+});
+
+return { GUIDES };
 })();
 
 var texts$ = (function () {
@@ -3720,6 +6481,8 @@ var texts$ = (function () {
 // una stringa e' un paragrafo, { bold } un enunciato, { formulas } righe di
 // formule.
 const hw = Homework10;
+const { glue } = glue$;
+const { GUIDES } = guides$;
 const { pParts } = view$;
 
 /** The assignment as the professor wrote it, in English. */
@@ -3779,6 +6542,8 @@ function formatters(decimal, thousands, na, times) {
       const { m, e } = pParts(p, log10p);
       return `${local(m.toFixed(2))} ${times} 10^${e}`;
     },
+    // the last touch to the words of the guides: short formulas stay on one line, as in the blocks of view.js
+    finish: glue,
   };
 }
 
@@ -3836,6 +6601,7 @@ const timesIt = (bound, exact) => (exact > 0 ? `${IT.num(bound / exact, 1)} volt
 
 const it = {
   fmt: IT,
+  guides: GUIDES,
   original: ORIGINAL,
   ui: {
     index: 'Indice',
@@ -4687,6 +7453,7 @@ const timesEn = (bound, exact) => (exact > 0 ? `${EN.num(bound / exact, 1)} time
 
 const en = {
   fmt: EN,
+  guides: GUIDES,
   original: ORIGINAL,
   ui: {
     index: 'Contents',
@@ -5668,6 +8435,8 @@ function makeFigure(block, page, { wide = true, table = null } = {}) {
     animation: block.animation || null,
     handles: block.handles || null,
     pending: !!block.pending,
+    guide: block.guide || null,
+    format: block.format || null,
   });
   return {
     node,
@@ -5748,10 +8517,10 @@ function makeEditor(block, page) {
     onChange: (at) => now.onChange(at),
     requestDraw: () => chart && chart.redraw(),
   });
-  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
+  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' }, guide: block.guide || null, format: block.format || null });
   chart = source.chart;
   return {
-    node: h('div', null, source.stage, kit.legend(block.legend, (parts) => editor.setHidden(parts), hidden, palette())),
+    node: h('div', null, source.stage, kit.legend(block.legend, (parts) => editor.setHidden(parts), hidden, palette(), (parts) => chart.setLight(parts))),
     update(next) {
       now = next;
       view.followBlock(editor, next);

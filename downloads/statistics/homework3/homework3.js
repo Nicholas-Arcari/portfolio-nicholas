@@ -1421,6 +1421,9 @@ function drawQQ(canvas, { points, lo, hi, ticks = [], xLo = null, xHi = null, yL
   ctx.restore();
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+const chartFamilies = new Map([[drawLineChart, 'lines'], [drawHistogram, 'histogram'], [drawQQ, 'quantiles']]);
+
 /** The height that a chart function gives a canvas of this width, to reserve the space before drawing. */
 function chartHeight(draw, data, width) {
   if (draw === drawLineChart) return lineLayout(data, width).height;
@@ -2489,7 +2492,7 @@ function runCli(argv, print = console.log) {
 /** True under Node, where the downloadable program can run runCli. */
 const isNode = typeof process !== 'undefined' && !!(process.versions && process.versions.node);
 
-return { MODELS, QUANTITIES, DEFAULT_P, DEFAULT_N, DEFAULT_M, DEFAULT_SEED, LIMITS, DEFAULT_EPSILON, EPSILON_RANGE, N_GRID, checkpoints, SMALL_N, BLOCKS, MIN_GROUPS, SIGNIFICANCE, BERRY_ESSEEN_C, parseInteger, parseProbability, checkParams, splitMix64, xoshiro128ss, attackerState, attackerGenerator, stepRule, randomSeed, modelMoments, quantityScale, quantityMoments, fourthMoment, binomialPmf, exactLaw, beyondEpsilon, exactExceedance, chebyshevBound, hoeffdingBound, normalExceedance, berryEsseen, standardAtoms, correctedNormal, simulateSteps, runSteps, runStepsAsync, chiSquarePValue, twoSidedNormalTail, normalPdf, normalSf, normalCdf, normalQuantile, kolmogorovSf, ksPValue, KS_MEAN, distanceToContinuous, distanceToLattice, latticeMoments, sampleMoments, goodnessOfFit, independenceTest, meanTest, varianceTest, jarqueBera, ksTest, wilsonInterval, fitLine, expectedMaxDiscrete, expectedMaxNormal, arcsineCdf, arcsineDensity, returnProbabilities, discreteArcsine, curveGrid, distanceCurveSteps, exploreSteps, explore, exploreAsync, statisticalTests, TEST_LABELS, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawQQ, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachChartTooltip, attachPointerLabel, quantityValue, iteratedLogarithm, createTrajectoryAnimation, CHECK_VECTORS, verifyAll, runCli, isNode };
+return { MODELS, QUANTITIES, DEFAULT_P, DEFAULT_N, DEFAULT_M, DEFAULT_SEED, LIMITS, DEFAULT_EPSILON, EPSILON_RANGE, N_GRID, checkpoints, SMALL_N, BLOCKS, MIN_GROUPS, SIGNIFICANCE, BERRY_ESSEEN_C, parseInteger, parseProbability, checkParams, splitMix64, xoshiro128ss, attackerState, attackerGenerator, stepRule, randomSeed, modelMoments, quantityScale, quantityMoments, fourthMoment, binomialPmf, exactLaw, beyondEpsilon, exactExceedance, chebyshevBound, hoeffdingBound, normalExceedance, berryEsseen, standardAtoms, correctedNormal, simulateSteps, runSteps, runStepsAsync, chiSquarePValue, twoSidedNormalTail, normalPdf, normalSf, normalCdf, normalQuantile, kolmogorovSf, ksPValue, KS_MEAN, distanceToContinuous, distanceToLattice, latticeMoments, sampleMoments, goodnessOfFit, independenceTest, meanTest, varianceTest, jarqueBera, ksTest, wilsonInterval, fitLine, expectedMaxDiscrete, expectedMaxNormal, arcsineCdf, arcsineDensity, returnProbabilities, discreteArcsine, curveGrid, distanceCurveSteps, exploreSteps, explore, exploreAsync, statisticalTests, TEST_LABELS, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawQQ, chartFamilies, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachChartTooltip, attachPointerLabel, quantityValue, iteratedLogarithm, createTrajectoryAnimation, CHECK_VECTORS, verifyAll, runCli, isNode };
 })();
 
 // src/pages/statistics/hw3/standalone/cli.js

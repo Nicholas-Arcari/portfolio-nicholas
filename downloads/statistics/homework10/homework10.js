@@ -2335,6 +2335,9 @@ function drawPlane(canvas, data, palette = DEFAULT_PALETTE) {
 
 // --- Le funzioni comuni dei grafici: altezza, vista, che cosa c'e' sotto il puntatore
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+const chartFamilies = new Map([[drawLineChart, 'lines'], [drawHistogram, 'histogram'], [drawPlane, 'plane']]);
+
 /** The height of the canvas of a chart at this width. */
 function chartHeight(draw, data, width) {
   if (draw === drawLineChart) return lineLayout(data, width).height;
@@ -2791,7 +2794,8 @@ function attachHandlesEditor(canvas, options) {
   };
 
   const widthOf = (known) => known || width || canvas.clientWidth || 480;
-  const planeData = (view, known) => withView(drawPlane, { ...scene(state(), widthOf(known)), hidden, decimal }, view);
+  // `off`: parts left out besides those the legend hides, when the kit draws one part apart from the others
+  const planeData = (view, known, off = []) => withView(drawPlane, { ...scene(state(), widthOf(known)), hidden: off.length ? [...hidden, ...off] : hidden, decimal }, view);
   const geometry = (view = shown, known = width) => {
     const w = widthOf(known);
     const data = planeData(view, w);
@@ -2804,13 +2808,13 @@ function attachHandlesEditor(canvas, options) {
       pixel: (data.x1 - data.x0) / L.w,
     };
   };
-  const paint = (target, view, known) => {
+  const paint = (target, view, known, pal = palette, off = [], bare = false) => {
     shown = view;
     if (known) width = known;
     const G = geometry(view, known);
-    drawPlane(target, { ...G.data, width: known || 0 }, palette);
+    drawPlane(target, { ...(off.length ? planeData(view, widthOf(known), off) : G.data), ...(bare ? { xName: null, yName: null } : {}), width: known || 0 }, pal);
     const id = ids[selected];
-    if (focused && visibleHandle(id)) {
+    if (focused && visibleHandle(id) && !off.includes(parts[id])) {
       const ctx = target.getContext('2d');
       ctx.save();
       ctx.beginPath();
@@ -2991,7 +2995,9 @@ function attachHandlesEditor(canvas, options) {
     },
     redraw: () => render(),
     // a source of the kit (chartkit/kitSource.js)
-    draw: (target, view, known) => paint(target, view, known),
+    kind: 'plane',
+    data: () => planeData(null, width),
+    draw: (target, view, known, pal, off, bare) => paint(target, view, known, pal && { ...DEFAULT_PALETTE, ...pal }, off, bare),
     frame: (view, known) => chartFrame(drawPlane, planeData(view, known), known),
     height: (known) => planeLayout(planeData(null, known), known).height,
     locate(x, y, view, known) {
@@ -3247,7 +3253,7 @@ function runCli(argv, print = console.log) {
   return failed.length ? 1 : 0;
 }
 
-return { DEFAULT_SEED, SIGNIFICANCE, HORIZON, STEPS, KEEP_EVERY, SHOWN, START, DRIFTS, VOLATILITIES, PULLS, DIFFUSIONS, PATH_COUNTS, GBM_DEFAULT, OU_DEFAULT, LIMITS, parseInteger, parseDecimal, splitMix64, xoshiro128ss, STREAMS, streamState, generator, uniform53, randomSeed, normalSampler, runStepsAsync, runAll, logGamma, phi, normalCdf, normalSf, normalTwoSided, normalQuantile, gammaRegularized, chiSquareTest, poissonPmf, binomialPmf, summary, sampleQuantile, correlation, ksStatistic, KS_EXACT_MAX, kolmogorovCdf, kolmogorovSf, ksTest, ksAgainst, ljungBox, MIN_EXPECTED, chiSquareFit, gridPath, INCREMENTS, JUMP_RATES, JUMP_RATE_DEFAULT, BROWNIAN_STEPS, bridgePaths, walkDistance, poissonDistance, growthRate, stationarySd, halfLife, GBM, OU, PROCESSES, trajectorySteps, trajectoryFacts, memoryOf, belowStart, CALIBRATION, calibrationSteps, PAIR_STEPS, SHOCKS, PAIR_DEFAULT, pairPaths, strongErrorGbm, strongErrorOu, eulerStationaryVariance, STRONG_STEPS, STRONG_DEFAULT, strongSteps, strongCurves, EULER_STEPS, EULER_DEFAULT, eulerPaths, fitGbm, fitOu, dickeyFuller, dfCritical, dfNullSteps, countAtMost, dfPValue, QUIZ_STEPS, QUIZ_LEVELS, QUIZ_DEFAULT, quizPath, quizAnswer, quizGuess, quizNext, POWER_LENGTHS, POWER_POINTS, powerSteps, SERIES, SERIES_KEYS, SERIES_DAYS, seriesDate, seriesFacts, TRIALS, LIMIT_DEFAULT, LAMBDA_MAX, MAP_SIDE, logRatio, poissonProduct, multinomialPmf, totalVariation, firstOrder, leCamBound, barbourHallBound, countCorrelation, rareCounts, SAMPLE_TRIALS, VECTORS, SAMPLES, limitSampleSteps, poissonGivenTotal, multinomialSplit, markovBound, chebyshevBound, cantelliBound, unimodalBound, chernoffNormal, ATOMS, MASS_PRESETS, MASS_DEFAULT, discreteLaw, massAbove, massBeyond, survivalSteps, massFacts, DENSITIES, DENSITY_KEYS, DENSITY_MEAN, DENSITY_DEFAULT, densityBeyond, densityFacts, ALPHAS, ALARM_DEFAULT, RULES, alarmThresholds, alarmFacts, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawPlane, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachPointerLabel, curvePoints, attachHandlesEditor, CHECK_VECTORS, CHECK_GROUPS, verifyOne, verifyAll, runCli };
+return { DEFAULT_SEED, SIGNIFICANCE, HORIZON, STEPS, KEEP_EVERY, SHOWN, START, DRIFTS, VOLATILITIES, PULLS, DIFFUSIONS, PATH_COUNTS, GBM_DEFAULT, OU_DEFAULT, LIMITS, parseInteger, parseDecimal, splitMix64, xoshiro128ss, STREAMS, streamState, generator, uniform53, randomSeed, normalSampler, runStepsAsync, runAll, logGamma, phi, normalCdf, normalSf, normalTwoSided, normalQuantile, gammaRegularized, chiSquareTest, poissonPmf, binomialPmf, summary, sampleQuantile, correlation, ksStatistic, KS_EXACT_MAX, kolmogorovCdf, kolmogorovSf, ksTest, ksAgainst, ljungBox, MIN_EXPECTED, chiSquareFit, gridPath, INCREMENTS, JUMP_RATES, JUMP_RATE_DEFAULT, BROWNIAN_STEPS, bridgePaths, walkDistance, poissonDistance, growthRate, stationarySd, halfLife, GBM, OU, PROCESSES, trajectorySteps, trajectoryFacts, memoryOf, belowStart, CALIBRATION, calibrationSteps, PAIR_STEPS, SHOCKS, PAIR_DEFAULT, pairPaths, strongErrorGbm, strongErrorOu, eulerStationaryVariance, STRONG_STEPS, STRONG_DEFAULT, strongSteps, strongCurves, EULER_STEPS, EULER_DEFAULT, eulerPaths, fitGbm, fitOu, dickeyFuller, dfCritical, dfNullSteps, countAtMost, dfPValue, QUIZ_STEPS, QUIZ_LEVELS, QUIZ_DEFAULT, quizPath, quizAnswer, quizGuess, quizNext, POWER_LENGTHS, POWER_POINTS, powerSteps, SERIES, SERIES_KEYS, SERIES_DAYS, seriesDate, seriesFacts, TRIALS, LIMIT_DEFAULT, LAMBDA_MAX, MAP_SIDE, logRatio, poissonProduct, multinomialPmf, totalVariation, firstOrder, leCamBound, barbourHallBound, countCorrelation, rareCounts, SAMPLE_TRIALS, VECTORS, SAMPLES, limitSampleSteps, poissonGivenTotal, multinomialSplit, markovBound, chebyshevBound, cantelliBound, unimodalBound, chernoffNormal, ATOMS, MASS_PRESETS, MASS_DEFAULT, discreteLaw, massAbove, massBeyond, survivalSteps, massFacts, DENSITIES, DENSITY_KEYS, DENSITY_MEAN, DENSITY_DEFAULT, densityBeyond, densityFacts, ALPHAS, ALARM_DEFAULT, RULES, alarmThresholds, alarmFacts, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawPlane, chartFamilies, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachPointerLabel, curvePoints, attachHandlesEditor, CHECK_VECTORS, CHECK_GROUPS, verifyOne, verifyAll, runCli };
 })();
 
 // src/pages/statistics/hw10/standalone/cli.js

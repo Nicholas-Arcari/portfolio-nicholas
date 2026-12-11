@@ -2259,6 +2259,9 @@ function drawGroupedBars(canvas, { categories, series, yMin = 0, yMax, yTicks = 
   });
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+const chartFamilies = new Map([[drawLineChart, 'lines'], [drawHistogram, 'histogram'], [drawStackedBars, 'rows'], [drawGroupedBars, 'groups']]);
+
 /** The height that a chart function gives a canvas of this width, to reserve the space before drawing. */
 function chartHeight(draw, data, width) {
   if (draw === drawLineChart) return lineLayout(data, width).height;
@@ -2779,7 +2782,7 @@ function runCli(argv, print = console.log) {
   return failed.length ? 1 : 0;
 }
 
-return { DEFAULT_SEED, LIMITS, parseInteger, parseNumber, DATA_SOURCE, ATTACK_CATEGORIES, CLASSES, OUTCOMES, SERVICE_GROUPS, VARIABLES, DEFAULT_PAIR, OTHERS, variableLevels, nslColumns, variableCodes, contingency, RARE_SHARE, pairCodes, nslTable, PROTOCOL_NAMES, nslLabel, firstRecords, labelCounts, lnGamma, chi2Tail, chi2Density, chi2Quantile, fisherExact, yatesTest, effectClass, SIGNIFICANCE, tableStats, allPairs, parsePairs, sampleIndices, SMALL_SIZES, smallTable, PERMUTATION_SIZES, PERMUTATION_COUNTS, permutationSteps, permutationTest, DEPENDENCE, THETAS, DEPENDENCE_SIZES, dependenceTable, dependenceSeries, UCB, ucbTable, cmhTest, splitMix64, xoshiro128ss, STREAMS, streamState, generator, uniform53, randomSeed, normalSampler, runStepsAsync, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawStackedBars, drawGroupedBars, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachChartTooltip, attachPointerLabel, CHECK_VECTORS, CHECK_GROUPS, verifyAll, runCli };
+return { DEFAULT_SEED, LIMITS, parseInteger, parseNumber, DATA_SOURCE, ATTACK_CATEGORIES, CLASSES, OUTCOMES, SERVICE_GROUPS, VARIABLES, DEFAULT_PAIR, OTHERS, variableLevels, nslColumns, variableCodes, contingency, RARE_SHARE, pairCodes, nslTable, PROTOCOL_NAMES, nslLabel, firstRecords, labelCounts, lnGamma, chi2Tail, chi2Density, chi2Quantile, fisherExact, yatesTest, effectClass, SIGNIFICANCE, tableStats, allPairs, parsePairs, sampleIndices, SMALL_SIZES, smallTable, PERMUTATION_SIZES, PERMUTATION_COUNTS, permutationSteps, permutationTest, DEPENDENCE, THETAS, DEPENDENCE_SIZES, dependenceTable, dependenceSeries, UCB, ucbTable, cmhTest, splitMix64, xoshiro128ss, STREAMS, streamState, generator, uniform53, randomSeed, normalSampler, runStepsAsync, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawStackedBars, drawGroupedBars, chartFamilies, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachChartTooltip, attachPointerLabel, CHECK_VECTORS, CHECK_GROUPS, verifyAll, runCli };
 })();
 
 // src/pages/statistics/hw6/standalone/cli.js

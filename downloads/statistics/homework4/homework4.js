@@ -1757,6 +1757,16 @@ function drawIntervals(canvas, { rows, x0, x1, truth, xTicks = [], hidden = [], 
   ctx.restore();
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+const chartFamilies = new Map([
+  [drawLineChart, 'lines'],
+  [drawHistogram, 'histogram'],
+  [drawQQ, 'quantiles'],
+  [drawScatter, 'scatter'],
+  [drawWelfordChart, 'steps'],
+  [drawIntervals, 'intervals'],
+]);
+
 /** The height that a chart function gives a canvas of this width, to reserve the space before drawing. */
 function chartHeight(draw, data, width) {
   if (draw === drawLineChart) return lineLayout(data, width).height;
@@ -3305,7 +3315,7 @@ function runCli(argv, print = console.log) {
 /** True under Node, where the downloadable program can run runCli. */
 const isNode = typeof process !== 'undefined' && !!(process.versions && process.versions.node);
 
-return { DISTRIBUTIONS, QUANTITIES, DEFAULT_DIST, DEFAULT_P, DEFAULT_N, DEFAULT_M, DEFAULT_SEED, SCORE_MAX, BINOMIAL, BETA, LIMITS, N_GRID, checkpoints, SMALL_N, SIGNIFICANCE, CONFIDENCE, parseInteger, parseProbability, checkParams, WELFORD_LINES, welford, welfordSteps, naiveVariance, twoPassVariance, DEFAULT_DATA, DATA_MAX, DATA_LIMIT, parseData, CANCELLATION_DATA, CANCELLATION_OFFSETS, cancellationRows, STABILITY_POWERS, STABILITY_SIZE, stabilityCurve, FORMULAS, splitMix64, xoshiro128ss, STREAMS, hackerState, hackerGenerator, randomSeed, betaCdf, betaDensity, scoreLaw, samplingTheory, chiSquareCoverageLimit, hackerScores, simulateSteps, sampleStats, runSteps, runStepsAsync, chiSquarePValue, twoSidedNormalTail, normalPdf, normalSf, normalCdf, normalQuantile, betaIncomplete, studentCdf, studentQuantile, chiSquareQuantile, sampleMoments, goodnessOfFit, meanTest, varianceTest, jarqueBera, spreadTest, proportionTest, correlationTest, lagTest, correlation, fitLine, pointAt, exploreSteps, explore, exploreAsync, statisticalTests, TEST_LABELS, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawQQ, drawScatter, drawWelfordChart, drawIntervals, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachChartTooltip, attachPointerLabel, iteratedLogarithm, quantityTheory, createScoreAnimation, createWelfordDrag, CHECK_VECTORS, verifyAll, runCli, isNode };
+return { DISTRIBUTIONS, QUANTITIES, DEFAULT_DIST, DEFAULT_P, DEFAULT_N, DEFAULT_M, DEFAULT_SEED, SCORE_MAX, BINOMIAL, BETA, LIMITS, N_GRID, checkpoints, SMALL_N, SIGNIFICANCE, CONFIDENCE, parseInteger, parseProbability, checkParams, WELFORD_LINES, welford, welfordSteps, naiveVariance, twoPassVariance, DEFAULT_DATA, DATA_MAX, DATA_LIMIT, parseData, CANCELLATION_DATA, CANCELLATION_OFFSETS, cancellationRows, STABILITY_POWERS, STABILITY_SIZE, stabilityCurve, FORMULAS, splitMix64, xoshiro128ss, STREAMS, hackerState, hackerGenerator, randomSeed, betaCdf, betaDensity, scoreLaw, samplingTheory, chiSquareCoverageLimit, hackerScores, simulateSteps, sampleStats, runSteps, runStepsAsync, chiSquarePValue, twoSidedNormalTail, normalPdf, normalSf, normalCdf, normalQuantile, betaIncomplete, studentCdf, studentQuantile, chiSquareQuantile, sampleMoments, goodnessOfFit, meanTest, varianceTest, jarqueBera, spreadTest, proportionTest, correlationTest, lagTest, correlation, fitLine, pointAt, exploreSteps, explore, exploreAsync, statisticalTests, TEST_LABELS, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawQQ, drawScatter, drawWelfordChart, drawIntervals, chartFamilies, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachChartTooltip, attachPointerLabel, iteratedLogarithm, quantityTheory, createScoreAnimation, createWelfordDrag, CHECK_VECTORS, verifyAll, runCli, isNode };
 })();
 
 // src/pages/statistics/hw3/standalone/cli.js

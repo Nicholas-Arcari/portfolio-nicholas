@@ -2381,6 +2381,9 @@ function drawHeatmap(canvas, { values, range = 4, rowLabel = '', colLabel = '', 
   ctx.fillText(`+${chartNumber(String(range), decimal)}`, margin.left + lw, ly + 19);
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+const chartFamilies = new Map([[drawBarChart, 'bars'], [drawHeatmap, 'whole']]);
+
 /** The height that drawBarChart or drawHeatmap gives a canvas of this width, to reserve the space before drawing. */
 function chartHeight(draw, data, width) {
   return draw === drawHeatmap ? heatmapLayout(data.values, width).height : barLayout(data.values.length, width).height;
@@ -2793,7 +2796,7 @@ function runCli(argv, print = console.log) {
 /** True under Node, where the downloadable program can run runCli. */
 const isNode = typeof process !== 'undefined' && !!(process.versions && process.versions.node);
 
-return { toHex, fromHex, utf8, concat, ser32, ser256, bytesToBigInt, hammingDistance, sha256, sha512, ripemd160, hash160, keccak256, sha3_256, hmacSha512Keyed, hmacSha512, pbkdf2Sha512, base58, base58Check, SECP256K1, multiplyG, addPoints, isOnSecp256k1, encodeUncompressed, encodeCompressed, decodeCompressed, WORDLIST, MNEMONIC_LENGTHS, TEST_MNEMONIC, DEFAULT_MNEMONIC, DEFAULT_ADDRESS, entropyToMnemonic, normalizeMnemonic, analyzeMnemonic, mnemonicToSeed, secureRandomBytes, generateMnemonic, HARDENED, masterKey, deriveChild, deriveChildPublic, serializeNode, MAX_PATH_DEPTH, parsePath, derivePath, ETHEREUM_COIN_TYPE, PATH_PRESETS, pathFor, DEFAULT_PATH, publicKeyToAddress, toChecksumAddress, checkAddress, keysFromSeed, walletPipeline, TEST_ACCOUNTS, BIP39_VECTORS, BIP32_VECTOR, EIP55_VECTORS, HASH_VECTORS, verifyVectors, SAMPLES, SIGNIFICANCE, EXPLORE_SEED, prng, chiSquarePValue, twoSidedNormalTail, binomialTest, poissonTest, goodnessOfFit, exploreSteps, explore, exploreAsync, statisticalTests, TEST_LABELS, DEFAULT_PALETTE, drawBarChart, drawHeatmap, chartHeight, chartHitTest, chartHitAt, chartFrame, withView, attachChartTooltip, attachPointerLabel, reportLines, runCli, isNode };
+return { toHex, fromHex, utf8, concat, ser32, ser256, bytesToBigInt, hammingDistance, sha256, sha512, ripemd160, hash160, keccak256, sha3_256, hmacSha512Keyed, hmacSha512, pbkdf2Sha512, base58, base58Check, SECP256K1, multiplyG, addPoints, isOnSecp256k1, encodeUncompressed, encodeCompressed, decodeCompressed, WORDLIST, MNEMONIC_LENGTHS, TEST_MNEMONIC, DEFAULT_MNEMONIC, DEFAULT_ADDRESS, entropyToMnemonic, normalizeMnemonic, analyzeMnemonic, mnemonicToSeed, secureRandomBytes, generateMnemonic, HARDENED, masterKey, deriveChild, deriveChildPublic, serializeNode, MAX_PATH_DEPTH, parsePath, derivePath, ETHEREUM_COIN_TYPE, PATH_PRESETS, pathFor, DEFAULT_PATH, publicKeyToAddress, toChecksumAddress, checkAddress, keysFromSeed, walletPipeline, TEST_ACCOUNTS, BIP39_VECTORS, BIP32_VECTOR, EIP55_VECTORS, HASH_VECTORS, verifyVectors, SAMPLES, SIGNIFICANCE, EXPLORE_SEED, prng, chiSquarePValue, twoSidedNormalTail, binomialTest, poissonTest, goodnessOfFit, exploreSteps, explore, exploreAsync, statisticalTests, TEST_LABELS, DEFAULT_PALETTE, drawBarChart, drawHeatmap, chartFamilies, chartHeight, chartHitTest, chartHitAt, chartFrame, withView, attachChartTooltip, attachPointerLabel, reportLines, runCli, isNode };
 })();
 
 // src/pages/statistics/hw2/standalone/cli.js
