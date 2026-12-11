@@ -90,6 +90,7 @@ async function dragLine(ctx, step, { touch = false } = {}) {
   const title = `${step.title}: la linea trascinata con ${touch ? 'un dito' : 'il mouse'}`;
   if (!(await ctx.call('mark', 'line', chartOf(step)))) return ctx.ok(title, false, 'grafico non trovato');
   const b = await ctx.call('place', 'line');
+  await ctx.call('settle', 'line');
   const p = await ctx.call('findCursor', 'line', ['ew-resize', 'ns-resize'], step.scan || {});
   if (!p) return ctx.ok(title, false, 'nessuna linea da prendere');
   const before = await ctx.call('words', step.section);
@@ -102,6 +103,29 @@ async function dragLine(ctx, step, { touch = false } = {}) {
   // con un dito la pagina non deve seguire la linea (qualche pixel puo' venire dal testo che cambia sopra)
   const still = !touch || Math.abs(s.y - b.y) < 35;
   ctx.ok(title, after !== before && still, `${diff(before, after)}${touch ? `; il grafico da ${px(b.y)} a ${px(s.y)} dall'alto` : ''}`);
+}
+
+// "Indovinate, poi scoprite": la guida di un grafico aperta dove chiede di disegnare una curva, il disegno
+// vero con il mouse o con un dito, il pulsante che scopre quella giusta e dice quanto mancava
+async function drawCurve(ctx, step, { touch = false } = {}) {
+  const title = `${step.title}: la curva disegnata con ${touch ? 'un dito' : 'il mouse'}, poi quella vera`;
+  if (!(await ctx.call('mark', 'curve', chartOf(step)))) return ctx.ok(title, false, 'grafico non trovato');
+  if (!(await ctx.call('openAt', 'curve', 'sketch'))) return ctx.ok(title, false, 'la guida non chiede di disegnare');
+  const b = await ctx.call('place', 'curve');
+  await ctx.page.drag([at(b, 0.2, 0.3), at(b, 0.4, 0.45), at(b, 0.65, 0.6), at(b, 0.94, 0.65)], { touch });
+  await ctx.sleep(400);
+  const s = await ctx.call('state', 'curve');
+  const still = Math.abs(s.y - b.y) < 1;
+  const { main } = await ctx.call('card', 'curve');
+  if (!main || main.disabled) return ctx.ok(title, false, main ? 'il disegno non basta a scoprire la curva' : 'nessun pulsante');
+  await ctx.call('placeCard', 'curve');
+  const [x, y] = at((await ctx.call('card', 'curve')).main);
+  if (touch) await ctx.page.tap(x, y);
+  else await ctx.page.click(x, y);
+  await ctx.sleep(1500);
+  const { after } = await ctx.call('card', 'curve');
+  ctx.ok(title, /\d\s*%/.test(after) && still, `${short(after)}; il grafico da ${px(b.y)} a ${px(s.y)} dall'alto`);
+  await ctx.call('closeCard', 'curve');
 }
 
 // il percorso di un dato trascinato: il punto di partenza, la meta', la fine
@@ -139,6 +163,7 @@ const STEPS = {
     ctx.ok(title, zoomed && l.ok && back, `ingrandito ${zoomed}, ritorno ${back}${step.tip ? `, ${l.detail}` : ''}`);
   },
   handle: (ctx, step) => dragLine(ctx, step),
+  sketch: (ctx, step) => drawCurve(ctx, step),
   // uno slider di un passo: la sezione cambia, e il grafico ingrandito prima (chart) resta ingrandito
   async slider(ctx, step) {
     const keep = step.chart !== undefined;
@@ -298,10 +323,12 @@ const SOURCES = {
 
 // ---- le prove di ogni pagina
 
-/** Con il mouse: i grafici disegnati, lo zoom su ognuno, le prove della scheda, le animazioni, le verifiche. */
+/** Con il mouse: i grafici disegnati, lo zoom su ognuno, le prove della scheda, le legende, le guide, le animazioni, le verifiche. */
 export async function desktopChecks(ctx) {
   const { hw, call, ok } = ctx;
   const titles = await call('charts');
+  const paper = await call('paper');
+  ok('in stampa i grafici sono interi', paper.count > 0 && !paper.bad.length && paper.overlay, `${paper.count} grafici${paper.bad.length ? `; a meta': ${paper.bad.join(', ')}` : ''}${paper.overlay ? '' : '; la tela trasparente si stampa'}`);
   const blank = [];
   for (let i = 0; i < titles.length; i++) if (!(await call('visit', i)).drawn) blank.push(short(titles[i]));
   ok('i grafici ci sono tutti e sono disegnati', titles.length === hw.charts && !blank.length, `${titles.length}, attesi ${hw.charts}${blank.length ? `; vuoti: ${blank.join(', ')}` : ''}`);
@@ -321,7 +348,37 @@ export async function desktopChecks(ctx) {
   for (const step of hw.steps || []) await STEPS[step.type](ctx, step);
   for (const source of hw.sources || []) await SOURCES[source.kind].desktop(ctx, source);
 
-  // per ultime le animazioni del kit, che lasciano i grafici a meta'
+  // le voci delle legende sotto il mouse accendono la loro parte (il mouse vero prima esce dai grafici:
+  // sopra una linea da trascinare la terrebbe evidenziata)
+  await ctx.page.move(2, 2);
+  // un cursore spostato dalle prove di sopra puo' aver rifatto dei grafici: si ricontano
+  const now = await call('charts');
+  const dark = [];
+  let items = 0;
+  for (let i = 0; i < now.length; i++) {
+    const s = await call('lights', i);
+    if (s.items > 1) items += s.items;
+    if (s.wrong.length) dark.push(`${short(now[i])}: ${s.wrong.join(', ')}`);
+  }
+  ok('ogni voce di legenda sotto il mouse accende la sua parte', !dark.length, `${items} voci${dark.length ? `; ${dark.join('; ')}` : ''}`);
+
+  // poi le guide, che spostano i comandi, e le animazioni, che lasciano i grafici a meta'
+  if (hw.guides) {
+    const dumb = [];
+    const broken = [];
+    const tasks = {};
+    for (let i = 0; i < titles.length; i++) {
+      const g = await call('guide', i);
+      if (!g.question) dumb.push(short(titles[i]));
+      else {
+        for (const task of g.tasks) tasks[task] = (tasks[task] || 0) + 1;
+        if (g.wrong.length) broken.push(`${short(g.question)} ${g.wrong.join(', ')}`);
+      }
+      await call('idle');
+    }
+    ok('ogni grafico ha la sua domanda', !dumb.length, `${titles.length - dumb.length} su ${titles.length}${dumb.length ? `; senza: ${dumb.join(', ')}` : ''}`);
+    ok('ogni guida si legge fino in fondo, e i suoi passi si fanno', !broken.length, `${Object.entries(tasks).map(([task, n]) => `${task} ${n}`).join(', ')}${broken.length ? `; ${broken.join('; ')}` : ''}`);
+  }
   const players = await call('players');
   const stuck = players.filter((p) => !p.moved).map((p) => p.from);
   ok('le animazioni partono', players.length === (hw.players || 0) && !stuck.length, `${players.length}, attese ${hw.players || 0}${stuck.length ? `; ferme: ${stuck.join(', ')}` : ''}`);
@@ -357,5 +414,6 @@ export async function touchChecks(ctx) {
     ok(`${title}: un tocco sul pulsante torna al grafico intero`, await reset(ctx, 'chart', { touch: true }));
   }
   for (const step of (hw.steps || []).filter((s) => s.type === 'handle')) await dragLine(ctx, step, { touch: true });
+  for (const step of (hw.steps || []).filter((s) => s.type === 'sketch')) await drawCurve(ctx, step, { touch: true });
   for (const source of hw.sources || []) await SOURCES[source.kind].touch(ctx, source);
 }

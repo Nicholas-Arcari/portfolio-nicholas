@@ -2203,6 +2203,9 @@ export function drawPlane(canvas, data, palette = DEFAULT_PALETTE) {
 
 // --- Le funzioni comuni dei grafici: altezza, vista, che cosa c'e' sotto il puntatore
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+export const chartFamilies = new Map([[drawLineChart, 'lines'], [drawHistogram, 'histogram'], [drawPlane, 'plane']]);
+
 /** The height of the canvas of a chart at this width. */
 export function chartHeight(draw, data, width) {
   if (draw === drawLineChart) return lineLayout(data, width).height;
@@ -2659,7 +2662,8 @@ export function attachHandlesEditor(canvas, options) {
   };
 
   const widthOf = (known) => known || width || canvas.clientWidth || 480;
-  const planeData = (view, known) => withView(drawPlane, { ...scene(state(), widthOf(known)), hidden, decimal }, view);
+  // `off`: parts left out besides those the legend hides, when the kit draws one part apart from the others
+  const planeData = (view, known, off = []) => withView(drawPlane, { ...scene(state(), widthOf(known)), hidden: off.length ? [...hidden, ...off] : hidden, decimal }, view);
   const geometry = (view = shown, known = width) => {
     const w = widthOf(known);
     const data = planeData(view, w);
@@ -2672,13 +2676,13 @@ export function attachHandlesEditor(canvas, options) {
       pixel: (data.x1 - data.x0) / L.w,
     };
   };
-  const paint = (target, view, known) => {
+  const paint = (target, view, known, pal = palette, off = [], bare = false) => {
     shown = view;
     if (known) width = known;
     const G = geometry(view, known);
-    drawPlane(target, { ...G.data, width: known || 0 }, palette);
+    drawPlane(target, { ...(off.length ? planeData(view, widthOf(known), off) : G.data), ...(bare ? { xName: null, yName: null } : {}), width: known || 0 }, pal);
     const id = ids[selected];
-    if (focused && visibleHandle(id)) {
+    if (focused && visibleHandle(id) && !off.includes(parts[id])) {
       const ctx = target.getContext('2d');
       ctx.save();
       ctx.beginPath();
@@ -2859,7 +2863,9 @@ export function attachHandlesEditor(canvas, options) {
     },
     redraw: () => render(),
     // a source of the kit (chartkit/kitSource.js)
-    draw: (target, view, known) => paint(target, view, known),
+    kind: 'plane',
+    data: () => planeData(null, width),
+    draw: (target, view, known, pal, off, bare) => paint(target, view, known, pal && { ...DEFAULT_PALETTE, ...pal }, off, bare),
     frame: (view, known) => chartFrame(drawPlane, planeData(view, known), known),
     height: (known) => planeLayout(planeData(null, known), known).height,
     locate(x, y, view, known) {

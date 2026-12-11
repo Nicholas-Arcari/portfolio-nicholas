@@ -5,7 +5,8 @@
 // negli zip: i canvas in .kit-plot (quello aria-hidden e' la
 // sovrapposizione), .kit-tools con .is-zoomed e i suoi tre pulsanti (+, -,
 // tutto il grafico), .kit-hint, .chart-tip, .kit-player con .kit-play e
-// .kit-step, e il cursore che il kit, o il canvas stesso, mette sopra una
+// .kit-step, .kit-guide con la domanda (.kit-ask) e la scheda dei passi
+// (.kit-card), e il cursore che il kit, o il canvas stesso, mette sopra una
 // cosa da trascinare. Gli elementi che una prova segue hanno un nome in
 // data-check; i grafici della pagina un numero in data-chart.
 // agent() passa alla pagina come sorgente: non usa niente fuori di se'.
@@ -48,14 +49,22 @@ export function agent() {
     const h = stage(c) && stage(c).querySelector('.kit-hint');
     return !!h && !h.hidden;
   };
-  // disegnato: non tutto di un colore (basta un pixel ogni 97 per dirlo)
+  // disegnato: finito di entrare in scena, e non tutto di un colore (basta un pixel ogni 97 per dirlo)
   const drawn = (c) => {
-    if (!c.width || !c.height) return false;
+    if (!c.width || !c.height || c.classList.contains('is-entering')) return false;
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
     let varied = 0;
     for (let i = 0; i < d.length; i += 4 * 97) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2] || d[i + 3] !== d[3]) varied++;
     return varied >= 3;
   };
+  // c'e' qualcosa di disegnato in tutte e due le meta' del canvas, quella di sinistra e quella di destra
+  const whole = (c) => [0, 1].every((side) => {
+    const w = Math.floor(c.width / 2);
+    const d = c.getContext('2d').getImageData(side * w, 0, w, c.height).data;
+    let varied = 0;
+    for (let i = 0; i < d.length; i += 4 * 97) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2] || d[i + 3] !== d[3]) varied++;
+    return varied >= 3;
+  });
   // il disegno di un grafico, sovrapposizione compresa, in un numero: cambia quando cambia il disegno
   const hash = (c) => {
     let h = 0;
@@ -82,6 +91,92 @@ export function agent() {
     const parts = [];
     for (let el = h.nextElementSibling; el && !(/^H[1-6]$/.test(el.tagName) && Number(el.tagName[1]) <= level); el = el.nextElementSibling) parts.push(el);
     return parts;
+  };
+  // il disegno di un grafico quando ha finito di muoversi: lo stesso numero per tre volte di fila
+  const still = async (c) => {
+    let [last, same] = [hash(c), 0];
+    for (const end = Date.now() + 4000; same < 3 && Date.now() < end;) {
+      await sleep(60);
+      const now = hash(c);
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+    return last;
+  };
+  // la guida di un grafico: il suo posto, e quello che la scheda mostra adesso
+  const guideOf = (c) => (c.closest('.kit-figure') || c.closest('.kit-stage')).querySelector('.kit-guide');
+  const seen = (el) => !!el && !el.hidden && el.offsetParent !== null;
+  const said = (g, name) => {
+    const el = g.querySelector(`.${name}`);
+    return seen(el) ? el.textContent.trim() : '';
+  };
+  // parole che in una guida non devono comparire: vengono da un numero che manca, o sono trattini lunghi
+  const BROKEN = /undefined|NaN|\bnull\b|n\/a|n\/d|\[object|[\u2010-\u2015\u2212]/;
+  // i modi di fare quello che un passo chiede, con eventi che vede solo la pagina
+  const TASKS = {
+    // un comando dentro la scheda: si prova da un capo all'altro, finche' il passo e' soddisfatto
+    async move(g) {
+      const input = g.querySelector('.kit-move input');
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const tries = input
+        ? [input.max, input.min].map((v) => () => {
+          set.call(input, v);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })
+        : [...g.querySelectorAll('.kit-task .kit-answer')].map((b) => () => b.click());
+      for (const go of tries) {
+        go();
+        if (await until(() => said(g, 'kit-after') || !seen(g.querySelector('.kit-task .kit-answer, .kit-move')), 1200)) return true;
+      }
+      return false;
+    },
+    // una domanda: la prima risposta
+    async pick(g) {
+      g.querySelector('.kit-task .kit-answer').click();
+      return !!(await until(() => said(g, 'kit-after'), 1500));
+    },
+    // una curva da disegnare da sinistra a destra, poi quella vera
+    async sketch(g, c) {
+      const main = () => g.querySelector('.kit-do .kit-main');
+      const q = c.getBoundingClientRect();
+      const y = (k) => q.top + q.height * (0.3 + 0.2 * k);
+      pointerOn(c, 'pointerdown', q.left + q.width * 0.16, y(0));
+      for (let k = 0; k <= 40; k++) pointerOn(c, 'pointermove', q.left + q.width * (0.16 + (0.8 * k) / 40), y(k / 40));
+      pointerOn(c, 'pointerup', q.left + q.width * 0.96, y(1));
+      if (!(await until(() => main() && !main().disabled, 1500))) return false;
+      main().click();
+      return !!(await until(() => /\d\s*%/.test(said(g, 'kit-after')), 2500));
+    },
+    // un'animazione da guardare fino in fondo, quattro volte piu' in fretta
+    async watch(g, c) {
+      const fast = c.closest('.kit-figure').querySelector('.kit-player .kit-speed button:last-child');
+      if (fast) fast.click();
+      g.querySelector('.kit-do .kit-step-button').click();
+      return !!(await until(() => said(g, 'kit-after'), 30000));
+    },
+    // un posto da trovare passando sopra il grafico, riga per riga, un fotogramma per punto (l'etichetta
+    // legge il puntatore una volta per fotogramma)
+    async find(g, c) {
+      const q = c.getBoundingClientRect();
+      for (const fy of [0.5, 0.2, 0.35, 0.65, 0.8, 0.12, 0.27, 0.42, 0.57, 0.72, 0.88]) {
+        for (let x = q.width * 0.04; x < q.width; x += 5) {
+          pointerOn(c, 'pointermove', q.left + x, q.top + q.height * fy);
+          await frames(1);
+          if (said(g, 'kit-after')) return true;
+        }
+      }
+      return false;
+    },
+  };
+  // che cosa chiede il passo che la scheda mostra: si capisce dai suoi comandi
+  const taskOf = (g) => {
+    if (seen(g.querySelector('.kit-move'))) return 'move';
+    const answers = [...g.querySelectorAll('.kit-task .kit-answer')].filter(seen);
+    if (answers.length) return answers[0].hasAttribute('aria-pressed') ? 'move' : 'pick';
+    const buttons = [...g.querySelectorAll('.kit-do .kit-step-button')].filter(seen);
+    if (said(g, 'kit-note')) return 'sketch';
+    if (!buttons.length) return g.querySelector('.kit-next').classList.contains('kit-main') ? null : 'page';
+    return buttons[0].classList.contains('kit-main') ? 'watch' : 'find';
   };
   const find = (id, selector) => section(id).flatMap((e) => (e.matches(selector) ? [e] : []).concat([...e.querySelectorAll(selector)]));
   const CHARTS = '.kit-plot canvas:not([aria-hidden])';
@@ -110,6 +205,16 @@ export function agent() {
       await frames(2);
       return { drawn: !!(await until(() => drawn(c), 3000)), zoomable: !!tools(c), source: !!stage(c) && stage(c).classList.contains('kit-source') };
     },
+    // la pagina va in stampa: i grafici sono tutti interi, anche quelli mai visti, che sullo schermo aspettano
+    // di entrare in scena; e la tela trasparente non si stampa (non segue la larghezza del foglio)
+    paper() {
+      window.dispatchEvent(new Event('beforeprint'));
+      const there = [...document.querySelectorAll(CHARTS)].filter((c) => c.offsetParent);
+      const bad = there.filter((c) => !c.width || !c.height || c.classList.contains('is-entering') || !whole(c)).map((c) => (c.getAttribute('aria-label') || c.className).slice(0, 44));
+      window.dispatchEvent(new Event('afterprint'));
+      const onPaper = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).filter((r) => r.media && r.media.mediaText === 'print').flatMap((r) => [...r.cssRules]);
+      return { count: there.length, bad, overlay: onPaper.some((r) => /\.kit-overlay/.test(r.selectorText) && r.style.display === 'none') };
+    },
     // lo zoom del grafico i con eventi della pagina: Ctrl + rotella ingrandisce (nel primo punto del
     // disegno, fra alcuni), la rotella da sola mostra il suggerimento, il terzo pulsante torna indietro
     async sweep(i) {
@@ -130,6 +235,119 @@ export function agent() {
       if (reset) reset.click();
       const back = await until(() => !zoomed(c), 800);
       return { zoomable: true, zoomed: !!zoomedIn, hint: !!hinted, back: !!back };
+    },
+    // la guida del grafico i. Prima si legge da cima a fondo senza toccare niente: ogni passo ha le sue
+    // parole, e chiusa la scheda il grafico e' quello di prima. Poi si fa quello che ogni passo chiede.
+    // Un passo che si fa nella pagina (un pulsante, un punto da trascinare) lo provano le prove dell'homework
+    async guide(i) {
+      const c = document.querySelector(`[data-chart="${i}"]`);
+      center(c);
+      const g = guideOf(c);
+      const ask = g && g.querySelector('.kit-ask');
+      if (!ask) return { question: null };
+      await until(() => drawn(c), 3000);
+      const out = { question: ask.textContent.trim(), steps: 0, wrong: [], tasks: [] };
+      const check = (text, what) => {
+        if (!text || BROKEN.test(text)) out.wrong.push(`${what}: "${text}"`);
+      };
+      check(out.question, 'domanda');
+      const next = () => g.querySelector('.kit-next');
+      const count = () => g.querySelectorAll('.kit-dots i').length;
+      const before = await still(c);
+      ask.click();
+      out.steps = count();
+      for (let k = 0; k < out.steps; k++) {
+        await frames(3);
+        check(said(g, 'kit-words'), `passo ${k + 1}`);
+        if (k < out.steps - 1) next().click();
+      }
+      g.querySelector('.kit-close').click();
+      await frames(2);
+      if (g.querySelector('.kit-card')) out.wrong.push('la scheda non si chiude');
+      if ((await still(c)) !== before) out.wrong.push('chiusa la scheda il grafico non e\' quello di prima');
+      ask.click();
+      for (let k = 0; k < out.steps; k++) {
+        await sleep(80);
+        const task = taskOf(g);
+        if (task && TASKS[task]) {
+          out.tasks.push(task);
+          if (!(await TASKS[task](g, c))) out.wrong.push(`passo ${k + 1}, ${task}: non si riesce a farlo`);
+          check(said(g, 'kit-after') || 'fatto', `passo ${k + 1}, dopo`);
+        } else if (task) out.tasks.push(task);
+        next().click();
+      }
+      await frames(2);
+      if (g.querySelector('.kit-card')) out.wrong.push('dopo l\'ultimo passo la scheda resta aperta');
+      else if (!ask.classList.contains('is-read')) out.wrong.push('la domanda non e\' segnata come letta');
+      return out;
+    },
+    // il mouse sopra ogni voce della legenda del grafico i: il disegno cambia, e poi torna com'era
+    async lights(i) {
+      const c = document.querySelector(`[data-chart="${i}"]`);
+      // dentro la figura, oppure subito dopo il riquadro di un canvas che disegna da se'
+      const holder = c.closest('.kit-figure') || stage(c).nextElementSibling;
+      const items = [...(holder ? holder.querySelectorAll('.hw-legend button, .series-legend button') : [])].filter((b) => seen(b) && b.getAttribute('aria-pressed') === 'true');
+      if (items.length < 2) return { items: items.length, wrong: [] };
+      center(c);
+      await until(() => drawn(c), 3000);
+      const before = await still(c);
+      const wrong = [];
+      // se le altre voci non hanno ancora niente di disegnato (un grafico che parte vuoto), accenderne una non cambia nulla
+      const alone = async (b) => {
+        if (!c.closest('.kit-figure')) return false;
+        const others = items.filter((item) => item !== b);
+        others.forEach((item) => item.click());
+        await sleep(40);
+        const same = (await still(c)) === before;
+        others.forEach((item) => item.click());
+        await sleep(40);
+        await still(c);
+        return same;
+      };
+      for (const b of items) {
+        const over = (type) => b.dispatchEvent(new PointerEvent(type, { bubbles: !/enter|leave/.test(type), pointerType: 'mouse', relatedTarget: document.body }));
+        ['pointerover', 'pointerenter', 'pointermove'].forEach(over);
+        await sleep(40);
+        const lit = await still(c);
+        ['pointerout', 'pointerleave'].forEach(over);
+        await sleep(40);
+        const after = await still(c);
+        if (lit === before && !(await alone(b))) wrong.push(`${b.textContent.trim()}: non si accende`);
+        if (after !== before) wrong.push(`${b.textContent.trim()}: dopo non torna com'era`);
+      }
+      return { items: items.length, wrong };
+    },
+    // la guida di un grafico con un nome, aperta al primo passo che chiede `task`; dice dove sta il pulsante principale
+    async openAt(name, task) {
+      const c = named(name);
+      const g = guideOf(c);
+      await until(() => drawn(c), 3000);
+      if (!g.querySelector('.kit-card')) g.querySelector('.kit-ask').click();
+      const n = g.querySelectorAll('.kit-dots i').length;
+      for (let k = 0; k < n; k++) {
+        await sleep(60);
+        if (taskOf(g) === task) {
+          await still(c);
+          return true;
+        }
+        if (k < n - 1) g.querySelector('.kit-next').click();
+      }
+      return false;
+    },
+    // quello che la scheda dice adesso, e dove sono i suoi pulsanti
+    card(name) {
+      const g = guideOf(named(name));
+      return { open: !!g.querySelector('.kit-card'), text: said(g, 'kit-words'), after: said(g, 'kit-after'), main: seen(g.querySelector('.kit-do .kit-main')) ? { ...box(g.querySelector('.kit-do .kit-main')), disabled: g.querySelector('.kit-do .kit-main').disabled } : null };
+    },
+    // la scheda al centro dello schermo, per un clic vero su un suo pulsante
+    async placeCard(name) {
+      const card = guideOf(named(name)).querySelector('.kit-card');
+      if (card) center(card);
+      await frames(2);
+    },
+    closeCard(name) {
+      const b = guideOf(named(name)).querySelector('.kit-close');
+      if (b) b.click();
     },
     // le verifiche: quelle fallite, e i riepiloghi, che cominciano con "n of m", "n verifiche su m",
     // "n checks out of m"... (non "137,425 jumps of 16 kangaroos")
@@ -232,6 +450,10 @@ export function agent() {
       }
       pointerOn(c, 'pointerleave', q.left - 5, q.top - 5);
       return found && found.cursor ? found : null;
+    },
+    // il grafico ha finito di muoversi (lo zoom di prima torna indietro con calma)
+    async settle(name) {
+      await still(named(name));
     },
     // un punto del grafico dove compare l'etichetta sotto il puntatore; poi il mouse esce
     async findTip(name) {

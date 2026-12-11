@@ -9,20 +9,27 @@
 //   handles    { items: [{ id, axis, value, ... }], onChange(id, value) }: le linee da trascinare
 //   pending    una simulazione e' in corso: il grafico mostra ancora i dati di prima
 //   off        le parti nascoste da una legenda fuori dal grafico (una legenda per un gruppo di grafici)
+//   guide      la domanda a cui il grafico risponde e i suoi passi (kitSteps.js), con format, le funzioni che scrivono i numeri
 // I parametri non stanno qui ma nel modello della sezione (useModel), che li
 // condivide con le tabelle.
 //
 // Il canvas sta in un riquadro suo (kit-plot), dove il kit aggiunge da se'
-// la tela trasparente e l'etichetta: React non tocca quei nodi. Zoom,
-// suggerimento e lettore sono fratelli del riquadro, gestiti da React.
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+// la tela trasparente e l'etichetta: React non tocca quei nodi, e nemmeno
+// quelli della guida (kit-guide). Zoom, suggerimento e lettore sono fratelli
+// del riquadro, gestiti da React.
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../../../contexts/languageContext';
 import { ChartLegend } from '../ChartLegend';
 import { hiddenParts, useHidden } from '../legendState';
 import { createChart } from './kitChart';
+import { familyOf } from './kitFamilies';
+import { attachGuide } from './kitGuide';
 import { kitLabels } from './kitLabels';
+import { marks as marksPlugin } from './kitMarks';
 import { createPlayer } from './kitPlayer';
 import { handles as handlesPlugin, zoomPan } from './kitPlugins';
+import { sketch as sketchPlugin } from './kitSketch';
+import './kitGuide.css';
 
 const HINT_MS = 2200;
 
@@ -42,7 +49,7 @@ const ChartPlayer = ({ id, state, player, labels }) => (
   </div>
 );
 
-export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wide = false, legend = null, note = null, link = null, hidden: shared = null, onToggle = null, lib, schedule = null, animation = null, handles = null, pending = false, off: offGiven = null }) => {
+export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wide = false, legend = null, note = null, link = null, hidden: shared = null, onToggle = null, lib, schedule = null, animation = null, handles = null, pending = false, off: offGiven = null, guide = null, format = null }) => {
   const { language } = useLanguage();
   const labels = kitLabels(language);
   const id = useId();
@@ -50,6 +57,8 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
   const chartRef = useRef(null);
   const handlesRef = useRef(null);
   const handlesChange = useRef(null);
+  const guideHost = useRef(null);
+  const guideRef = useRef(null);
   const [own, toggleOwn] = useHidden();
   const hidden = shared || own;
   const off = (offGiven || hiddenParts(legend, hidden)).join(' ');
@@ -80,12 +89,10 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
   // the controller, once per canvas
   useEffect(() => {
     const canvas = canvasRef.current;
-    const plugins = [];
-    if (handles) {
-      handlesRef.current = handlesPlugin({ onChange: (key, value) => handlesChange.current && handlesChange.current(key, value) });
-      plugins.push(handlesRef.current);
-    }
-    plugins.push(zoomPan());
+    const marks = marksPlugin();
+    const pencil = sketchPlugin();
+    if (handles) handlesRef.current = handlesPlugin({ onChange: (key, value) => handlesChange.current && handlesChange.current(key, value) });
+    const plugins = [pencil, handlesRef.current, zoomPan(), marks].filter(Boolean);
     const chart = createChart(canvas, {
       draw,
       data,
@@ -101,9 +108,11 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
       hidden: off ? off.split(' ') : [],
       plugins,
       schedule,
+      family: familyOf(lib.chartFamilies, draw),
     });
     chartRef.current = chart;
     if (handlesRef.current) handlesRef.current.setSpecs(handles.items);
+    guideRef.current = attachGuide(guideHost.current, { chart, marks, pencil, handles: handlesRef.current, player });
     const offRender = chart.on('render', ({ frame }) => setZoom((z) => (z.can === !!frame ? z : { ...z, can: !!frame })));
     const offView = chart.on('view', () => setZoom((z) => ({ ...z, zoomed: chart.isZoomed() })));
     let hintTimer = 0;
@@ -123,13 +132,15 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
       offView();
       offHint();
       observer.disconnect();
+      guideRef.current.destroy();
       chart.destroy();
+      guideRef.current = null;
       chartRef.current = null;
       handlesRef.current = null;
     };
     // the controller is made once per chart (and per kind of chart: with or without handles); the effects below give it every new value
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draw, lib, schedule, hasHandles]);
+  }, [draw, lib, schedule, hasHandles, player]);
 
   useEffect(() => {
     if (chartRef.current) chartRef.current.setData(data);
@@ -149,11 +160,15 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
   useEffect(() => {
     if (handlesRef.current) handlesRef.current.setSpecs(handles ? handles.items : []);
   }, [handles]);
+  useEffect(() => {
+    if (guideRef.current) guideRef.current.set(guide, { lang: language, format });
+  }, [guide, language, format]);
 
   // the buttons read the chart only when pressed: handlers, never called while rendering
   const zoomIn = () => chartRef.current && chartRef.current.zoomBy(1.5);
   const zoomOut = () => chartRef.current && chartRef.current.zoomBy(1 / 1.5);
   const reset = () => chartRef.current && chartRef.current.resetView();
+  const point = useCallback((parts) => chartRef.current && chartRef.current.setLight(parts), []);
   return (
     <figure className={`${wide ? 'hw1-figure hw1-figure-wide' : 'hw1-figure'} kit-figure${pending ? ' is-pending' : ''}`}>
       <div className="kit-stage">
@@ -170,8 +185,9 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
         {hint && <p className="kit-hint" aria-live="polite">{labels.hint}</p>}
         {pending && <p className="kit-busy" role="status">{labels.pending}</p>}
       </div>
+      <div ref={guideHost} className="kit-guide" />
       {player && <ChartPlayer id={id} state={playing} player={player} labels={labels} />}
-      {legend && <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={onToggle || toggleOwn} />}
+      {legend && <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={onToggle || toggleOwn} onPoint={point} />}
       {note && <p className="hw3-figure-note">{note}</p>}
       <figcaption>{title}</figcaption>
     </figure>

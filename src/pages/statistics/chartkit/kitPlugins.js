@@ -7,9 +7,13 @@
 //   doubleClick(p), wheel(p, { deltaY, ctrl }), pinch({ x, y, scale, dx, dy }), key(event) -> true se usati
 //   overlay(ctx, frame, palette): i suoi segni sulla tela trasparente sopra il grafico
 // Un'interazione nuova e' un plugin nuovo: il controllore non cambia.
+import { calm, clock } from './kitScreen.js';
 import { boxView, inPlot, panView, pixelAt, valueAt, zoomView } from './kitView.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+/** The beats of a line that a guide asks to drag: how long one is, and how many. */
+const CALL_MS = 1000;
+const CALLS = 6;
 
 /**
  * Zoom and panning: ctrl (or cmd) + wheel and two fingers zoom about the
@@ -76,7 +80,7 @@ export function zoomPan({ drag = true, panKeys = 'arrows' } = {}) {
           const y1 = tall ? box.y1 : plot.y + plot.h;
           const next = boxView(chart.getView(), f, chart.getFullView(), x0, y0, x1, y1);
           const view = chart.getView();
-          chart.setView({ x: wide ? next && next.x : view && view.x, y: tall ? next && next.y : view && view.y });
+          chart.setView({ x: wide ? next && next.x : view && view.x, y: tall ? next && next.y : view && view.y }, { glide: true });
         }
       }
       mode = null;
@@ -155,11 +159,22 @@ export function zoomPan({ drag = true, panKeys = 'arrows' } = {}) {
  * min, max, step?, values? (the allowed ones), label? }], in the units of
  * the axes. onChange(id, value) receives the new value while dragging; the
  * line itself moves when the spec gives the new value back (setSpecs).
+ * call(id) makes the knob of a line beat, to say "take me" (null: no more);
+ * onTop() says whether the knob of a vertical line stands along the top edge.
  */
 export function handles({ onChange, onEnd = null }) {
   let chart = null;
   let specs = [];
   let grabbed = null;
+  let called = null; // { id, since } while a guide points at a line
+  let calling = 0;
+  const beat = () => (called && !grabbed && !calm() ? ((clock() - called.since) % CALL_MS) / CALL_MS : 0);
+  const callAgain = () => {
+    calling = 0;
+    if (!called || !chart) return;
+    chart.requestOverlay();
+    if (!calm() && clock() - called.since < CALLS * CALL_MS) calling = requestAnimationFrame(callAgain);
+  };
   const where = (f, spec) => {
     const at = spec.axis === 'x' ? pixelAt(f, spec.value, null).x : pixelAt(f, null, spec.value).y;
     if (at === null || !Number.isFinite(at)) return null;
@@ -200,9 +215,20 @@ export function handles({ onChange, onEnd = null }) {
     install(c) {
       chart = c;
     },
+    uninstall() {
+      cancelAnimationFrame(calling);
+      called = null;
+    },
     setSpecs(next) {
       specs = next || [];
       if (chart) chart.requestOverlay();
+    },
+    onTop: () => specs.some((spec) => spec.axis === 'x'),
+    call(id) {
+      called = id === null || id === undefined ? null : { id, since: clock() };
+      cancelAnimationFrame(calling);
+      callAgain();
+      if (!called && chart) chart.requestOverlay();
     },
     hover(p) {
       const spec = near(p);
@@ -230,6 +256,8 @@ export function handles({ onChange, onEnd = null }) {
       if (grabbed && onEnd) onEnd(grabbed.id);
       grabbed = null;
       chart.setCursor('');
+      // the line is thin again as soon as it is let go
+      chart.requestOverlay();
     },
     overlay(ctx, f, pal) {
       for (const spec of specs) {
@@ -255,6 +283,14 @@ export function handles({ onChange, onEnd = null }) {
         const kx = spec.axis === 'x' ? at : f.plot.x + 9;
         let ky = at;
         if (spec.axis === 'x') ky = low ? f.plot.y + f.plot.h - 9 : f.plot.y + 9;
+        const k = called && called.id === spec.id ? beat() : 0;
+        if (k > 0) {
+          ctx.globalAlpha = 0.5 * (1 - k);
+          ctx.beginPath();
+          ctx.arc(kx, ky, 6 + 14 * k, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
         ctx.beginPath();
         ctx.arc(kx, ky, active ? 7 : 6, 0, 2 * Math.PI);
         ctx.fill();

@@ -1981,6 +1981,9 @@ function heatmapView(data, width) {
   return { ...L, c0, c1, r0, r1, cw: (L.cols * L.cell) / (c1 - c0), ch: (L.rows * L.cell) / (r1 - r0) };
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+export const chartFamilies = new Map([[drawBarChart, 'bars'], [drawHeatmap, 'whole']]);
+
 /**
  * The height, in CSS pixels, that drawBarChart or drawHeatmap gives a canvas
  * of this width: a page can reserve the space before drawing, so that the

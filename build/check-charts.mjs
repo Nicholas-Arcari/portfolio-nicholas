@@ -8,11 +8,12 @@
 //   di ognuno (Ctrl + rotella, il suggerimento della rotella da sola, il
 //   ritorno al grafico intero), le prove di ogni homework (un rettangolo,
 //   l'etichetta sotto il mouse, le linee da trascinare, gli slider che non
-//   perdono lo zoom, i canvas che disegnano da se'), le animazioni e le
-//   verifiche.
+//   perdono lo zoom, i canvas che disegnano da se'), le voci delle legende
+//   che accendono la loro parte, le guide lette e fatte fino in fondo, le
+//   animazioni e le verifiche.
 // - Con le dita: l'etichetta con un tocco, il pizzico senza che la pagina si
-//   muova, il pulsante del grafico intero, le linee trascinate con un dito, e
-//   gli stessi canvas.
+//   muova, il pulsante del grafico intero, le linee trascinate e le curve
+//   disegnate con un dito, e gli stessi canvas.
 // - Sempre: nessun errore o avviso in console, nessuna pagina piu' larga
 //   della finestra.
 // Le schede degli homework sono in build/charts/homework.mjs, le prove in
@@ -26,7 +27,8 @@
 //          --live (il sito pubblicato invece di dist, senza build:
 //          node build/check-charts.mjs --live), --verbose (anche le prove
 //          riuscite).
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import { agent } from './charts/agent.mjs';
@@ -64,7 +66,8 @@ async function job(browser, hw, variant, mode, base) {
   const page = await browser.open(VIEWS[mode]);
   const call = (name, ...list) => page.run((n, a) => window.__charts[n](...a), name, list);
   try {
-    await page.goto(variant === 'site' ? `${base}#${hw.route}` : `${base}downloads/statistics/${hw.zip}/index.html`);
+    // la pagina si apre in inglese; il programma si prova in italiano, cosi' le due lingue passano tutte e due
+    await page.goto(variant === 'site' ? `${base}#${hw.route}` : `${base}downloads/statistics/${hw.zip}/index.html?lang=it`);
     await page.run(INSTALL);
     const sel = SELECTORS[variant];
     let ready = false;
@@ -113,10 +116,20 @@ async function runBrowser(kind, plan, base, report) {
   }
 }
 
+/** L'ora dell'ultima modifica in una cartella, a qualunque profondita'. */
+const newest = (folder) => Math.max(...readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => statSync(join(f.parentPath, f.name)).mtimeMs));
+
+/** La build di adesso, non quella di ieri: provare una dist vecchia direbbe che va tutto bene senza aver guardato le modifiche. */
+function assertFresh() {
+  const built = `${ROOT}dist/index.html`;
+  if (!existsSync(built)) throw new Error('manca dist: prima la build (npm run check:charts la fa da se\')');
+  if (newest(`${ROOT}src`) > statSync(built).mtimeMs) throw new Error('dist e\' piu\' vecchia dei sorgenti: prima la build (npm run check:charts la fa da se\')');
+}
+
 async function main() {
   const live = flag('live');
   const verbose = flag('verbose');
-  if (!live && !existsSync(`${ROOT}dist/index.html`)) throw new Error('manca dist: prima la build (npm run check:charts la fa da se\')');
+  if (!live) assertFresh();
   const only = option('only') ? option('only').split(',') : null;
   const homework = HOMEWORK.filter((hw) => !only || only.includes(hw.id));
   if (!homework.length) throw new Error(`nessun homework con questi nomi: ${only.join(', ')} (ci sono ${HOMEWORK.map((hw) => hw.id).join(', ')})`);

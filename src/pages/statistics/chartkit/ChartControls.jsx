@@ -1,8 +1,10 @@
 // src/pages/statistics/chartkit/ChartControls.jsx
 // I comandi di una sezione (kitSpec): cursori, scelte, interruttori e
 // azioni, con le classi delle pagine. onChange(params) riceve i parametri
-// dopo ogni uso; `pending` dice che una simulazione e' in corso.
-import React, { useId } from 'react';
+// dopo ogni uso; `pending` dice che una simulazione e' in corso. Il loro
+// riquadro porta con se' kitControls { list, params, onChange }: la guida di
+// un grafico (kitGuide.js) ci trova il comando di cui parla.
+import React, { useEffect, useId, useRef } from 'react';
 import { useLanguage } from '../../../contexts/languageContext';
 import { kitLabels } from './kitLabels';
 import { applyControl, sliderIndex } from './kitSpec';
@@ -11,8 +13,12 @@ export const ChartControls = ({ controls, params, onChange, pending = false }) =
   const id = useId();
   const { language } = useLanguage();
   const actions = controls.filter((c) => c.kind === 'action');
+  const box = useRef(null);
+  useEffect(() => {
+    box.current.kitControls = { list: controls, params, onChange };
+  });
   return (
-    <div className="kit-controls">
+    <div className="kit-controls" ref={box}>
       {controls.map((c, i) => {
         if (c.kind === 'slider') {
           const index = sliderIndex(c, params);

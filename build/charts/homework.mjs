@@ -3,8 +3,9 @@
 // Una scheda dice dove sta l'homework (route del sito, nome dello zip), quando
 // ha finito di caricarsi (anchors: uno di questi id c'e'), quanti grafici del
 // kit ha, quanti con lo zoom (zoomable, se non tutti), quante animazioni del
-// kit (players) e quante verifiche (checks); poi le prove sue, con il mouse
-// (steps, i tipi sono in scenarios.mjs; le linee da trascinare si provano
+// kit (players), quante verifiche (checks) e se i grafici hanno la loro guida
+// (guides); poi le prove sue, con il mouse (steps, i tipi sono in
+// scenarios.mjs; le linee da trascinare e le curve da disegnare si provano
 // anche con un dito) e i canvas che disegnano da se' (sources), con le classi
 // che hanno nel sito e nello zip. Un homework nuovo e' una scheda in piu'.
 //
@@ -209,6 +210,7 @@ export const HOMEWORK = [
     charts: 27,
     players: 7,
     checks: 63,
+    guides: true,
     steps: [
       { type: 'slider', title: '1.1, i salti', section: 'hw10-bridge', chart: 0 },
       { type: 'handle', title: '1.1, la linea di n', section: 'hw10-bridge', chart: 1 },
@@ -229,6 +231,8 @@ export const HOMEWORK = [
       { type: 'handle', title: '3.4, la soglia', section: 'hw10-continuous', chart: 0 },
       { type: 'wheel', title: '3.5, i limiti', section: 'hw10-tighter', chart: 0, tip: true },
       { type: 'choice', title: '3.6, l\'1% di falsi allarmi', section: 'hw10-alarm', button: '^1%$' },
+      { type: 'sketch', title: '1.3, la media con la molla', section: 'hw10-ou', chart: 0 },
+      { type: 'sketch', title: '1.6, quanto spesso il test se ne accorge', section: 'hw10-recognize', chart: 1 },
     ],
     sources: [
       { kind: 'drag', title: 'il punto dei conteggi attesi', section: 'hw10-try-limit', site: 'canvas.hw10-map', zip: 'canvas.editor.map', zoomAt: [0.25, 0.837], rows: POINT_ROWS },

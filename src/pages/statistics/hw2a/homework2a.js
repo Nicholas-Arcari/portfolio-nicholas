@@ -2155,6 +2155,9 @@ export function drawLineChart(canvas, { x, series, logX = false, xMin = null, xM
   if (zoomed) ctx.restore();
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+export const chartFamilies = new Map([[drawBarChart, 'bars'], [drawLineChart, 'lines']]);
+
 /** The height that a chart function gives a canvas of this width, to reserve the space before drawing. */
 export function chartHeight(draw, data, width) {
   return draw === drawLineChart ? lineLayout(data, width).height : barLayout(data.values.length, width).height;

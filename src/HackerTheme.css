@@ -9,12 +9,14 @@
     --text-subtle: #6d6d6d;  /* note e didascalie: 4,5:1 anche su #f0f0f0 */
     --link-hover: #bb4b40;   /* il corallo dei link al passaggio del mouse */
     --accent-text: #d52349;  /* il rosso del testo: 5:1 sul bianco */
+    --slider: #d52349;       /* i cursori, come nei programmi scaricabili */
 }
 body.dark-mode {
     --text-muted: #9a9a9a;
     --text-subtle: #8f8f8f;
     --link-hover: #ed786a;
     --accent-text: #e94560;
+    --slider: #ff6b81;       /* piu' chiaro: con un rosso scuro Chromium disegna bianca la parte vuota della barra */
 }
 
 /* ===== PAGE TRANSITION ===== */
@@ -2196,7 +2198,11 @@ body.dark-mode .hw3-choices .button.alt[aria-pressed="true"] {
     border: 0;
     background: none;
     box-shadow: none;
-    accent-color: #d52349;
+    accent-color: var(--slider);
+}
+/* nel tema scuro anche la parte vuota dei cursori e' scura */
+body.dark-mode input[type="range"] {
+    color-scheme: dark;
 }
 .hw3-slider-row .button {
     padding: 0.5em 1.4em;
@@ -2976,7 +2982,7 @@ body.dark-mode .kit-figure .kit-player .button[aria-pressed="true"] {
     border: 0;
     background: none;
     box-shadow: none;
-    accent-color: #d52349;
+    accent-color: var(--slider);
 }
 .kit-figure .kit-player .kit-step {
     color: var(--text-subtle);

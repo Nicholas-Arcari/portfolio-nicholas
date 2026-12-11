@@ -36,14 +36,22 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
  * le due serie dell'Homework #10; gli Homework #3, #4 e #5 non ne hanno). `ui`
  * sono i moduli dell'interfaccia comuni a piu' homework, uniti ad app.js
  * prima di view.js: il kit dei grafici interattivi (chartkit), nell'ordine
- * in cui dipendono l'uno dall'altro.
+ * in cui dipendono l'uno dall'altro. `guides: true` dice che l'homework ha le
+ * guide dei suoi grafici (guides.js), che nel programma stanno fra view.js e
+ * texts.js.
  * `published: false` tiene un programma fuori dal sito pubblicato: la build
  * lo genera comunque (cosi' una conversione rotta la ferma subito) ma non
  * lo scrive in dist; per provarlo lo servono vite dev e vite preview. Serve
  * a preparare lo scheletro di un homework prima della consegna.
  */
 // il kit dei grafici interattivi, nell'ordine in cui i moduli dipendono l'uno dall'altro
-const CHARTKIT = ['kitView.js', 'kitGestures.js', 'kitChart.js', 'kitPlugins.js', 'kitPlayer.js', 'kitSpec.js', 'kitLabels.js', 'kitReveal.js', 'kitSource.js', 'kitDom.js'].map((file) => `../chartkit/${file}`);
+const CHARTKIT = [
+  'kitView.js', 'kitEl.js', 'kitTracks.js', 'kitMorph.js', 'kitScreen.js', 'kitFamilies.js', 'kitPaint.js', 'kitGestures.js', 'kitChart.js',
+  'kitPlugins.js', 'kitMarks.js', 'kitSketch.js', 'kitPlayer.js', 'kitSpec.js', 'kitLabels.js', 'kitSteps.js', 'kitCard.js', 'kitGuide.js',
+  'kitPoint.js', 'kitReveal.js', 'kitSource.js', 'kitDom.js',
+].map((file) => `../chartkit/${file}`);
+// il foglio di stile del kit, aggiunto in fondo allo style.css di ogni programma
+const CHARTKIT_CSS = '../chartkit/kitGuide.css';
 
 export const HOMEWORKS = [
   {
@@ -164,6 +172,7 @@ export const HOMEWORKS = [
     global: 'Homework10',
     inner: ['series.js'],
     ui: [...CHARTKIT, 'glue.js'],
+    guides: true,
     contents: 'Data and computations: two real daily series of 730 days (the sources that probed port 22 of the DShield sensors, the price of Ethereum); Brownian\n * motion as the limit of the random walk and of the Poisson process, geometric Brownian motion and the Ornstein-Uhlenbeck process with their exact\n * steps and laws, the strong error of Euler-Maruyama and Milstein in closed form, estimates and the Dickey-Fuller test with its simulated law;\n * the multinomial against independent Poisson counts, their exact total variation and the bounds of Le Cam, Barbour and Hall; Markov, Chebyshev,\n * Cantelli, Chernoff and Gauss on discrete and continuous laws, the thresholds of an alarm; Kolmogorov\'s exact law, Ljung-Box and the chi-square;\n * xoshiro128** and SplitMix64, charts with labels and toggling legends, the handles to drag, and command line (node homework10.js [options]).',
     description: 'Homework #10 - Statistics: geometric Brownian motion and the Ornstein-Uhlenbeck process, the Poisson law as the limit of the multinomial, Markov\'s and Chebyshev\'s inequalities.',
   },
@@ -185,10 +194,13 @@ const CONTENT_TYPES = {
 
 const read = (hw, file) => readFileSync(path.join(STATISTICS, hw.source, file), 'utf8');
 
+/** I moduli dell'interfaccia di un homework, che app.js contiene in quest'ordine: ognuno usa solo quelli che lo precedono. */
+const interfaceFiles = (hw) => [...(hw.ui || []), 'view.js', ...(hw.guides ? ['guides.js'] : []), 'texts.js'];
+
 /** Il nome con cui ogni modulo e' visibile agli altri nel programma generato (per nome del file: gli import si risolvono cosi'). */
 function modules(hw) {
-  const names = { [hw.library]: hw.global, 'view.js': 'view$', 'texts.js': 'texts$' };
-  for (const file of [...hw.inner, ...(hw.ui || [])]) names[path.basename(file)] = `${path.basename(file, '.js')}$`;
+  const names = { [hw.library]: hw.global };
+  for (const file of [...hw.inner, ...interfaceFiles(hw)]) names[path.basename(file)] = `${path.basename(file, '.js')}$`;
   return names;
 }
 
@@ -271,9 +283,9 @@ function libraryScript(hw) {
   ].join('\n');
 }
 
-/** app.js: the modules of the interface shared by every homework (`ui`, the kit of the interactive charts), view.js, texts.js and the interface, in one classic script. */
+/** app.js: the modules of the interface (interfaceFiles: the kit of the interactive charts, view.js, the guides and the texts) and the interface itself, in one classic script. */
 function appScript(hw) {
-  const parts = [...(hw.ui || []), 'view.js', 'texts.js'].map((file) => moduleScript(hw, file));
+  const parts = interfaceFiles(hw).map((file) => moduleScript(hw, file));
   const app = convert(hw, 'standalone/app.js');
   return [
     banner(hw, `Interface and texts (Italian and English). Needs ${hw.library}, loaded first.`),
@@ -295,6 +307,7 @@ function appScript(hw) {
 export function standaloneFiles(hw) {
   const files = {};
   for (const name of STATIC_FILES) files[name] = read(hw, `standalone/${name}`);
+  files['style.css'] = `${files['style.css'].trimEnd()}\n\n${read(hw, CHARTKIT_CSS)}`;
   files[hw.library] = libraryScript(hw);
   files['app.js'] = appScript(hw);
   files['package.json'] = `${JSON.stringify(packageJson(hw), null, 2)}\n`;
@@ -320,7 +333,7 @@ function crc32(data) {
 
 /** Date of the newest source file, so that the same sources give the same zip. */
 function sourceDate(hw) {
-  const sources = [hw.library, ...hw.inner, 'view.js', 'texts.js', 'standalone/app.js', 'standalone/cli.js', ...STATIC_FILES.map((f) => `standalone/${f}`)];
+  const sources = [hw.library, ...hw.inner, ...interfaceFiles(hw), CHARTKIT_CSS, 'standalone/app.js', 'standalone/cli.js', ...STATIC_FILES.map((f) => `standalone/${f}`)];
   return new Date(Math.max(...sources.map((f) => statSync(path.join(STATISTICS, hw.source, f)).mtimeMs)));
 }
 

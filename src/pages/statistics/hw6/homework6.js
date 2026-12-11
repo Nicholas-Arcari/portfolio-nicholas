@@ -1259,6 +1259,9 @@ export function drawGroupedBars(canvas, { categories, series, yMin = 0, yMax, yT
   });
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+export const chartFamilies = new Map([[drawLineChart, 'lines'], [drawHistogram, 'histogram'], [drawStackedBars, 'rows'], [drawGroupedBars, 'groups']]);
+
 /** The height that a chart function gives a canvas of this width, to reserve the space before drawing. */
 export function chartHeight(draw, data, width) {
   if (draw === drawLineChart) return lineLayout(data, width).height;

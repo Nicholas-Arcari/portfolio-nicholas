@@ -3554,6 +3554,9 @@ export function groupPoints(xs, ys) {
 
 // --- Le funzioni comuni dei grafici: altezza, vista, che cosa c'e' sotto il puntatore
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+export const chartFamilies = new Map([[drawLineChart, 'lines'], [drawHistogram, 'histogram'], [drawPlane, 'plane']]);
+
 /** The height of the canvas of a chart at this width. */
 export function chartHeight(draw, data, width) {
   if (draw === drawLineChart) return lineLayout(data, width).height;

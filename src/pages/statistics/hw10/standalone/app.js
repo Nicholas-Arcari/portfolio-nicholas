@@ -138,6 +138,8 @@ function makeFigure(block, page, { wide = true, table = null } = {}) {
     animation: block.animation || null,
     handles: block.handles || null,
     pending: !!block.pending,
+    guide: block.guide || null,
+    format: block.format || null,
   });
   return {
     node,
@@ -218,10 +220,10 @@ function makeEditor(block, page) {
     onChange: (at) => now.onChange(at),
     requestDraw: () => chart && chart.redraw(),
   });
-  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
+  const source = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' }, guide: block.guide || null, format: block.format || null });
   chart = source.chart;
   return {
-    node: h('div', null, source.stage, kit.legend(block.legend, (parts) => editor.setHidden(parts), hidden, palette())),
+    node: h('div', null, source.stage, kit.legend(block.legend, (parts) => editor.setHidden(parts), hidden, palette(), (parts) => chart.setLight(parts))),
     update(next) {
       now = next;
       view.followBlock(editor, next);

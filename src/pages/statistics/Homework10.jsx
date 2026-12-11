@@ -65,7 +65,7 @@ const TableTitle = ({ children }) => <p className="hw1-table-title"><strong>{chi
 
 // Un grafico interattivo (chartkit/ChartFigure.jsx), disegnato da homework10.js
 const Figure = ({ block, page, wide = true, shared = {} }) => (
-  <ChartFigure lib={hw} schedule={view.scheduleFrameJob} palette={page.palette} wide={wide} title={block.title} draw={block.draw} data={block.data} tip={block.tip} legend={block.legend} note={block.note} link={block.link} animation={block.animation} handles={block.handles} pending={block.pending} {...shared} />
+  <ChartFigure lib={hw} schedule={view.scheduleFrameJob} palette={page.palette} wide={wide} title={block.title} draw={block.draw} data={block.data} tip={block.tip} legend={block.legend} note={block.note} link={block.link} animation={block.animation} handles={block.handles} pending={block.pending} guide={block.guide} format={block.format} {...shared} />
 );
 
 // Le parti nascoste dalla legenda di un editor, come lista che non cambia finche' non si preme un pulsante
@@ -85,7 +85,7 @@ const Editor = ({ block, page }) => {
   const editorRef = useRef(null);
   const chartRef = useRef(null);
   const blockRef = useRef(block);
-  const { attach, tools } = useChartTools();
+  const { attach, tools, plugins, point } = useChartTools({ guide: block.guide, format: block.format });
   const { palette, decimal } = page;
   const [off, toggle, hidden] = useHiddenParts(block.legend);
   useEffect(() => {
@@ -104,7 +104,7 @@ const Editor = ({ block, page }) => {
       requestDraw: () => chart && chart.redraw(),
     });
     editorRef.current = editor;
-    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false, panKeys: 'shift' })] });
+    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [...plugins, zoomPan({ drag: false, panKeys: 'shift' })] });
     chartRef.current = chart;
     const detachTools = attach(chart);
     const observer = new ResizeObserver((entries) => {
@@ -145,7 +145,7 @@ const Editor = ({ block, page }) => {
         </div>
         {tools}
       </div>
-      <ChartLegend items={block.legend} palette={palette} hidden={off} onToggle={toggle} />
+      <ChartLegend items={block.legend} palette={palette} hidden={off} onToggle={toggle} onPoint={point} />
     </>
   );
 };

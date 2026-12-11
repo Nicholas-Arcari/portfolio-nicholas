@@ -2168,6 +2168,9 @@ export function drawHeatmap(canvas, { values, range = 4, rowLabel = '', colLabel
   ctx.fillText(`+${chartNumber(String(range), decimal)}`, margin.left + lw, ly + 19);
 }
 
+/** The family of every drawing function (chartkit/kitFamilies.js): what the parts of its charts are called, and where its curves are. */
+export const chartFamilies = new Map([[drawBarChart, 'bars'], [drawHeatmap, 'whole']]);
+
 /** The height that drawBarChart or drawHeatmap gives a canvas of this width, to reserve the space before drawing. */
 export function chartHeight(draw, data, width) {
   return draw === drawHeatmap ? heatmapLayout(data.values, width).height : barLayout(data.values.length, width).height;

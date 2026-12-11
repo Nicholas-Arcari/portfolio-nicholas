@@ -265,8 +265,9 @@ export const bridgeFacts = (n) => ({ walk: hw.walkDistance(n), poisson: hw.poiss
 
 // --- 1.2, 1.3 Le traiettorie di un processo
 
-const FAN_PATHS = Array.from({ length: hw.SHOWN }, (_, i) => `series:${i + 1}`);
-const FAN = Object.freeze({ band: 0, mean: hw.SHOWN + 1, median: hw.SHOWN + 2, measured: hw.SHOWN + 3 });
+export const FAN_PATHS = Array.from({ length: hw.SHOWN }, (_, i) => `series:${i + 1}`);
+/** The places of the lines of a fan chart after the trajectories; the guides (guides.js) light them one at a time. */
+export const FAN = Object.freeze({ band: 0, mean: hw.SHOWN + 1, median: hw.SHOWN + 2, measured: hw.SHOWN + 3 });
 
 /** The vertical range of the trajectories: the band that holds nine in ten of them, with some room. */
 function fanRange(key, params, T) {
@@ -959,10 +960,10 @@ export function alarmData(f, F) {
  *   controls   { model, list }                the controls of a model (kitSpec)
  *   buttons    { label, list: [{ label, pressed, run }] }, with or without the label
  *   charts     { list }                       figures side by side when there is room
- *   figure     { title, draw, data, tip, legend, link, note, animation, handles, pending }
+ *   figure     { title, draw, data, tip, legend, link, note, animation, handles, pending, guide, format }
  *   linked     { figure, table }              a figure and the table its legend hides parts of
  *   table      { id, title, headers: [{ text, part }], rows: [{ part, cells: [{ text, head }] }], note }
- *   editor     { name, label, setup, handles, params, describe, tip, legend, onChange }
+ *   editor     { name, label, setup, handles, params, describe, tip, legend, onChange, guide, format }
  *   caption    { text }                       the reading of the numbers on screen, announced when it changes
  *   check      { ok, text }                   a line with its outcome
  *   details    { summary, open, blocks }      blocks that open on request
@@ -1925,10 +1926,23 @@ const withKeys = (blocks) =>
     ...(b.type === 'charts' ? { list: withKeys(b.list) } : {}),
   }));
 
+/** Every chart of a section with its guide (guides.js, found by 'section/figure') and the functions that write the numbers in it. */
+const withGuides = (blocks, key, text) => {
+  const guided = (b) => (text.guides[`${key}/${b.key}`] ? { ...b, guide: text.guides[`${key}/${b.key}`], format: text.fmt } : b);
+  const walk = (list) =>
+    list.map((b) => {
+      if (b.type === 'figure' || b.type === 'editor') return guided(b);
+      if (b.type === 'linked') return { ...b, figure: guided(b.figure) };
+      if (b.type === 'charts') return { ...b, list: b.list.map(guided) };
+      return b.blocks ? { ...b, blocks: walk(b.blocks) } : b;
+    });
+  return walk(blocks);
+};
+
 /** The blocks of a section, given the states of its models in the order of `uses`. */
 export function blocksOf(section, states, { text, set }) {
   const byModel = Object.fromEntries(section.uses.map((key, i) => [key, states[i]]));
-  return withKeys(PANELS[section.key]({ text, set, states: byModel }));
+  return withKeys(withGuides(PANELS[section.key]({ text, set, states: byModel }), section.key, text));
 }
 
 // ---------------------------------------------------------------------------

@@ -2,17 +2,24 @@
 // L'adattatore del kit dei grafici interattivi per i programmi scaricabili:
 // lo stesso grafico della pagina (ChartFigure.jsx), costruito con il DOM, senza
 // React. Un grafico e' una <figure> con, dall'alto: il riquadro del canvas
-// con i pulsanti dello zoom, il lettore dell'animazione, la legenda a
-// pulsanti, la nota e la didascalia. I comandi di una sezione (controlsOf,
-// modelControls) stanno sopra i suoi grafici e seguono il suo modello
-// (kitSpec.createModel). Le classi sono quelle di style.css dei programmi.
+// con i pulsanti dello zoom, la guida (kitGuide.js), il lettore
+// dell'animazione, la legenda a pulsanti, la nota e la didascalia. I comandi
+// di una sezione (controlsOf, modelControls) stanno sopra i suoi grafici e
+// seguono il suo modello (kitSpec.createModel). Le classi sono quelle di
+// style.css dei programmi.
 //
 // Ogni testo entra con textContent, mai come HTML.
 import { createChart } from './kitChart.js';
 import { createSourceChart } from './kitSource.js';
+import { el } from './kitEl.js';
+import { familyOf } from './kitFamilies.js';
+import { attachGuide } from './kitGuide.js';
 import { kitLabels } from './kitLabels.js';
+import { marks as marksPlugin } from './kitMarks.js';
 import { createPlayer } from './kitPlayer.js';
 import { handles as handlesPlugin, zoomPan } from './kitPlugins.js';
+import { pointing } from './kitPoint.js';
+import { sketch as sketchPlugin } from './kitSketch.js';
 import { applyControl, createModel as makeModel, sliderIndex } from './kitSpec.js';
 
 const HINT_MS = 2200;
@@ -20,24 +27,6 @@ const HINT_MS = 2200;
 /** The model of a section with controls (kitSpec.createModel), for the programs. */
 export const createModel = makeModel;
 let uid = 0;
-
-/** el('p', { class: 'note', text: '...' }, child, ...): the text always through textContent. */
-function el(tag, attrs, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') node.className = value;
-    else if (key === 'text') node.textContent = value;
-    else if (key === 'style') Object.assign(node.style, value);
-    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return node;
-}
 
 /** The parts of the drawing covered by the hidden items of a legend. */
 export const partsOf = (items, hidden) => items.flatMap((item, i) => (hidden.has(i) ? item.parts || [] : []));
@@ -52,9 +41,10 @@ export function hideParts(table, parts) {
  * The legend of a chart: { label, color? | paletteKey?, dashed?, box?,
  * parts }. Every item is a button: pressed its parts are on screen,
  * released they are hidden; onChange(parts) receives the hidden parts.
- * `hidden`, the set of the hidden items, outlives the legend.
+ * `hidden`, the set of the hidden items, outlives the legend. onPoint(parts)
+ * receives the parts of the item under the mouse (null: none), to light them.
  */
-export function legend(items, onChange, hidden, palette) {
+export function legend(items, onChange, hidden, palette, onPoint = null) {
   return el(
     'ul',
     { class: 'series-legend' },
@@ -80,6 +70,11 @@ export function legend(items, onChange, hidden, palette) {
         el('span', { class: swatch, 'aria-hidden': 'true', style: { borderColor: color, backgroundColor: item.box ? color : 'transparent' } }),
         item.label,
       );
+      if (onPoint) {
+        // an item that is hidden now has nothing to light
+        const react = pointing(item.parts, (parts) => onPoint(hidden.has(i) ? null : parts)).dom;
+        for (const [name, fn] of Object.entries(react)) button.addEventListener(name.slice(2), fn);
+      }
       return el('li', null, button);
     }),
   );
@@ -124,6 +119,14 @@ export function controlsOf(controls, getParams, onChange, pendingLabel = '') {
     })
     .filter(Boolean);
   const box = el('div', { class: 'kit-controls' }, blocks, pending);
+  // the guide of a chart (kitGuide.js) finds here the control it speaks of
+  box.kitControls = {
+    list: controls,
+    get params() {
+      return getParams();
+    },
+    onChange,
+  };
   box.update = (busy = false) => {
     const now = getParams();
     let k = 0;
@@ -201,8 +204,9 @@ const sizes = typeof ResizeObserver === 'function'
  *   table (the id of the linked table: the legend hides its parts too), onHide(parts) (anything else the legend hides), note, wide
  *   animation ({ frames, at(t) -> data, ms }: the chart step by step, with the player)
  *   handles ({ items, onChange(id, value) }: the lines to drag), pending (a simulation is running)
+ *   guide (kitSteps.js: the question the chart answers and its steps), format (what writes the numbers in it)
  * Returns the <figure>, with figure.kit = { chart, setData, setTip, setLabel,
- * setNote, relabel, setHidden, setAnimation, setHandles, setPending, destroy }.
+ * setNote, relabel, setHidden, setAnimation, setHandles, setGuide, setPending, destroy }.
  */
 export function createFigure(options) {
   const { label, draw, palette, lib, schedule = null, lang = 'en', items = null, note = null, link = null, table = null, wide = true } = options;
@@ -228,6 +232,8 @@ export function createFigure(options) {
   const noteEl = el('p', { class: 'figure-note', text: note || '', hidden: !note });
 
   const handles = options.handles ? handlesPlugin({ onChange: (key, value) => onHandle && onHandle(key, value) }) : null;
+  const marks = marksPlugin();
+  const pencil = sketchPlugin();
   const chart = createChart(canvas, {
     draw,
     data: dataNow(),
@@ -241,8 +247,10 @@ export function createFigure(options) {
     describe: options.tip || null,
     link,
     hidden: items ? partsOf(items, hidden) : [],
-    plugins: handles ? [handles, zoomPan()] : [zoomPan()],
+    plugins: [pencil, handles, zoomPan(), marks].filter(Boolean),
     schedule,
+    family: familyOf(lib.chartFamilies, draw),
+    entrance: !replacing(),
   });
   if (handles) handles.setSpecs(options.handles.items);
   zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
@@ -281,6 +289,10 @@ export function createFigure(options) {
   bar.hidden = !animation;
   bar.update(player.state());
 
+  const guideHost = el('div', { class: 'kit-guide' });
+  const guide = attachGuide(guideHost, { chart, marks, pencil, handles, player: animation ? player : null });
+  guide.set(options.guide || null, { lang, format: options.format || null });
+
   const legendEl = items
     ? legend(
       items,
@@ -291,12 +303,14 @@ export function createFigure(options) {
       },
       hidden,
       palette,
+      (parts) => chart.setLight(parts),
     )
     : null;
   const figure = el(
     'figure',
     { class: `${wide ? 'figure wide' : 'figure'} kit-figure${options.pending ? ' is-pending' : ''}` },
     el('div', { class: 'kit-stage' }, plot, tools, hint, busy),
+    guideHost,
     bar,
     legendEl,
     noteEl,
@@ -339,6 +353,7 @@ export function createFigure(options) {
       onHandle = next.onChange;
       handles.setSpecs(next.items);
     },
+    setGuide: (next, format) => guide.set(next || null, { format }),
     setPending(on) {
       busy.hidden = !on;
       figure.classList.toggle('is-pending', !!on);
@@ -347,6 +362,7 @@ export function createFigure(options) {
     destroy() {
       clearTimeout(hintTimer);
       if (sizes) sizes.unobserve(canvas);
+      guide.destroy();
       player.destroy();
       chart.destroy();
     },
@@ -357,9 +373,16 @@ export function createFigure(options) {
   return figure;
 }
 
+// charts made right after others went away take their place (another language, another theme): they do not enter the scene again
+const REPLACED_MS = 1500;
+let releasedAt = -Infinity;
+const replacing = () => Date.now() - releasedAt < REPLACED_MS;
+
 /** Releases the charts and the controls inside a region that is about to be replaced. */
 export function releaseFigures(region) {
-  for (const figure of region.querySelectorAll('figure.kit-figure')) if (figure.kit) figure.kit.destroy();
+  const figures = region.querySelectorAll('figure.kit-figure');
+  if (figures.length) releasedAt = Date.now();
+  for (const figure of figures) if (figure.kit) figure.kit.destroy();
   for (const box of region.querySelectorAll('.kit-controls, .kit-stage')) if (box.kitRelease) box.kitRelease();
 }
 
@@ -370,11 +393,12 @@ export function releaseFigures(region) {
  * follows its width. `options`: palette, lib (the library of the homework),
  * lang, plugins (zoomPan(zoom) by default), zoom (the options of that
  * zoomPan: { drag: false } leaves the mouse and one finger to the canvas,
- * panKeys: 'shift' moves the view with shift + arrows), schedule. Returns { stage, chart }:
+ * panKeys: 'shift' moves the view with shift + arrows), schedule, guide and
+ * format (as in createFigure). Returns { stage, chart }:
  * the stage takes the place of the canvas in the page, and carries
  * kitRelease (releaseFigures calls it).
  */
-export function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null }) {
+export function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null, format = null }) {
   const labels = kitLabels(lang);
   const plot = el('div', { class: 'kit-plot' }, canvas);
   const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
@@ -382,8 +406,13 @@ export function createSourceStage(canvas, source, { palette, lib, lang = 'en', p
   const reset = el('button', { type: 'button', 'aria-label': labels.reset, title: labels.reset, text: '⤢', disabled: true });
   const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
   const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
-  const stage = el('div', { class: 'kit-stage kit-source' }, plot, tools, hint);
-  const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: plugins || [zoomPan(zoom)], schedule });
+  const guideHost = el('div', { class: 'kit-guide' });
+  const stage = el('div', { class: 'kit-stage kit-source' }, plot, tools, hint, guideHost);
+  const marks = marksPlugin();
+  const pencil = sketchPlugin();
+  const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: [pencil, ...(plugins || [zoomPan(zoom)]), marks], schedule });
+  const guide = attachGuide(guideHost, { chart, marks, pencil });
+  guide.set(words, { lang, format });
   zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
   zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
   reset.addEventListener('click', () => chart.resetView());
@@ -414,8 +443,9 @@ export function createSourceStage(canvas, source, { palette, lib, lang = 'en', p
   stage.kitRelease = () => {
     clearTimeout(hintTimer);
     if (observer) observer.disconnect();
+    guide.destroy();
     chart.destroy();
     stage.kitRelease = null;
   };
-  return { stage, chart };
+  return { stage, chart, guide };
 }
