@@ -2519,7 +2519,7 @@ const KIT_LABELS = Object.freeze({
       give: 'Mostrala e basta',
       again: 'Ridisegna',
       gap: (gap) =>
-        `In media il vostro disegno dista dalla curva vera il ${percent(gap)}% dell'altezza del grafico: ${verdict([[0.05, 'quasi identico.'], [0.12, 'ci siete andati molto vicino.'], [0.25, 'l\'idea è quella, la misura no.'], [2, 'la curva vera fa tutt\'altro, ed è proprio quello che il grafico vuole mostrare.']], gap)}`,
+        `Distanza media fra il vostro disegno e la curva vera: ${percent(gap)}% dell'altezza del grafico. ${verdict([[0.05, 'Quasi identico.'], [0.12, 'Ci siete andati molto vicino.'], [0.25, 'L\'idea è quella, la misura no.'], [2, 'La curva vera fa tutt\'altro, ed è proprio quello che il grafico vuole mostrare.']], gap)}`,
     }),
   }),
   en: Object.freeze({
@@ -2823,6 +2823,13 @@ const valueAt = (c, i, x) => valuesOf(c, i)[c.data.x.indexOf(x)];
 const placeAt = (c, x) => c.data.x.reduce((best, v, i) => (Math.abs(v - x) < Math.abs(c.data.x[best] - x) ? i : best), 0);
 /** The first place from which a condition on the value of the line i holds, or -1. */
 const firstWhere = (c, i, holds) => valuesOf(c, i).findIndex((v) => finite(v) && holds(v));
+/** The first place from which on a condition on the value of the line i always holds, or -1. */
+function alwaysFrom(c, i, holds) {
+  const values = valuesOf(c, i);
+  let from = values.length;
+  while (from > 0 && finite(values[from - 1]) && holds(values[from - 1])) from--;
+  return from < values.length ? from : -1;
+}
 /** How many times a path passes from one side to the other of a height. */
 const crossings = (list, y) => list.reduce((n, v, i) => n + (i > 0 && (v > y) !== (list[i - 1] > y) ? 1 : 0), 0);
 
@@ -2921,7 +2928,7 @@ const lastInside = (c, part = 'points') => {
   return best;
 };
 
-return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, middleShare, heightAt, aroundPaths, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
+return { valuesOf, last, valueAt, placeAt, firstWhere, alwaysFrom, crossings, middleOf, highest, meanOf, middleShare, heightAt, aroundPaths, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
 })();
 
 var kitRecipes$ = (function () {
@@ -4943,7 +4950,7 @@ function latticeHistogram({ counts, pmf = null, valueOf, spacing, range, target 
         if (pmf) prob += pmf[k];
       }
       const width = to - from;
-      bars.push({ from, to, value: count / total / width, share: count / total, prob });
+      bars.push({ from, to, count, value: count / total / width, share: count / total, prob });
       expected.push(prob / width);
     }
     k0 = k1;
@@ -4989,13 +4996,16 @@ function sweepRange(M, quantity, g) {
   return [lo, hi];
 }
 
-/** The histogram of a quantity at checkpoint g, on the axis of section 2. */
+/** The n of the last checkpoint of a model. */
+const lastN = (M) => M.points[M.points.length - 1].n;
+
+/** The histogram of a quantity at checkpoint g, on the axis of section 2; its quantity, its n and the largest one are for the guides. */
 function sweepChart(M, g, quantity, decimal = '.') {
   const point = M.points[g];
   const d = displayOf(point, M.mom, quantity);
   const range = sweepRange(M, quantity, g);
   const h = latticeHistogram({ counts: point.counts, pmf: point.pmf, valueOf: d.valueOf, spacing: d.spacing, range });
-  return { ...h, curve: normalCurve(d.mean, d.sd, h.width, range), normal: { mean: d.mean, sd: d.sd }, xTicks: hw.niceTicks(range[0], range[1], 5), decimal };
+  return { ...h, curve: normalCurve(d.mean, d.sd, h.width, range), normal: { mean: d.mean, sd: d.sd }, xTicks: hw.niceTicks(range[0], range[1], 5), decimal, quantity, n: point.n, most: lastN(M), law: M.mom };
 }
 
 /** Mean and standard deviation of a quantity at checkpoint g, simulated and exact. */
@@ -5051,6 +5061,8 @@ function exceedance(M, g, epsilon) {
   const rate = beyond / pt.sample.m;
   return {
     n: pt.n,
+    mu: M.mom.mu,
+    epsilon,
     beyond,
     rate,
     interval: hw.wilsonInterval(rate, pt.sample.m),
@@ -5069,8 +5081,11 @@ const llnRows = (s, epsilon) => ({
   rademacher: s.models.rademacher.points.map((_, g) => exceedance(s.models.rademacher, g, epsilon)),
 });
 
+/** The four lines of section 3.1; the true mean and the tolerance are for the guides. */
 function llnChart(rows, decimal = '.') {
   return {
+    mu: rows[0].mu,
+    epsilon: rows[0].epsilon,
     x: rows.map((r) => r.n),
     logX: true,
     yMin: 0,
@@ -5107,7 +5122,7 @@ function llnFacts(rows) {
 
 const decade = (v, up) => 10 ** (up ? Math.ceil(Math.log10(v)) : Math.floor(Math.log10(v)));
 
-/** The variances of S_n, S_n/n and S_n/sqrt(n) on logarithmic axes: simulated (dots) and exact (dashed). */
+/** The variances of S_n, S_n/n and S_n/sqrt(n) on logarithmic axes: simulated (dots) and exact (dashed); the law of one increment is for the guides. */
 function varianceChart(M, decimal = '.') {
   const x = M.points.map((pt) => pt.n);
   const series = [];
@@ -5128,7 +5143,7 @@ function varianceChart(M, decimal = '.') {
   const yMax = decade(hi, true);
   const yTicks = [];
   for (let v = yMin; v <= yMax * 1.0001; v *= 100) yTicks.push(v);
-  return { x, logX: true, logY: true, yMin, yMax, yTicks, xTicks: powerTicks(x[x.length - 1]), decimal, series };
+  return { x, logX: true, logY: true, yMin, yMax, yTicks, xTicks: powerTicks(x[x.length - 1]), decimal, series, law: M.mom };
 }
 
 /** The slopes of log Var against log n, for the three quantities of each model: the same fit, moved by -2 and -1. */
@@ -5148,13 +5163,13 @@ const VARIANCE_SLOPES = Object.freeze({ sum: 1, mean: -1, normalized: 0 });
 // Il teorema del limite centrale
 // ---------------------------------------------------------------------------
 
-/** The histogram of the standardized S_n at checkpoint g, against N(0, 1). */
+/** The histogram of the standardized S_n at checkpoint g, against N(0, 1); n, the largest one and the exact distance from the bell are for the guides. */
 function cltHistogram(M, g, decimal = '.') {
   const pt = M.points[g];
   const d = displayOf(pt, M.mom, 'standardized');
   const range = [-4.2, 4.2];
   const h = latticeHistogram({ counts: pt.counts, pmf: pt.pmf, valueOf: d.valueOf, spacing: d.spacing, range, target: 40 });
-  return { ...h, curve: normalCurve(0, 1, h.width, range), normal: { mean: 0, sd: 1 }, xTicks: [-4, -2, 0, 2, 4], decimal };
+  return { ...h, curve: normalCurve(0, 1, h.width, range), normal: { mean: 0, sd: 1 }, xTicks: [-4, -2, 0, 2, 4], decimal, n: pt.n, most: lastN(M), distance: pt.distance };
 }
 
 /** The normal quantile plot at checkpoint g: 199 quantiles of the standardized S_n against those of N(0, 1). */
@@ -5174,7 +5189,7 @@ function qqData(M, g, decimal = '.') {
     }
     points.push([hw.normalQuantile(prob), d.valueOf(k)]);
   }
-  return { points, lo: -3.6, hi: 3.6, ticks: [-3, -2, -1, 0, 1, 2, 3], decimal };
+  return { points, lo: -3.6, hi: 3.6, ticks: [-3, -2, -1, 0, 1, 2, 3], decimal, n: pt.n };
 }
 
 /** Skewness and excess kurtosis of S_n: exact (cumulants: kappa3 / sigma^3 sqrt(n), kappa4 / sigma^4 n) and simulated. */
@@ -5193,7 +5208,7 @@ function shapeAt(M, g) {
   };
 }
 
-/** The exact Kolmogorov distance from the normal along n, the Berry-Esseen bound, the simulated distances and the noise of the simulation. */
+/** The exact Kolmogorov distance from the normal along n, the Berry-Esseen bound, the simulated distances and the noise of the simulation; the attackers that make it are for the guides. */
 function distanceChart(M, m, decimal = '.') {
   const { ns, distance, corrected, bound } = M.curve;
   const at = new Map(M.points.map((pt) => [pt.n, pt]));
@@ -5207,6 +5222,7 @@ function distanceChart(M, m, decimal = '.') {
     yTicks: [1e-6, 1e-4, 1e-2, 1],
     xTicks: powerTicks(ns[ns.length - 1]),
     decimal,
+    attackers: m,
     series: [
       { values: distance, colorIndex: 1, dots: false, fixed: true },
       { values: corrected, colorIndex: 2, dots: false, fixed: true },
@@ -5274,7 +5290,7 @@ function enoughUpTo(rows, key, m) {
 // Sistemi e attaccanti
 // ---------------------------------------------------------------------------
 
-/** The share of the first `even` systems spent ahead, over the attackers, against Feller's law and the arcsine density. */
+/** The share of the first `even` systems spent ahead, over the attackers, against Feller's law and the arcsine density; `apart`, how many stay on one side for more than 90% of them, is for the guides. */
 function arcsineChart(W, decimal = '.') {
   const N = W.even / 2;
   const h = latticeHistogram({ counts: W.arcsine, pmf: W.arcsineLaw, valueOf: (k) => k / N, spacing: 1 / N, range: [0, 1], target: 40 });
@@ -5285,7 +5301,7 @@ function arcsineChart(W, decimal = '.') {
     const x = w / 2 + (i * (1 - w)) / 400;
     curve.push([x, (hw.arcsineCdf(x + w / 2) - hw.arcsineCdf(x - w / 2)) / w]);
   }
-  return { ...h, curve, xTicks: [0, 0.25, 0.5, 0.75, 1], decimal };
+  return { ...h, curve, xTicks: [0, 0.25, 0.5, 0.75, 1], decimal, even: W.even, apart: W.extremeExact };
 }
 
 /** The best of b attackers, standardized: simulated with its 95% interval, exact, the normal maximum and sqrt(2 ln b). */
@@ -5334,7 +5350,7 @@ function probabilityChart(G, decimal = '.') {
 /** The row of a group size b, if the run has it. */
 const groupRow = (G, b) => G.rows.find((r) => r.b === b) || null;
 
-/** How many attackers have hit each system (Bernoulli), against Bin(m, p). */
+/** How many attackers have hit each system (Bernoulli), against Bin(m, p); how many there are of both is for the guides. */
 function systemsChart(M, decimal = '.') {
   const A = M.aggregate;
   const m = M.params.m;
@@ -5342,7 +5358,7 @@ function systemsChart(M, decimal = '.') {
   const sd = Math.sqrt(m * M.mom.hit * (1 - M.mom.hit));
   const range = [Math.max(-0.5, mean - 4.5 * sd), Math.min(m + 0.5, mean + 4.5 * sd)];
   const h = latticeHistogram({ counts: A.perSystem, pmf: A.systemLaw, valueOf: (k) => k, spacing: 1, range, target: 40 });
-  return { ...h, curve: normalCurve(mean, sd, h.width, range), normal: { mean, sd }, xTicks: hw.niceTicks(range[0], range[1], 5), decimal };
+  return { ...h, curve: normalCurve(mean, sd, h.width, range), normal: { mean, sd }, xTicks: hw.niceTicks(range[0], range[1], 5), decimal, attackers: m, systems: M.params.n };
 }
 
 /** The aggregate score of all attackers on all systems, with its z-score. */
@@ -5445,9 +5461,10 @@ const histogramItems = (labels) => [partItem(labels[0], 0, 'bars'), partItem(lab
 
 const legends = {
   trajectories: (text) => [
-    partItem(text.trajectories.legend[0], 0, 'others'),
+    // the paths with the bars at the side, the theory with the curve over them
+    { label: text.trajectories.legend[0], color: 0, parts: ['others', 'now'] },
     partItem(text.trajectories.legend[1], 1, 'first'),
-    partItem(text.trajectories.legend[2], 2, 'band', { dashed: true }),
+    { label: text.trajectories.legend[2], color: 2, dashed: true, parts: ['band', 'law'] },
     partItem(text.trajectories.legend[3], 3, 'envelope', { dashed: true }),
   ],
   sweep: (text) => histogramItems(text.sweep.legend),
@@ -5579,6 +5596,490 @@ function scheduleFrameJob(job) {
 }
 
 return { SECTIONS, tocEntries, FIELD_LENGTH, DEFAULT_PARAMS, fieldsOf, DEFAULT_INPUTS, readInputs, sameParams, applyInputs, allValid, paramsKey, parseParamsKey, inputBadge, ANIMATION, animationOptions, displayOf, latticeHistogram, normalCurve, sweepRange, sweepChart, quantityStats, pointIndex, momentRows, momentFacts, powerTicks, exceedance, reveal, llnRows, llnChart, llnFacts, varianceChart, varianceFits, VARIANCE_SLOPES, cltHistogram, qqData, shapeAt, distanceChart, curveAt, driftRows, normalRule, neededFor, M_TARGET, neededForProbability, neededForVariance, choiceRows, enoughUpTo, arcsineChart, bestChart, probabilityChart, groupRow, systemsChart, aggregateFacts, TEST_GROUPS, statTests, expectedVerdicts, testSummary, legends, tips, LINKED_TABLES, links, scheduleFrameJob };
+})();
+
+var guides$ = (function () {
+'use strict';
+
+// src/pages/statistics/hw3/guides.js
+// Le guide dei grafici dell'Homework #3, per chi non conosce la statistica:
+// sotto ogni grafico la domanda a cui risponde, e in pochi passi la risposta,
+// con parole di tutti i giorni e qualcosa da fare con le proprie mani. Le
+// parole con cui si scrivono sono in chartkit/kitSteps.js, quello che si legge
+// dai dati in chartkit/kitRead.js. Ogni guida porta il nome del suo grafico,
+// 'sezione/grafico', lo stesso nella pagina e nel programma. Nei grafici in
+// coppia la prima guida parla di chi viola i sistemi (Bernoulli), la seconda
+// di una gara alla pari, testa o croce a ogni sistema (Rademacher): dallo
+// stesso disegno si impara ogni volta una cosa diversa. La probabilita' di
+// violare un sistema, i sistemi e gli attaccanti li sceglie chi legge.
+const hw = Homework3;
+const { alwaysFrom, aroundPaths, highest, last, middleOf, placeAt, valueAt, valuesOf } = kitRead$;
+const { HIGHEST_BAR, TALLER, gridOf, join } = kitRecipes$;
+const { axis, find, guide, light, look, move, pick, sketch, so, span } = kitSteps$;
+
+// ---------------------------------------------------------------------------
+// Parole che tornano
+// ---------------------------------------------------------------------------
+
+const SYSTEMS_FACED = ['quanti sistemi affrontati', 'how many systems faced'];
+const ROUNDS_PLAYED = ['quante partite', 'how many rounds'];
+const HOW_MANY_ATTACKERS = ['quanti attaccanti', 'how many attackers'];
+const HOW_DIFFERENT = ['quanto sono diversi fra loro', 'how different they are'];
+const HOW_FAR = ['quanto è lontana la campana', 'how far the bell is'];
+
+/** So many systems, in words. */
+const systems = ({ F }, n) => (n === 1 ? ['1 sistema', '1 system'] : [`${F.int(n)} sistemi`, `${F.int(n)} systems`]);
+/** Where a law is almost always, two standard deviations on each side, inside what is possible. */
+const almostAlways = (mean, sd, [lo, hi]) => [Math.max(lo, mean - 2 * sd), Math.min(hi, mean + 2 * sd)];
+
+// ---------------------------------------------------------------------------
+// 1.4 I percorsi
+// ---------------------------------------------------------------------------
+
+/** One of three texts, by the quantity on the axis: the points, the points for each system, the points over the square root. */
+const byQuantity = (texts) => (c) => texts[c.data.quantity];
+const isToss = (c) => c.params['paths-model'] === 'rademacher';
+/** How far from the middle an attacker usually is after k systems, in the units of the axis. */
+const reach = (c, k) => 2 * c.data.theory(k).sd;
+const BAND = (c) => {
+  const few = Math.min(100, Math.floor(c.data.n / 4));
+  const [a, b] = [few, 4 * few].map((k) => ({ k: c.F.int(k), off: c.F.about(reach(c, k)) }));
+  return [`Dopo ${a.k} sistemi si sta di solito entro ${a.off} dal centro, dopo ${b.k} entro ${b.off}.`, `After ${a.k} systems one is usually within ${a.off} of the middle, after ${b.k} within ${b.off}.`];
+};
+const luck = guide(
+  ['Quanto lontano può portare la fortuna?', 'How far can luck take you?'],
+  light('first', (c) => (isToss(c) ? ['Ogni linea è un attaccante. A ogni sistema guadagna o perde un punto, come a testa o croce. Quella rossa è il primo.', 'Each line is an attacker. On each system they gain or lose a point, as in heads or tails. The red one is the first.'] : ['Ogni linea è un attaccante, che affronta un sistema dopo l\'altro e segna un punto quando ne viola uno. Quella rossa è il primo.', 'Each line is an attacker, who faces one system after another and scores a point for each one broken into. The red one is the first.']), {
+    marks: (c) => [axis('x', ['quanti sistemi', 'how many systems']), axis('y', byQuantity({ sum: ['i punti', 'the points'], mean: ['i punti per sistema', 'points for each system'], normalized: ['i punti, su un\'altra scala', 'the points, on another scale'] })(c))],
+  }),
+  move('paths-play', (p, c) => c.data.k < c.data.n && c.data.k >= c.data.n / 10, ['Premete il pulsante: che cosa fanno le linee?', 'Press the button: what do the lines do?'], {
+    after: (c) =>
+      byQuantity({
+        sum: isToss(c) ? ['Si aprono a ventaglio: in fretta all\'inizio, poi sempre più piano.', 'They open like a fan: fast at first, then more and more slowly.'] : ['Salgono insieme, quasi in una riga sola: in confronto alla strada fatta, la fortuna le allontana poco.', 'They climb together, almost in a single line: compared with how far they go, luck moves them apart only a little.'],
+        mean: ['All\'inizio saltano, poi si stringono tutte verso la stessa altezza.', 'At first they jump about, then they all close in on the same height.'],
+        normalized: isToss(c) ? ['Restano in una fascia larga sempre uguale: non si apre e non si stringe.', 'They stay in a band that is always just as wide: it neither opens nor closes.'] : ['Salgono sempre più piano, ma il gruppo resta largo uguale.', 'They climb more and more slowly, but the group stays just as wide.'],
+      })(c),
+  }),
+  pick(
+    ['Dopo 4 volte tanti sistemi, quanto è larga la fascia?', 'After 4 times as many systems, how wide is the band?'],
+    [
+      [['Quattro volte tanto', 'Four times as wide'], false, BAND],
+      [['Il doppio', 'Twice as wide'], (c) => c.data.quantity === 'sum', BAND],
+      [['Uguale', 'Just as wide'], (c) => c.data.quantity === 'normalized', BAND],
+      [['La metà', 'Half as wide'], (c) => c.data.quantity === 'mean', BAND],
+    ],
+    { light: 'band', closer: (c) => (c.data.quantity === 'mean' ? aroundPaths(c, c.data.n / 50) : null) },
+  ),
+  light(['now', 'law'], ['Di lato si vede quanti attaccanti sono a ogni altezza in questo momento. La curva è la campana che la teoria prevede.', 'At the side, how many attackers are at each height right now. The curve is the bell the theory predicts.'], { closer: (c) => aroundPaths(c, c.data.k) }),
+  so((c) => {
+    const points = reach(c, c.data.n) / hw.quantityScale(c.data.quantity, c.data.n);
+    return [`In punti sempre più lontano, ma sempre più piano: dopo ${c.F.int(c.data.n)} sistemi, di solito entro ${c.F.about(points)} dalla media. In proporzione sempre più vicino: entro ${c.F.about((100 * points) / c.data.n)} punti ogni 100 sistemi.`, `In points ever further, but ever more slowly: after ${c.F.int(c.data.n)} systems, usually within ${c.F.about(points)} of the average. In proportion ever closer: within ${c.F.about((100 * points) / c.data.n)} points every 100 systems.`];
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// 2.1 Gli istogrammi: la quota di chi viola, i punti di chi gioca alla pari
+// ---------------------------------------------------------------------------
+
+/** The quantity a guide talks about, to choose first if the page shows another. */
+const showing = (quantity, text, after) => move('sweep-quantity', (p) => p['sweep-quantity'] === quantity, text, { when: (c) => c.data.quantity !== quantity, after });
+
+const success = (c) => c.data.law.mu;
+/** From so many systems on, an attacker has faced "many". */
+const MANY = 100;
+const share = guide(
+  ['Che quota di sistemi riesce a violare un attaccante?', 'What share of the systems does an attacker break into?'],
+  showing('mean', ['Scegliete S_n/n: è la quota di sistemi violati.', 'Choose S_n/n: it is the share of systems broken into.'], ['Adesso l\'asse va da 0, nessun sistema, a 1, tutti.', 'Now the axis goes from 0, no system, to 1, all of them.']),
+  look((c) => join([`Ogni attaccante affronta ${systems(c, c.data.n)[0]}. Una barra dice quanti ne hanno violato quella quota.`, `Each attacker faces ${systems(c, c.data.n)[1]}. A bar says how many broke into that share of them.`], TALLER)(c), { x: ['la quota di sistemi violati', 'the share broken into'], y: HOW_MANY_ATTACKERS }),
+  move('sweep-n', (p, c) => c.data.n === 1, ['Cominciamo da un sistema solo: portate il cursore tutto a sinistra.', 'Let us begin with a single system: move the slider all the way to the left.'], {
+    when: (c) => c.data.n !== 1,
+    after: (c) => [`Due barre: a destra chi è entrato, a sinistra chi no. Si entra ${c.F.often(success(c))}.`, `Two bars: those who got in on the right, those who did not on the left. One gets in ${c.F.often(success(c))}.`],
+  }),
+  move('sweep-play', (p, c) => c.data.quantity === 'mean' && c.data.n >= Math.min(1000, c.data.most), ['Ora premete il pulsante: i sistemi aumentano un po\' alla volta. Dove vanno le barre?', 'Now press the button: the systems grow a few at a time. Where do the bars go?'], {
+    after: (c) => [`Si stringono tutte intorno a ${c.F.hundred(success(c))} su 100: la fortuna e la sfortuna, su tanti sistemi, si compensano.`, `They all close in on ${c.F.hundred(success(c))} out of 100: over many systems, good and bad luck make up for each other.`],
+  }),
+  so((c) => {
+    const { most, law } = c.data;
+    const [lo, hi] = almostAlways(law.mu, law.sigma / Math.sqrt(most), [0, 1]).map((v) => c.F.plain(Number((100 * v).toFixed(1))));
+    return join(
+      most < MANY ? [`Con tanti sistemi quella vera, ${c.F.hundred(success(c))} su 100.`, `With many systems the true one, ${c.F.hundred(success(c))} out of 100.`] : [`Con tanti sistemi quella vera: dopo ${c.F.int(most)}, di solito fra ${lo} e ${hi} su 100.`, `With many systems the true one: after ${c.F.int(most)}, usually between ${lo} and ${hi} out of 100.`],
+      ['Con pochi decide la fortuna, e chiunque può sembrare un fenomeno.', 'With few, luck decides, and anybody can look like a genius.'],
+    )(c);
+  }),
+);
+
+/** How often an even match of n rounds ends exactly level, and by how many points one side usually leads. */
+const level = (n) => hw.binomialPmf(n, 0.5)[n / 2] || 0;
+const lead = (n) => Math.sqrt((2 * n) / Math.PI);
+const draw = guide(
+  ['In una gara alla pari si finisce in pareggio?', 'Does an even match end in a draw?'],
+  showing('sum', ['Scegliete S_n: sono i punti in tutto.', 'Choose S_n: the points in all.'], ['Adesso in basso ci sono i punti: a destra dello zero si è in vantaggio, a sinistra in svantaggio.', 'Now the points are at the bottom: right of zero one is ahead, left of it behind.']),
+  look((c) => join([`Qui ogni sistema è una partita a testa o croce: un punto in più, o uno in meno. Una barra dice quanti attaccanti hanno finito con quei punti.`, `Here each system is a round of heads or tails: a point more, or a point less. A bar says how many attackers ended with those points.`], TALLER)(c), { x: ['i punti alla fine', 'the points at the end'], y: HOW_MANY_ATTACKERS }),
+  move('sweep-n', (p, c) => c.data.n === hw.SMALL_N, (c) => [`Cominciamo da una gara corta: portate il cursore su n = ${c.F.int(hw.SMALL_N)}.`, `Let us begin with a short match: move the slider to n = ${c.F.int(hw.SMALL_N)}.`], {
+    when: (c) => c.data.n !== hw.SMALL_N,
+    after: (c) => [`Qui si finisce esattamente pari ${c.F.often(level(hw.SMALL_N))}.`, `Here it ends exactly level ${c.F.often(level(hw.SMALL_N))}.`],
+  }),
+  move('sweep-n', (p, c) => c.data.n === c.data.most, ['Ora una gara lunga: portatelo fino in fondo a destra, e guardate i numeri in basso.', 'Now a long match: move it all the way to the right, and look at the numbers at the bottom.'], {
+    when: (c) => c.data.most > hw.SMALL_N,
+    after: ({ data: { most }, F }) => {
+      const ahead = F.about(lead(most));
+      if (most % 2) return [`In un numero dispari di partite pari non si finisce mai, e di solito si è avanti o indietro di circa ${ahead} punti.`, `An odd number of rounds never ends level, and one is usually ahead or behind by about ${ahead} points.`];
+      return [`Esattamente pari si finisce ${F.often(level(most))}, e di solito si è avanti o indietro di circa ${ahead} punti.`, `It ends exactly level ${F.often(level(most))}, and one is usually ahead or behind by about ${ahead} points.`];
+    },
+  }),
+  so(({ data: { most }, F }) => {
+    const every100 = F.about((100 * lead(most)) / most);
+    return [`Se la gara è lunga quasi mai: in punti ci si allontana sempre di più. In proporzione però ci si avvicina: dopo ${F.int(most)} partite si è lontani, di solito, ${every100} punti ogni 100.`, `If the match is long, hardly ever: in points the gap keeps growing. In proportion, though, it shrinks: after ${F.int(most)} rounds it is usually ${every100} points every 100.`];
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// 3.1 La legge dei grandi numeri: quanto spesso ci si sbaglia
+// ---------------------------------------------------------------------------
+
+const [SIMULATED, EXACT, CHEBYSHEV, HOEFFDING] = [0, 1, 2, 3].map((i) => `series:${i}`);
+const RARE = 0.01;
+const ODD = 0.05;
+/** From which n on something always happens less often than a limit, by the exact law; null when not even at the end. */
+const under = (c, limit) => {
+  const i = alwaysFrom(c, 1, (v) => v < limit);
+  return i < 0 ? null : { x: c.data.x[i], y: valuesOf(c, 1)[i] };
+};
+const tolerance = (c) => c.F.hundred(c.data.epsilon);
+const STRICT = 0.02;
+const mistaken = guide(
+  ['Quanto è facile farsi un\'idea sbagliata?', 'How easy is it to get the wrong idea?'],
+  look((c) => [`Ogni sistema cede ${c.F.often(c.data.mu)}. Chi non lo sa guarda un attaccante e conta: un pallino dice quanto spesso si sbaglia di più di ${tolerance(c)} su 100.`, `Each system gives way ${c.F.often(c.data.mu)}. Whoever does not know watches an attacker and counts: a dot says how often they are off by more than ${tolerance(c)} out of 100.`], { x: SYSTEMS_FACED, y: ['quanto spesso ci si sbaglia', 'how often one is wrong'], light: SIMULATED }),
+  sketch(SIMULATED, ['Continuate voi: guardandolo contro sempre più sistemi, quanto spesso ci si sbaglia ancora?', 'Go on with it yourself: watching more and more systems, how often is one still wrong?'], {
+    given: 0.3,
+    hide: [EXACT, CHEBYSHEV, HOEFFDING],
+    after: (c) => [`Dopo ${c.F.int(last(c.data.x))} sistemi ci si sbaglia così tanto ${c.F.often(last(valuesOf(c, 1)))}.`, `After ${c.F.int(last(c.data.x))} systems one is that far off ${c.F.often(last(valuesOf(c, 1)))}.`],
+  }),
+  find((c) => under(c, RARE), {
+    when: (c) => under(c, RARE),
+    light: [SIMULATED, EXACT],
+    quiet: true,
+    text: (c) => [`Da dove in poi capita meno di ${c.F.hundred(RARE)} volta su 100? Passateci sopra, o toccatelo.`, `From where on does it happen less than ${c.F.hundred(RARE)} time out of 100? Move over it, or tap it.`],
+    after: (c) => [`Dopo ${systems(c, c.found.x)[0]}: da lì in poi quello che si conta è quasi sempre vicino al vero.`, `After ${systems(c, c.found.x)[1]}: from there on what one counts is almost always close to the truth.`],
+  }),
+  light([CHEBYSHEV, HOEFFDING], ['Le due linee tratteggiate sono garanzie: senza guardare nessuno, promettono che non ci si sbaglierà mai più spesso di così. Stanno sopra perché non rischiano.', 'The two dashed lines are guarantees: without watching anybody, they promise that one will never be wrong more often than this. They stay above because they take no risks.']),
+  move('epsilon', (p, c) => c.data.epsilon <= STRICT, (c) => [`Ora siate più esigenti: portate la tolleranza a ${c.F.num(STRICT, 2)} o meno.`, `Now be more demanding: bring the tolerance down to ${c.F.num(STRICT, 2)} or less.`], {
+    when: (c) => c.data.epsilon > STRICT,
+    after: (c) => {
+      const from = under(c, RARE);
+      return from ? [`La linea scende molto più a destra: adesso ci vogliono ${systems(c, from.x)[0]}.`, `The line comes down much further right: now it takes ${systems(c, from.x)[1]}.`] : [`Adesso nemmeno ${systems(c, last(c.data.x))[0]} bastano per sbagliarsi meno di ${c.F.hundred(RARE)} volta su 100.`, `Now not even ${systems(c, last(c.data.x))[1]} are enough to be wrong less than ${c.F.hundred(RARE)} time out of 100.`];
+    },
+  }),
+  so(['Con pochi sistemi facilissimo, con tanti quasi impossibile. Ma la precisione costa: per un errore grande la metà servono quattro volte i sistemi.', 'With few systems very easy, with many almost impossible. But precision is expensive: for an error half as large it takes four times the systems.']),
+);
+
+const [TOSSES, HEADS] = [100, 55];
+/** How often a fair coin, in so many tosses, gives at least as many heads as that, or as few. */
+const fairCoin = (tosses, heads) => 2 * hw.binomialPmf(tosses, 0.5).slice(heads).reduce((s, p) => s + p, 0);
+const A_FAIR_COIN = (c) => [`A una moneta giusta succede di allontanarsi almeno così tanto, da una parte o dall'altra, ${c.F.often(fairCoin(TOSSES, HEADS))}.`, `A fair coin strays at least this much, one way or the other, ${c.F.often(fairCoin(TOSSES, HEADS))}.`];
+/** About how many tosses it takes to see a coin that gives heads with probability q: until a fair one is rarely that far from half. */
+const tossesFor = (q) => (1.96 / (2 * q - 1)) ** 2;
+const [BIG_TRICK, SMALL_TRICK] = [0.6, 0.52];
+const [LARGE] = [0.2];
+const loaded = guide(
+  ['Dopo quanti lanci si scopre una moneta truccata?', 'How many tosses does it take to spot a loaded coin?'],
+  look((c) => [`Qui ogni sistema è il lancio di una moneta giusta: testa +1, croce -1. Un pallino dice quanto spesso la media dei lanci è lontana da 0 più di ${c.F.plain(c.data.epsilon)}: sembrerebbe truccata.`, `Here each system is the toss of a fair coin: heads +1, tails -1. A dot says how often the average of the tosses is more than ${c.F.plain(c.data.epsilon)} away from 0: it would look loaded.`], { x: ['quanti lanci', 'how many tosses'], y: ['quanto spesso sembra truccata', 'how often it looks loaded'], light: SIMULATED }),
+  pick(
+    (c) => [`Una moneta dà ${c.F.int(HEADS)} teste su ${c.F.int(TOSSES)} lanci. È truccata?`, `A coin gives ${c.F.int(HEADS)} heads in ${c.F.int(TOSSES)} tosses. Is it loaded?`],
+    [
+      [['Sì, di sicuro', 'Yes, for sure'], false, A_FAIR_COIN],
+      [['Non si può ancora dire', 'One cannot tell yet'], true, A_FAIR_COIN],
+    ],
+  ),
+  find((c) => under(c, ODD), {
+    when: (c) => under(c, ODD),
+    light: [SIMULATED, EXACT],
+    quiet: true,
+    text: (c) => [`Da dove in poi una moneta giusta sembra truccata meno di ${c.F.hundred(ODD)} volte su 100? Passateci sopra, o toccatelo.`, `From where on does a fair coin look loaded less than ${c.F.hundred(ODD)} times out of 100? Move over it, or tap it.`],
+    after: (c) => [`Da ${c.F.int(c.found.x)} lanci in poi: se una moneta sembra ancora truccata, comincia a essere strano.`, `From ${c.F.int(c.found.x)} tosses on: if a coin still looks loaded, it starts to be odd.`],
+  }),
+  move('epsilon', (p, c) => c.data.epsilon >= LARGE, (c) => [`E un trucco più grosso? Portate la tolleranza a ${c.F.num(LARGE, 2)} o più.`, `And a bigger trick? Bring the tolerance up to ${c.F.num(LARGE, 2)} or more.`], {
+    when: (c) => c.data.epsilon < LARGE,
+    after: (c) => {
+      const from = under(c, ODD);
+      return from ? [`Adesso bastano ${c.F.int(from.x)} lanci: un trucco così grosso si vede presto.`, `Now ${c.F.int(from.x)} tosses are enough: a trick this big shows soon.`] : ['La linea scende prima: un trucco più grosso si vede con meno lanci.', 'The line comes down earlier: a bigger trick shows with fewer tosses.'];
+    },
+  }),
+  so((c) => [`Dipende dal trucco: se dà testa ${c.F.hundred(BIG_TRICK)} volte su 100 bastano circa ${c.F.about(tossesFor(BIG_TRICK), 1)} lanci, se la dà ${c.F.hundred(SMALL_TRICK)} volte su 100 ne servono circa ${c.F.about(tossesFor(SMALL_TRICK), 1)}.`, `It depends on the trick: if it gives heads ${c.F.hundred(BIG_TRICK)} times out of 100, about ${c.F.about(tossesFor(BIG_TRICK), 1)} tosses are enough; if ${c.F.hundred(SMALL_TRICK)} times out of 100, it takes about ${c.F.about(tossesFor(SMALL_TRICK), 1)}.`]),
+);
+
+// ---------------------------------------------------------------------------
+// 4. La varianza: quello che cresce, quello che sparisce, quello che resta
+// ---------------------------------------------------------------------------
+
+/** The simulated dots and the exact line of each quantity. */
+const [THE_SUM, THE_MEAN, THE_MIDDLE] = [[0, 1], [2, 3], [4, 5]].map((pair) => pair.map((i) => `series:${i}`));
+const certain = guide(
+  ['Con più sistemi il risultato è più incerto o meno?', 'With more systems, is the result more certain or less?'],
+  look(join(['Quanto sono diversi i risultati degli attaccanti? Più un pallino è in alto, più sono diversi.', 'How different are the results of the attackers? The higher a dot, the more different they are.'], gridOf), { x: SYSTEMS_FACED, y: HOW_DIFFERENT }),
+  light(THE_SUM, ['Questi sono i sistemi violati in tutto: più se ne affrontano, più i totali si allontanano fra loro.', 'These are the systems broken into in all: the more are faced, the further apart the totals get.']),
+  sketch(THE_MEAN[0], ['Questa invece è la quota di sistemi violati. Continuate voi: con più sistemi, che cosa fa?', 'This is the share of systems broken into instead. Go on with it yourself: with more systems, what does it do?'], {
+    given: 0.25,
+    hide: [...THE_SUM, THE_MEAN[1], ...THE_MIDDLE],
+    after: ['Scende: le quote si somigliano sempre di più.', 'It goes down: the shares become more and more alike.'],
+  }),
+  so((c) => {
+    const n = last(c.data.x);
+    const { mu, sigma } = c.data.law;
+    const [lo, hi] = almostAlways(n * mu, sigma * Math.sqrt(n), [0, n]).map((v) => c.F.int(v));
+    return [`Tutte e due: il totale è più incerto, la quota meno. Con ${c.F.int(n)} sistemi se ne violano di solito da ${lo} a ${hi}: il numero preciso non si sa, ma la quota è sempre più vicina a ${c.F.hundred(mu)} su 100.`, `Both: the total is less certain, the share more. With ${c.F.int(n)} systems, usually from ${lo} to ${hi} are broken into: the exact number is unknown, but the share gets ever closer to ${c.F.hundred(mu)} out of 100.`];
+  }),
+);
+
+const ROOT = ['La differenza tipica cresce come la radice quadrata: dividendo proprio per quella, la riga viene piatta.', 'The typical difference grows like the square root: dividing by exactly that, the line comes out flat.'];
+const middleWay = guide(
+  ['Esiste una via di mezzo fra crescere e sparire?', 'Is there a middle way between growing and vanishing?'],
+  look(join(['Tanti attaccanti giocano a testa o croce. Un pallino dice quanto sono diversi i loro punti: è la differenza tipica, al quadrato.', 'Many attackers play heads or tails. A dot says how different their points are: it is the typical difference, squared.'], gridOf), { x: ROUNDS_PLAYED, y: HOW_DIFFERENT }),
+  light(THE_SUM, ['I punti in tutto: più partite, più i giocatori si allontanano fra loro. Non smettono mai.', 'The points in all: the more rounds, the further apart the players get. They never stop.']),
+  light(THE_MEAN, ['Gli stessi punti divisi per il numero di partite: si somigliano sempre di più, e la differenza sparisce.', 'The same points divided by the number of rounds: more and more alike, and the difference vanishes.']),
+  pick(
+    ['Per che cosa bisogna dividere i punti, perché la differenza né cresca né sparisca?', 'What should the points be divided by, so that the difference neither grows nor vanishes?'],
+    [
+      [['Per la metà delle partite', 'By half the rounds'], false, ROOT],
+      [['Per la radice quadrata delle partite', 'By the square root of the rounds'], true, ROOT],
+      [['Per il doppio delle partite', 'By twice the rounds'], false, ROOT],
+    ],
+    { hide: THE_MIDDLE },
+  ),
+  so((c) => {
+    const [few, many] = [100, 10000].map((n) => [c.F.int(n), c.F.int(Math.sqrt(n))]);
+    return [`Sì, la radice quadrata: i punti di ${few[0]} partite si dividono per ${few[1]}, quelli di ${many[0]} per ${many[1]}. È la scala giusta per guardare il caso, e su quella scala compare la campana.`, `Yes, the square root: the points of ${few[0]} rounds are divided by ${few[1]}, those of ${many[0]} by ${many[1]}. It is the right scale to look at chance, and on that scale the bell appears.`];
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// 5.1 La campana
+// ---------------------------------------------------------------------------
+
+/** How far from the bell, at most, the bars may be to say that they follow it. */
+const CLOSE = 0.06;
+const twoOutcomes = guide(
+  ['Bastano due soli risultati per fare una campana?', 'Can just two outcomes make a bell?'],
+  look(
+    (c) => {
+      const outcomes = c.params['clt-model'] === 'bernoulli' ? ['violato, o no', 'broken into, or not'] : ['un punto in più, o uno in meno', 'a point more, or a point less'];
+      return [`Ogni sistema può finire solo in due modi: ${outcomes[0]}. Una barra dice quanti attaccanti, dopo ${systems(c, c.data.n)[0]}, sono a quella distanza dalla media.`, `Each system can end in two ways only: ${outcomes[1]}. A bar says how many attackers, after ${systems(c, c.data.n)[1]}, are that far from the average.`];
+    },
+    { x: ['quanto si è lontani dalla media', 'how far from the average'], y: HOW_MANY_ATTACKERS },
+  ),
+  move('clt-n', (p, c) => c.data.n === 1, ['Cominciate da un sistema solo: portate il cursore tutto a sinistra.', 'Begin with a single system: move the slider all the way to the left.'], {
+    when: (c) => c.data.n !== 1,
+    after: ['Due barre e basta: della campana non c\'è traccia.', 'Two bars and nothing else: no trace of a bell.'],
+  }),
+  move('clt-n', (p, c) => c.data.distance <= CLOSE || c.data.n === c.data.most, ['Ora aumentate i sistemi un po\' alla volta, finché le barre seguono la curva.', 'Now raise the number of systems a little at a time, until the bars follow the curve.'], {
+    after: (c) => (c.data.distance <= CLOSE ? [`Ci siamo: con ${c.F.int(c.data.n)} sistemi le barre fanno la campana.`, `There it is: with ${c.F.int(c.data.n)} systems the bars make the bell.`] : [`Con ${c.F.int(c.data.n)} sistemi le barre non la seguono ancora bene: ne servirebbero di più.`, `With ${c.F.int(c.data.n)} systems the bars do not follow it well yet: it would take more.`]),
+  }),
+  light('curve', ['La curva è la campana. Non sa niente di sistemi e di attacchi: è la stessa per qualunque gioco, anche con un risultato molto più facile dell\'altro.', 'The curve is the bell. It knows nothing about systems and attacks: it is the same for any game, even with one outcome much easier than the other.']),
+  so(['Sì, se se ne sommano tanti. Per finire lontano dalla media serve tanta fortuna sempre dalla stessa parte, ed è rara: quasi tutti restano nel mezzo.', 'Yes, if many are added up. To end far from the average takes a lot of luck always on the same side, and that is rare: almost everybody stays in the middle.']),
+);
+
+/** The last point on the right that is inside the chart. */
+const lastShown = ({ data }) => data.points.filter(([x, y]) => x <= data.hi && y <= data.hi).map(([x, y]) => ({ x, y })).pop();
+const ON_THE_LINE = 0.25;
+const FEW_SYSTEMS = 5;
+const extremes = guide(
+  ['I risultati estremi sono rari come dice la campana?', 'Are extreme results as rare as the bell says?'],
+  look(['I risultati degli attaccanti in fila, dal più basso al più alto. A destra quanto dovrebbe valere ognuno secondo la campana, in alto quanto vale davvero.', 'The results of the attackers in a row, from the lowest to the highest. To the right, what each should be according to the bell; upwards, what it really is.'], { x: ['secondo la campana', 'according to the bell'], y: ['quanto vale davvero', 'what it really is'], light: 'points' }),
+  light('line', ['Sulla linea tratteggiata le due cose sono uguali: più i punti le stanno vicini, più la campana ha ragione.', 'On the dashed line the two are equal: the closer the points are to it, the more the bell is right.']),
+  find(lastShown, {
+    part: 'points',
+    quiet: true,
+    text: ['Trovate l\'ultimo punto a destra, uno dei risultati più alti: passateci sopra, o toccatelo.', 'Find the last point on the right, one of the highest results: move over it, or tap it.'],
+    after: (c) =>
+      join(
+        [`Doveva essere ${c.F.num(c.found.x, 2)}, è stato ${c.F.num(c.found.y, 2)}.`, `It should have been ${c.F.num(c.found.x, 2)}, it was ${c.F.num(c.found.y, 2)}.`],
+        Math.abs(c.found.y - c.found.x) <= ON_THE_LINE ? ['Anche in fondo alla fila la campana ci prende.', 'Even at the end of the row the bell gets it right.'] : ['In fondo alla fila la campana ci prende meno.', 'At the end of the row the bell does less well.'],
+      )(c),
+  }),
+  move('clt-n', (p, c) => c.data.n <= FEW_SYSTEMS, (c) => [`E con pochi sistemi? Portate il cursore su n = ${c.F.int(FEW_SYSTEMS)}, o meno.`, `And with few systems? Move the slider to n = ${c.F.int(FEW_SYSTEMS)}, or less.`], {
+    when: (c) => c.data.n > FEW_SYSTEMS,
+    after: (c) => [`I punti fanno pochi gradini larghi: con ${systems(c, c.data.n)[0]} i risultati possibili sono solo ${c.F.int(c.data.n + 1)}, e la campana non può indovinarli.`, `The points make a few wide steps: with ${systems(c, c.data.n)[1]} there are only ${c.F.int(c.data.n + 1)} possible results, and the bell cannot guess them.`],
+  }),
+  so(['Con tanti sistemi sì, con pochi no. Chi usa la campana per dire quanto è raro un caso estremo deve prima controllare di avere abbastanza dati.', 'With many systems yes, with few no. Whoever uses the bell to say how rare an extreme case is must first check that there are enough data.']),
+);
+
+// ---------------------------------------------------------------------------
+// 5.2 Quanto manca alla campana
+// ---------------------------------------------------------------------------
+
+const [DISTANCE, WITHOUT_STEPS, BOUND, MEASURED, NOISE] = [0, 1, 2, 3, 4].map((i) => `series:${i}`);
+const howFast = guide(
+  ['Quanto in fretta arriva la campana?', 'How fast does the bell arrive?'],
+  look(join(['Chi gioca a testa o croce finisce con dei punti. Quanto sono lontani dalla campana? Più la linea è in basso, più le somigliano.', 'Whoever plays heads or tails ends with some points. How far are they from the bell? The lower the line, the more they look like it.'], gridOf), { x: ROUNDS_PLAYED, y: HOW_FAR, light: DISTANCE }),
+  sketch(DISTANCE, ['Continuate voi: con sempre più partite, quanto scende la linea?', 'Go on with it yourself: with more and more rounds, how far does the line go down?'], {
+    given: 0.25,
+    hide: [WITHOUT_STEPS, BOUND, MEASURED, NOISE],
+    after: ['Scende sempre dello stesso passo: con 100 volte le partite la campana è 10 volte più vicina.', 'It always goes down at the same pace: with 100 times the rounds the bell is 10 times closer.'],
+  }),
+  light([DISTANCE, BOUND], ['La linea tratteggiata è una garanzia, calcolata senza simulare niente: più lontano di così non si può essere. Qui è quasi esatta.', 'The dashed line is a guarantee, computed without simulating anything: one cannot be further away than this. Here it is almost exact.']),
+  light(WITHOUT_STEPS, ['Quasi tutta la distanza viene dai gradini: i punti sono numeri interi, la campana è liscia. Se se ne tiene conto, resta solo questo.', 'Almost all the distance comes from the steps: points are whole numbers, the bell is smooth. If one allows for that, only this is left.']),
+  so((c) => {
+    const [a, b] = [placeAt(c, Math.sqrt(last(c.data.x))), c.data.x.length - 1].map((i) => [c.F.int(c.data.x[i]), c.F.about(valuesOf(c, 0)[i])]);
+    return [`Piano, ma senza fermarsi: dopo ${a[0]} partite la distanza è ${a[1]}, dopo ${b[0]} è ${b[1]}. Per averne una dieci volte più piccola servono cento volte le partite.`, `Slowly, but without stopping: after ${a[0]} rounds the distance is ${a[1]}, after ${b[0]} it is ${b[1]}. For one ten times smaller it takes a hundred times the rounds.`];
+  }),
+);
+
+const SLOW_NOISE = ['Il rumore cala piano: per averne 10 volte di meno servono 100 volte gli attaccanti.', 'Noise fades slowly: to have 10 times less of it takes 100 times the attackers.'];
+const noise = guide(
+  ['Quanti attaccanti servono per vedere la differenza?', 'How many attackers does it take to see the difference?'],
+  look(join(['La linea dice quanto i risultati sono davvero lontani dalla campana: più è in basso, più le somigliano.', 'The line says how far the results really are from the bell: the lower it is, the more they look like it.'], gridOf), { x: SYSTEMS_FACED, y: HOW_FAR, light: DISTANCE }),
+  light([DISTANCE, MEASURED], (c) => [`I pallini sono la stessa distanza, ma misurata guardando ${c.F.int(c.data.attackers)} attaccanti.`, `The dots are the same distance, but measured by watching ${c.F.int(c.data.attackers)} attackers.`]),
+  light([MEASURED, NOISE], (c) => [`La riga punteggiata è il rumore: quello che si misura con ${c.F.int(c.data.attackers)} attaccanti anche se la differenza non c'è. Una differenza più piccola di così non si vede.`, `The dotted line is the noise: what one measures with ${c.F.int(c.data.attackers)} attackers even if there is no difference. A difference smaller than this cannot be seen.`]),
+  pick(
+    ['Per vedere una differenza 10 volte più piccola, quanti attaccanti servono?', 'To see a difference 10 times smaller, how many attackers does it take?'],
+    [
+      [['Gli stessi', 'Just as many'], false, SLOW_NOISE],
+      [['10 volte tanti', '10 times as many'], false, SLOW_NOISE],
+      [['100 volte tanti', '100 times as many'], true, SLOW_NOISE],
+    ],
+  ),
+  so((c) => {
+    const left = last(valuesOf(c, 0));
+    const toSee = c.F.about(Math.ceil(1 / left ** 2));
+    return [`Più è piccola, più ne servono, e in fretta. Dopo ${c.F.int(last(c.data.x))} sistemi la differenza è ${c.F.about(left)}: per vederla servirebbero circa ${toSee} attaccanti.`, `The smaller it is the more it takes, and fast. After ${c.F.int(last(c.data.x))} systems the difference is ${c.F.about(left)}: to see it would take about ${toSee} attackers.`];
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// 6. Che cosa vuol dire per chi attacca e per chi difende
+// ---------------------------------------------------------------------------
+
+const ALL_ALIKE = ['Qui sono tutti uguali, e succede a tanti: chi prende un vantaggio lo perde solo con altrettanta sfortuna, e ci vuole tempo.', 'Here they are all alike, and it happens to many: whoever gets ahead only loses it with as much bad luck, and that takes time.'];
+const ahead = guide(
+  ['Chi va in vantaggio, ci resta?', 'Does whoever gets ahead stay ahead?'],
+  sketch('curve', (c) => [`Una gara alla pari di ${c.F.int(c.data.even)} sistemi, come a testa o croce. A sinistra chi non è mai in vantaggio, a destra chi lo è sempre. Quanti sono in ogni punto? Disegnatelo voi.`, `An even match of ${c.F.int(c.data.even)} systems, as in heads or tails. On the left those who are never ahead, on the right those who always are. How many are there at each point? Draw it yourself.`], {
+    hide: ['bars', 'expected'],
+    marks: [axis('x', ['per quanto tempo è in vantaggio', 'how long it is ahead']), axis('y', HOW_MANY_ATTACKERS)],
+    after: ['È una campana rovesciata: i più sono ai due estremi, e stare in vantaggio metà del tempo è il caso più raro.', 'It is a bell upside down: most are at the two ends, and being ahead half of the time is the rarest case.'],
+  }),
+  find('max', {
+    part: 'bars',
+    quiet: true,
+    text: HIGHEST_BAR,
+    after: (c) => {
+      const bar = highest(c);
+      const [some, all] = [bar.count, c.data.bars.reduce((s, b) => s + b.count, 0)].map((v) => c.F.int(v));
+      if (middleOf(bar) > 0.9) return [`È in fondo a destra: qui ${some} attaccanti su ${all} sono in vantaggio per quasi tutta la gara.`, `It is at the far right: here ${some} attackers out of ${all} are ahead for almost the whole match.`];
+      if (middleOf(bar) < 0.1) return [`È in fondo a sinistra: qui ${some} attaccanti su ${all} non sono quasi mai in vantaggio.`, `It is at the far left: here ${some} attackers out of ${all} are hardly ever ahead.`];
+      return ['Con così pochi attaccanti l\'ha messa lì il caso: la linea, che non dipende da loro, è più alta ai due estremi.', 'With so few attackers chance has put it there: the line, which does not depend on them, is higher at the two ends.'];
+    },
+  }),
+  pick(
+    ['Un attaccante è stato in vantaggio per quasi tutta la gara. È più bravo?', 'An attacker was ahead for almost the whole match. Are they better?'],
+    [
+      [['Sì', 'Yes'], false, ALL_ALIKE],
+      [['Non si può dire', 'One cannot tell'], true, ALL_ALIKE],
+    ],
+  ),
+  so((c) => [`Spesso sì, per puro caso: ${c.F.hundred(c.data.apart)} attaccanti su 100 restano dalla stessa parte per più di nove decimi della gara. Una lunga serie fortunata non vuol dire essere più bravi.`, `Often yes, by pure chance: ${c.F.hundred(c.data.apart)} attackers out of 100 stay on the same side for more than nine tenths of the match. A long lucky run does not mean being better.`]),
+);
+
+/** Two group sizes, one many times the other, and how much further from the average the best one gets; null when the groups are too small. */
+function climb(c) {
+  const [few, many] = [10, last(c.data.x)];
+  return c.data.x.includes(few) && many > few ? { few, many, further: valueAt(c, 1, many) / valueAt(c, 1, few) } : null;
+}
+const theBest = guide(
+  ['Con più attaccanti, il migliore è molto più bravo?', 'With more attackers, is the best one much better?'],
+  look(['Gli attaccanti sono tutti bravi uguali: il migliore di un gruppo ha solo avuto più fortuna. Un pallino dice di quanto, di solito, supera la media.', 'The attackers are all equally good: the best of a group was only luckier. A dot says by how much, usually, they beat the average.'], { x: ['quanti sono nel gruppo', 'how many in the group'], y: ['di quanto supera la media', 'how far above the average'], light: 'series:0' }),
+  sketch('series:0', ['Continuate voi: in gruppi sempre più grandi, quanto sale il migliore?', 'Go on with it yourself: in larger and larger groups, how far does the best one climb?'], {
+    given: 0.3,
+    hide: ['series:1', 'series:2', 'series:3'],
+    after: ['Sale, ma costa caro: in basso ogni tacca vale 10 volte gli attaccanti di quella prima.', 'It climbs, but at a high price: at the bottom each mark is worth 10 times the attackers of the one before.'],
+  }),
+  light(['series:1', 'series:3'], (c) =>
+    join(
+      ['La linea continua è il calcolo esatto, senza simulare niente. Quella punteggiata è una formula molto più semplice:', 'The solid line is the exact computation, without simulating anything. The dotted one is a much simpler formula:'],
+      valuesOf(c, 3).every((v, i) => v >= valuesOf(c, 1)[i] - 1e-9) ? ['sta un po\' sopra, ma sale allo stesso modo.', 'a little above, but climbing in the same way.'] : ['vale quando i sistemi sono tanti, e qui non bastano.', 'it holds when there are many systems, and here there are not enough.'],
+    )(c),
+  ),
+  so((c) => {
+    const step = climb(c);
+    return join(
+      step ? [`No: con ${c.F.int(step.many)} attaccanti invece di ${c.F.int(step.few)} il migliore va solo ${c.F.fold(step.further)} volte più lontano dalla media.`, `No: with ${c.F.int(step.many)} attackers instead of ${c.F.int(step.few)} the best one gets only ${c.F.fold(step.further)} times further from the average.`] : ['No: più attaccanti ci sono, più va lontano, ma piano.', 'No: the more attackers there are the further it goes, but slowly.'],
+      ['Ed è fortuna, non bravura: fra tanti, a qualcuno va molto bene.', 'And it is luck, not skill: among many, it goes very well for somebody.'],
+    )(c);
+  }),
+);
+
+const ALMOST_ALL = 0.95;
+/** How often an attacker alone gets into a system. */
+const alone = (c) => valuesOf(c, 3)[0];
+/** How many attackers, each on their own, leave at most one system in twenty standing. */
+const enough = (c) => Math.ceil(Math.log(1 - ALMOST_ALL) / Math.log(1 - alone(c)) - 1e-9);
+/** The first group on the chart that gets that far, if any and if one attacker alone is not enough. */
+const reaching = (c) => {
+  const i = alwaysFrom(c, 3, (v) => v >= ALMOST_ALL);
+  return i < 0 || enough(c) === 1 ? null : { x: c.data.x[i], y: valuesOf(c, 2)[i] };
+};
+const everywhere = guide(
+  ['Quanti attaccanti bastano per entrare quasi dappertutto?', 'How many attackers does it take to get in almost everywhere?'],
+  look((c) => [`Un attaccante da solo entra in un sistema ${c.F.often(alone(c))}. Un pallino dice quanti sistemi cadono quando gli attaccanti sono di più, ognuno per conto suo.`, `An attacker alone gets into a system ${c.F.often(alone(c))}. A dot says how many systems fall when there are more attackers, each on their own.`], { x: HOW_MANY_ATTACKERS, y: ['quanti sistemi cadono', 'how many systems fall'], light: ['series:2', 'series:3'] }),
+  find(reaching, {
+    part: 'series:2',
+    when: reaching,
+    light: ['series:2', 'series:3'],
+    quiet: true,
+    text: (c) => [`Da dove in poi cadono almeno ${c.F.hundred(ALMOST_ALL)} sistemi su 100? Passateci sopra, o toccatelo.`, `From where on do at least ${c.F.hundred(ALMOST_ALL)} systems out of 100 fall? Move over it, or tap it.`],
+    after: (c) => (enough(c) < c.found.x ? [`Qui gli attaccanti sono ${c.F.int(c.found.x)}, ma ne bastano già ${c.F.int(enough(c))}.`, `Here there are ${c.F.int(c.found.x)} attackers, but ${c.F.int(enough(c))} are already enough.`] : [`Con ${c.F.int(c.found.x)}: è facile resistere a uno solo, molto meno resistere a tutti.`, `With ${c.F.int(c.found.x)}: it is easy to hold out against one alone, much less against all of them.`]),
+  }),
+  light(['series:0', 'series:1'], (c) => [`Gli altri pallini sono un colpo di fortuna eccezionale: a un attaccante solo capita ${c.F.often(valuesOf(c, 1)[0])}. Ma che capiti ad almeno uno, quando sono tanti, non è più strano.`, `The other dots are an exceptional stroke of luck: to a single attacker it happens ${c.F.often(valuesOf(c, 1)[0])}. But that it happens to at least one, when there are many, is no longer odd.`], { when: (c) => last(valuesOf(c, 1)) > 0.2, marks: [axis('y', ['quanto spesso capita', 'how often it happens'])] }),
+  so((c) =>
+    join(
+      enough(c) === 1 ? [`Qui ne basta uno: entra già ${c.F.often(alone(c))}, e gli altri si prendono quello che resta.`, `Here one is enough: they already get in ${c.F.often(alone(c))}, and the others take what is left.`] : [`Con ${c.F.int(enough(c))} si arriva a ${c.F.hundred(ALMOST_ALL)} sistemi su 100: ognuno cade se anche uno solo di loro ci riesce.`, `With ${c.F.int(enough(c))} one gets to ${c.F.hundred(ALMOST_ALL)} systems out of 100: each one falls if just one of them succeeds.`],
+      ['Chi difende non deve guardare solo quanto è bravo un attaccante, ma quanti ci provano.', 'Whoever defends must look not only at how good an attacker is, but at how many try.'],
+    )(c),
+  ),
+);
+
+/** How far from the middle chance alone takes a system, among thousands: four standard deviations. */
+const byLuck = ({ data }) => [Math.ceil(Math.max(0, data.normal.mean - 4 * data.normal.sd)), Math.floor(Math.min(data.attackers, data.normal.mean + 4 * data.normal.sd))];
+const SAME_FOR_ALL = ['Qui sono tutti difficili uguali, e ogni attaccante li prova tutti: la differenza è solo fortuna.', 'Here they are all equally hard, and every attacker tries them all: the difference is only luck.'];
+const weaker = guide(
+  ['Un sistema violato più spesso è più debole?', 'Is a system broken into more often a weaker one?'],
+  look((c) => join([`Ci sono ${c.F.int(c.data.systems)} sistemi e ${c.F.int(c.data.attackers)} attaccanti. Una barra dice quanti sistemi sono stati violati da quel numero di attaccanti.`, `There are ${c.F.int(c.data.systems)} systems and ${c.F.int(c.data.attackers)} attackers. A bar says how many systems were broken into by that number of attackers.`], TALLER)(c), { x: ['da quanti attaccanti', 'by how many attackers'], y: ['quanti sistemi', 'how many systems'] }),
+  pick(
+    ['Alcuni sistemi sono caduti più volte di altri. Perché?', 'Some systems fell more often than others. Why?'],
+    [
+      [['Sono più deboli', 'They are weaker'], false, SAME_FOR_ALL],
+      [['Per puro caso', 'By pure chance'], true, SAME_FOR_ALL],
+      [['Gli attaccanti li hanno scelti', 'The attackers picked them'], false, SAME_FOR_ALL],
+    ],
+  ),
+  light(['expected', 'curve'], ['Quanto può fare il caso da solo si calcola prima, senza guardare i sistemi: è questo, e le barre lo seguono.', 'What chance alone can do is computed beforehand, without looking at the systems: it is this, and the bars follow it.']),
+  so(
+    (c) => {
+      const [lo, hi] = byLuck(c).map((v) => c.F.int(v));
+      return [`Non per forza: il caso, da solo, può portare un sistema da ${lo} a ${hi} attaccanti. Solo chi esce da lì è davvero diverso dagli altri.`, `Not necessarily: chance alone can take a system anywhere from ${lo} to ${hi} attackers. Only one that falls outside is really different from the others.`];
+    },
+    { marks: (c) => [span(...byLuck(c), ['solo caso', 'only chance'])] },
+  ),
+);
+
+/** Every guide by the name of its chart. */
+const GUIDES = Object.freeze({
+  'trajectories/paths': luck,
+  'sweep/bernoulli': share,
+  'sweep/rademacher': draw,
+  'convergence/bernoulli': mistaken,
+  'convergence/rademacher': loaded,
+  'variance/bernoulli': certain,
+  'variance/rademacher': middleWay,
+  'normal/histogram': twoOutcomes,
+  'normal/quantiles': extremes,
+  'speed/rademacher': howFast,
+  'speed/bernoulli': noise,
+  'size/ahead': ahead,
+  'attackers/best': theBest,
+  'attackers/found': everywhere,
+  'aggregate/systems': weaker,
+});
+
+return { GUIDES };
 })();
 
 var texts$ = (function () {
@@ -6850,9 +7351,11 @@ return { originalAssignment, HW3_TEXTS };
 // L'interfaccia del programma scaricabile, in JavaScript puro: niente React,
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
-// stessi calcoli (homework3.js). La build (build/homework-standalone.js) lo
-// unisce a view.js e texts.js in un unico app.js, uno script classico che si
-// apre anche da file:// con un doppio clic su index.html.
+// stessi calcoli (homework3.js); i pezzi di pagina e chi costruisce i grafici
+// sono quelli del kit (chartkit/kitPage.js). La build
+// (build/homework-standalone.js) lo unisce a view.js, guides.js e texts.js in
+// un unico app.js, uno script classico che si apre anche da file:// con un
+// doppio clic su index.html.
 //
 // Da file:// i worker non partono: la simulazione gira qui, a fette di pochi
 // millisecondi, e la pagina resta reattiva mentre i numeri arrivano; intanto
@@ -6862,8 +7365,10 @@ return { originalAssignment, HW3_TEXTS };
 // quello che si scrive nei campi puo' diventare markup.
 const hw = Homework3;
 const view = view$;
+const { GUIDES } = guides$;
 const { HW3_TEXTS, originalAssignment } = texts$;
-const kit = kitDom$;
+const { el: h } = kitEl$;
+const { chartMaker, choices, fill, indexPlayer, refresh, slider } = kitPage$;
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -6912,43 +7417,24 @@ const state = {
   params: { ...view.DEFAULT_PARAMS },
   target: { ...view.DEFAULT_PARAMS },
   epsilon: hw.DEFAULT_EPSILON,
-  sweep: { quantity: 'mean', g: null, playing: false },
-  normal: { model: 'rademacher', g: null, playing: false },
+  sweep: { quantity: 'mean' },
+  normal: { model: 'rademacher' },
   anim: { model: 'rademacher', quantity: 'sum', speed: 1 },
 };
 let text = HW3_TEXTS[state.lang];
 const regions = {};
 const controls = { fields: {} };
-const timers = { compute: null, sweep: null, normal: null };
+let settling = null; // the fields have just changed: the simulation waits for them to stop
 
 // I risultati gia' calcolati (gli ultimi), quelli mostrati e la simulazione in corso
 const results = new Map();
 const computation = { shown: null, error: null, running: null };
-let animation = null;
-// the chart of the kit that hosts the canvas of the animation (zoom and panning)
-let animationChart = null;
+// the animation of the trajectories, { source, chart, stage, legend } of the kit
+let paths = null;
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi di pagina e i grafici
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => list.filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -6957,118 +7443,8 @@ const pending = () => (computation.error ? h('p', { class: 'note', text: text.ui
 const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad' }, h('strong', { text: label }));
 const formulas = (content, label = null) => [label && subtitle(label), h('pre', { text: content })];
 
-// what the reader hid in the legends, by chart: a region filled anew (a step, a result) keeps it
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
-
-/** The parts of the drawing covered by the hidden items of a legend. */
-const partsOf = (items, hidden) => items.flatMap((item, i) => (hidden.has(i) ? item.parts || [] : []));
-
-/**
- * The legend of a chart, or of a group of charts: { label, color? |
- * paletteKey?, dashed?, box?, parts }. Every item is a button: pressed (as
- * the page opens) its parts are on screen, released they are hidden;
- * onChange(parts) receives the hidden parts after every press. `hidden`,
- * the set of the hidden items, outlives the legend when its chart is built
- * again.
- */
-function legend(items, onChange = null, hidden = new Set()) {
-  const pal = palette();
-  return h(
-    'ul',
-    { class: 'series-legend' },
-    items.map((item, i) => {
-      const color = item.paletteKey ? pal[item.paletteKey] : pal.series[(item.color ?? i) % pal.series.length];
-      let swatch = null;
-      if (item.box) swatch = 'is-box';
-      else if (item.dashed) swatch = 'is-dashed';
-      const button = h(
-        'button',
-        {
-          type: 'button',
-          'aria-pressed': String(!hidden.has(i)),
-          class: hidden.has(i) ? 'is-off' : null,
-          onclick: () => {
-            if (hidden.has(i)) hidden.delete(i);
-            else hidden.add(i);
-            button.setAttribute('aria-pressed', String(!hidden.has(i)));
-            button.classList.toggle('is-off', hidden.has(i));
-            if (onChange) onChange(partsOf(items, hidden));
-          },
-        },
-        h('span', { class: swatch, 'aria-hidden': 'true', style: { borderColor: color, backgroundColor: item.box ? color : 'transparent' } }),
-        item.label,
-      );
-      return h('li', null, button);
-    }),
-  );
-}
-
-/** Hides the cells and rows of a table that belong to hidden parts (data-part), and shows the others. */
-function hideParts(tableEl, parts) {
-  for (const el of tableEl.querySelectorAll('[data-part]')) el.hidden = parts.includes(el.dataset.part);
-}
-
-/** Hides parts of a chart (the legend of a group of charts calls it on each of them). */
-function setHidden(fig, parts) {
-  fig.kit.setHidden(parts);
-}
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework3.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom. onHide(parts) runs when the reader hides or shows a part, for
- * the table tied to the chart, and `keep` (a set, keep(name)) remembers
- * the hidden items when the chart is built again. The charts of a group
- * share one legend (groupLegend) and have no `items`. `reveal`
- * (milliseconds a point) draws the simulation point by point, as n grows.
- */
-function figure(caption, draw, data, { wide = false, tip = null, items = null, note = null, link = null, onHide = null, keep: kept = null, reveal = 0 } = {}) {
-  return kit.createFigure({ label: caption, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note, link, onHide, keep: kept, wide, animation: reveal ? view.reveal(data, reveal) : null });
-}
-
-/** Redraws a chart in place, with new data, labels and note, without replacing its canvas; the hidden parts and the zoom stay. */
-function refreshFigure(fig, caption, data, tip, note = null) {
-  fig.kit.setData(data);
-  fig.kit.setTip(tip);
-  fig.kit.setLabel(caption);
-  fig.kit.setNote(note);
-}
-
-/** Whether the figures kept for a region can be changed in place: built for the same result and language, and still on the page. */
-const sameFigures = (kept, data) => !!kept.fig && kept.data === data && kept.lang === state.lang && kept.fig.isConnected;
-
-// the histograms of 2.1 and 5.1, kept while the slider or the player moves n (their zoom too)
-const sweepView = { fig: null, figs: [], data: null, lang: null };
-const normalView = { fig: null, qq: null, stats: null, data: null, lang: null };
-
-/**
- * One legend for a group of charts (the two models side by side): every
- * press hides or shows the same parts in all of them, and onHide(parts)
- * updates the table they share. The charts start with what `name` keeps.
- */
-function groupLegend(name, items, figs, onHide = null) {
-  const hidden = keep(name);
-  const parts = partsOf(items, hidden);
-  for (const fig of figs) setHidden(fig, parts);
-  return legend(
-    items,
-    (next) => {
-      for (const fig of figs) setHidden(fig, next);
-      if (onHide) onHide(next);
-    },
-    hidden,
-  );
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+// the charts of the program, each with its guide and with what its legend hides, remembered by its name ('section/figure', as on the page)
+const { figure, shared, source, tie } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 /** A table: column headers, then rows of cells, each { text | node, class?, head? } (head: a row header, th); `id` for a table tied to a chart (view.LINKED_TABLES); `columns` gives the part of a chart each column belongs to, and a row can have its own `part`: hideParts() hides them with their curve. */
 function table(className, headers, rows, id = null, columns = []) {
@@ -7113,33 +7489,28 @@ function tests(group, s) {
   );
 }
 
-/** A choice among a few values (model, quantity): the pressed button is the active one. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => select(key) }));
-  function select(key) {
-    options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-    onChange(key);
-  }
-  return h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-}
-
-/** A slider on the indices of the checkpoints; set() moves it when the results or the language change. */
-function slider(id, onChange) {
-  const label = h('label', { for: id });
-  const input = h('input', { id, type: 'range', min: 0, max: 0, step: 1, value: 0, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, label, input),
-    set(max, value, labelText) {
-      input.max = String(max);
-      input.value = String(value);
-      input.disabled = max === 0 && !computation.shown;
-      label.textContent = labelText;
-      input.setAttribute('aria-valuetext', labelText);
-    },
-  };
-}
+/** A slider whose range and words come with the results: nothing to move until then. */
+const emptySlider = (id, onChange) => slider(id, '', 0, 0, onChange);
 
 const modelOptions = () => hw.MODELS.map((m) => [m, text.modelNames[m]]);
+
+// ---------------------------------------------------------------------------
+// I due n che si possono far scorrere: quelli delle sezioni 2.1 e 5.1
+// ---------------------------------------------------------------------------
+
+const lastIndex = () => (computation.shown ? computation.shown.models.bernoulli.points.length - 1 : 0);
+
+const players = {
+  sweep: indexPlayer({ last: lastIndex, update: () => updateSweep() }),
+  // si parte da n = 100: abbastanza grande per la campana, abbastanza piccolo per vedere i gradini
+  normal: indexPlayer({ last: lastIndex, fallback: () => (computation.shown ? view.pointIndex(computation.shown.models.rademacher, 100) : 0), update: () => updateNormal() }),
+};
+
+// the charts of those two sections, changed in place while n runs (their zoom and their legends stay)
+const sweepView = { figs: null, results: null, page: null };
+const normalView = { figs: null, stats: null, results: null, page: null };
+/** Whether the charts of a region can be changed in place: made for the same results, since the last drawing of the page. */
+const sameFigures = (kept, results) => !!kept.figs && kept.results === results && kept.page === regions.page;
 
 // ---------------------------------------------------------------------------
 // 0. La consegna
@@ -7286,8 +7657,8 @@ function updateInputs() {
   if (next !== state.params) {
     state.params = next;
     updateModels();
-    clearTimeout(timers.compute);
-    timers.compute = setTimeout(() => {
+    clearTimeout(settling);
+    settling = setTimeout(() => {
       state.target = { ...state.params };
       startComputation();
       createAnimation();
@@ -7318,58 +7689,35 @@ function updateStatus() {
 function trajectoriesBlock() {
   const T = text.trajectories;
   regions.trajectoriesIntro = h('div');
-  const button = (label, action) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => animation && animation[action]() });
-  controls.play = h('button', {
-    type: 'button',
-    class: 'btn',
-    text: T.play,
-    onclick: () => {
-      if (!animation) return;
-      if (animation.status().playing) animation.pause();
-      else animation.play();
-    },
-  });
+  regions.trajectories = h('div');
+  const button = (label, action) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => paths && paths.source[action]() });
+  controls.play = h('button', { type: 'button', class: 'btn', 'data-control': 'paths-play', text: T.play, onclick: () => paths && paths.source[paths.source.status().playing ? 'pause' : 'play']() });
   const speed = h(
     'select',
     {
       onchange: (e) => {
         state.anim.speed = Number(e.target.value);
-        if (animation) animation.setSpeed(view.ANIMATION.speeds[state.anim.speed]);
+        if (paths) paths.source.setSpeed(view.ANIMATION.speeds[state.anim.speed]);
       },
     },
     T.speeds.map((name, i) => h('option', { value: i, text: name, selected: i === state.anim.speed })),
   );
-  controls.canvas = h('canvas', { class: 'anim', role: 'img', 'aria-label': text.sections.trajectories });
-  // the canvas in a box of the kit, as a chart of the animation of the moment (none until the simulation arrives): zoom and panning while it goes on
-  const { stage, chart } = kit.createSourceStage(
-    controls.canvas,
-    {
-      draw: (...a) => animation && animation.draw(...a),
-      frame: (...a) => (animation ? animation.frame(...a) : null),
-      height: (width) => Math.round(width * 0.6),
-      locate: (...a) => (animation ? animation.locate(...a) : null),
-    },
-    { palette: palette(), lib: hw, lang: state.lang },
-  );
-  animationChart = chart;
   controls.caption = h('p', { class: 'caption', 'aria-live': 'polite' });
   return [
     regions.trajectoriesIntro,
-    choices(T.modelLabel, modelOptions(), state.anim.model, (model) => {
+    choices('paths-model', T.modelLabel, modelOptions(), state.anim.model, (model) => {
       state.anim.model = model;
       createAnimation();
     }),
-    choices(T.quantityLabel, hw.QUANTITIES.map((q) => [q, text.trajectoryNames[q]]), state.anim.quantity, (quantity) => {
+    choices('paths-quantity', T.quantityLabel, hw.QUANTITIES.map((q) => [q, text.trajectoryNames[q]]), state.anim.quantity, (quantity) => {
       state.anim.quantity = quantity;
-      if (animation) animation.setQuantity(quantity);
+      if (!paths) return;
+      paths.source.setQuantity(quantity);
       // another quantity has another range of values: the view goes back to the whole chart
-      if (animationChart) animationChart.resetView();
+      paths.chart.resetView();
     }),
     h('div', { class: 'controls' }, h('label', null, T.speedLabel, speed), h('span', { class: 'buttons' }, controls.play, button(T.step, 'step'), button(T.reset, 'reset'), button(T.end, 'toEnd'))),
-    // posizionato: ci stanno dentro l'evidenziazione e l'etichetta sotto il puntatore
-    h('div', { class: 'figure' }, stage),
-    // la legenda sotto l'animazione: le parti nascoste si ridisegnano dal primo sistema
-    legend(view.legends.trajectories(text), (parts) => animation && animation.setHidden(parts), keep('trajectories')),
+    regions.trajectories,
     controls.caption,
     paras(T.after),
   ];
@@ -7385,30 +7733,20 @@ function updateCaption(st) {
   controls.play.textContent = label;
 }
 
-/** The animation of the attackers of the last simulation started, for the chosen model. */
+/** The animation of the attackers of the last simulation started, for the chosen model: other attackers, another canvas. */
 function createAnimation() {
-  if (animation) animation.destroy();
-  animation = null;
-  const canvas = controls.canvas;
-  if (!canvas || !canvas.isConnected) return;
+  if (!regions.trajectories.isConnected) return;
   const options = view.animationOptions(state.target, state.anim.model);
   fill(regions.trajectoriesIntro, paras(text.trajectories.intro(options.shown, options.sample)));
-  animation = hw.createTrajectoryAnimation(canvas, {
-    ...options,
-    quantity: state.anim.quantity,
-    speed: view.ANIMATION.speeds[state.anim.speed],
-    palette: palette(),
-    decimal: text.fmt.decimal,
-    describe: view.tips.trajectory(text),
-    hidden: partsOf(view.legends.trajectories(text), keep('trajectories')),
-    onUpdate: updateCaption,
-    requestDraw: () => animationChart && animationChart.redraw(),
+  paths = source('trajectories/paths', {
+    label: text.sections.trajectories,
+    kind: 'anim',
+    items: view.legends.trajectories(text),
+    attrs: { role: 'img' },
+    zoom: {},
+    make: (canvas, common) => hw.createTrajectoryAnimation(canvas, { ...options, ...common, quantity: state.anim.quantity, speed: view.ANIMATION.speeds[state.anim.speed], decimal: text.fmt.decimal, describe: view.tips.trajectory(text), onUpdate: updateCaption }),
   });
-  // new attackers: the whole chart again
-  if (animationChart) {
-    animationChart.resetView();
-    animationChart.redraw();
-  }
+  fill(regions.trajectories, h('div', { class: 'figure' }, paths.stage), paths.legend);
 }
 
 // --- 1.5 Verifiche -----------------------------------------------------------------
@@ -7458,12 +7796,8 @@ function distributionsSection() {
   regions.sweep = h('div');
   regions.moments = h('div');
   regions.choice = h('div');
-  controls.sweepSlider = slider('hw3-sweep-n', (g) => {
-    stopPlayer('sweep');
-    state.sweep.g = g;
-    updateSweep();
-  });
-  controls.sweepPlay = h('button', { type: 'button', class: 'btn alt', text: W.play, onclick: () => togglePlayer('sweep', updateSweep) });
+  controls.sweepSlider = emptySlider('hw3-sweep-n', players.sweep.choose);
+  controls.sweepPlay = h('button', { type: 'button', class: 'btn alt', 'data-control': 'sweep-play', text: W.play, onclick: players.sweep.toggle });
   return h(
     'section',
     { class: 'section' },
@@ -7471,20 +7805,12 @@ function distributionsSection() {
     paras(text.distributions.intro),
     title('hw3-sweep', 1, S.sweep),
     paras(W.intro),
-    choices(W.quantityLabel, hw.QUANTITIES.map((q) => [q, text.quantityNames[q]]), state.sweep.quantity, (quantity) => {
+    choices('sweep-quantity', W.quantityLabel, hw.QUANTITIES.map((q) => [q, text.quantityNames[q]]), state.sweep.quantity, (quantity) => {
       state.sweep.quantity = quantity;
       updateSweep();
     }),
     h('div', { class: 'slider-row' }, controls.sweepSlider.el, controls.sweepPlay),
     regions.sweep,
-    // una legenda sola per i due istogrammi, che si ridisegnano a ogni n
-    legend(
-      view.legends.sweep(text),
-      (parts) => {
-        for (const fig of regions.sweep.querySelectorAll('figure')) setHidden(fig, parts);
-      },
-      keep('sweep'),
-    ),
     paras(W.after),
     title('hw3-moments', 1, S.moments),
     regions.moments,
@@ -7493,74 +7819,36 @@ function distributionsSection() {
   );
 }
 
-/** The index shown by a player (sweep or normal): the chosen one, or its default, within the checkpoints. */
-function playerIndex(name, last) {
-  const fallback = name === 'normal' && computation.shown ? view.pointIndex(computation.shown.models.rademacher, 100) : last;
-  const g = state[name].g === null ? fallback : state[name].g;
-  return Math.min(g, last);
-}
-
-const lastIndex = () => (computation.shown ? computation.shown.models.bernoulli.points.length - 1 : 0);
-
-function stopPlayer(name) {
-  state[name].playing = false;
-  clearTimeout(timers[name]);
-}
-
-function togglePlayer(name, update) {
-  if (state[name].playing) {
-    stopPlayer(name);
-    update();
-    return;
-  }
-  const last = lastIndex();
-  if (playerIndex(name, last) >= last) state[name].g = 0;
-  state[name].playing = true;
-  update();
-  const tick = () => {
-    timers[name] = setTimeout(() => {
-      if (!state[name].playing) return;
-      const end = lastIndex();
-      const g = Math.min(playerIndex(name, end) + 1, end);
-      state[name].g = g;
-      if (g >= end) state[name].playing = false;
-      update();
-      if (state[name].playing) tick();
-    }, 1100);
-  };
-  tick();
-}
-
 function updateSweep() {
   const W = text.sweep;
   const s = computation.shown;
-  controls.sweepPlay.textContent = state.sweep.playing ? W.pause : W.play;
+  controls.sweepPlay.textContent = players.sweep.playing() ? W.pause : W.play;
+  controls.sweepSlider.input.disabled = !s;
   if (!s) {
     controls.sweepSlider.set(0, 0, W.nLabel(0));
     fill(regions.sweep, pending());
     return;
   }
-  const last = lastIndex();
-  const g = playerIndex('sweep', last);
-  const q = state.sweep.quantity;
-  const n = s.models.bernoulli.points[g].n;
-  controls.sweepSlider.set(last, g, W.nLabel(n));
-  const shown = hw.MODELS.map((model) => {
-    const M = s.models[model];
-    const data = view.sweepChart(M, g, q, text.fmt.decimal);
-    return { caption: W.chart(text.modelNames[model], text.quantityNames[q], n, s.params.m), data, tip: view.tips.histogram(data, text.tips), note: W.stats(text.modelNames[model], view.quantityStats(M, g, q), q) };
+  const g = players.sweep.index();
+  const { quantity } = state.sweep;
+  const { n } = s.models.bernoulli.points[g];
+  controls.sweepSlider.set(lastIndex(), g, W.nLabel(n));
+  const charts = hw.MODELS.map((model) => {
+    const data = view.sweepChart(s.models[model], g, quantity, text.fmt.decimal);
+    return { model, label: W.chart(text.modelNames[model], text.quantityNames[quantity], n, s.params.m), data, tip: view.tips.histogram(data, text.tips), note: W.stats(text.modelNames[model], view.quantityStats(s.models[model], g, quantity), quantity) };
   });
+  // another n or another quantity: the same figures, changed in place
   if (sameFigures(sweepView, s)) {
-    shown.forEach((c, i) => refreshFigure(sweepView.figs[i], c.caption, c.data, c.tip, c.note));
+    charts.forEach((c, i) => {
+      refresh(sweepView.figs[i], c.label, c.data, c.tip);
+      sweepView.figs[i].kit.setNote(c.note);
+    });
     return;
   }
-  const figs = shown.map((c) => {
-    const fig = figure(c.caption, hw.drawHistogram, c.data, { tip: c.tip, note: c.note });
-    setHidden(fig, partsOf(view.legends.sweep(text), keep('sweep')));
-    return fig;
-  });
-  Object.assign(sweepView, { fig: figs[0], figs, data: s, lang: state.lang });
-  fill(regions.sweep, h('div', { class: 'charts' }, figs));
+  const figs = charts.map((c) => figure(`sweep/${c.model}`, c.label, hw.drawHistogram, c.data, { wide: false, tip: c.tip, note: c.note }));
+  Object.assign(sweepView, { figs, results: s, page: regions.page });
+  // una legenda sola per i due istogrammi
+  fill(regions.sweep, h('div', { class: 'charts' }, figs), shared('sweep', view.legends.sweep(text), figs));
 }
 
 function updateMoments() {
@@ -7632,6 +7920,7 @@ function llnSection() {
   const label = h('label', { for: 'hw3-epsilon', text: C.epsilonLabel(state.epsilon) });
   const input = h('input', {
     id: 'hw3-epsilon',
+    'data-control': 'epsilon',
     type: 'range',
     min: Math.round(lo * 100),
     max: Math.round(hi * 100),
@@ -7678,7 +7967,7 @@ function updateConvergence() {
   const B = text.modelNames.bernoulli;
   const R = text.modelNames.rademacher;
   // una legenda per i due grafici; la frazione simulata e quella esatta sono anche le colonne della tabella
-  const figs = hw.MODELS.map((model) => figure(C.chart(text.modelNames[model], eps), hw.drawLineChart, view.llnChart(rows[model], F.decimal), { reveal: 180, tip: view.tips.lln(rows[model], text.tips), link: view.links.lln }));
+  const figs = hw.MODELS.map((model) => figure(`convergence/${model}`, C.chart(text.modelNames[model], eps), hw.drawLineChart, view.llnChart(rows[model], F.decimal), { wide: false, reveal: 180, tip: view.tips.lln(rows[model], text.tips), link: view.links.lln }));
   const frequencies = table(
     'compact lln',
     [C.cols.n, `${B}: ${C.cols.simulated}`, `${B}: ${C.cols.exact}`, `${R}: ${C.cols.simulated}`, `${R}: ${C.cols.exact}`],
@@ -7686,11 +7975,11 @@ function updateConvergence() {
     view.LINKED_TABLES.lln,
     [null, 'series:0', 'series:1', 'series:0', 'series:1'],
   );
-  hideParts(frequencies, partsOf(view.legends.lln(text), keep('lln')));
+  const legend = tie('convergence', view.legends.lln(text), frequencies);
   fill(
     regions.convergence,
     h('div', { class: 'charts' }, figs),
-    groupLegend('lln', view.legends.lln(text), figs, (parts) => hideParts(frequencies, parts)),
+    shared('convergence', legend.items, figs, legend.onHide),
     subtitle(C.tableTitle(eps)),
     h('div', { class: 'scroll' }, frequencies),
     paras(C.after(s, eps)),
@@ -7722,7 +8011,7 @@ function updateVariance() {
   }
   const fits = view.varianceFits(s);
   // una legenda per i due grafici: le tre grandezze sono anche le righe della tabella, i valori esatti la colonna della teoria
-  const figs = hw.MODELS.map((model) => figure(V.chart(text.modelNames[model]), hw.drawLineChart, view.varianceChart(s.models[model], F.decimal), { reveal: 180, tip: view.tips.variance(s.models[model], text.tips) }));
+  const figs = hw.MODELS.map((model) => figure(`variance/${model}`, V.chart(text.modelNames[model]), hw.drawLineChart, view.varianceChart(s.models[model], F.decimal), { wide: false, reveal: 180, tip: view.tips.variance(s.models[model], text.tips) }));
   const slopes = table(
     'discussion fits',
     [V.fitCols.quantity, V.fitCols.bernoulli, V.fitCols.rademacher, V.fitCols.theory],
@@ -7738,12 +8027,12 @@ function updateVariance() {
     null,
     [null, null, null, 'theory'],
   );
-  hideParts(slopes, partsOf(view.legends.variance(text), keep('variance')));
+  const legend = tie('variance', view.legends.variance(text), slopes);
   fill(
     regions.variance,
     h('p', { text: V.intro }),
     h('div', { class: 'charts' }, figs),
-    groupLegend('variance', view.legends.variance(text), figs, (parts) => hideParts(slopes, parts)),
+    shared('variance', legend.items, figs, legend.onHide),
     subtitle(V.fitTitle),
     slopes,
     paras(V.after(s)),
@@ -7760,12 +8049,8 @@ function cltSection() {
   regions.normal = h('div');
   regions.speed = h('div');
   regions.drift = h('div');
-  controls.normalSlider = slider('hw3-clt-n', (g) => {
-    stopPlayer('normal');
-    state.normal.g = g;
-    updateNormal();
-  });
-  controls.normalPlay = h('button', { type: 'button', class: 'btn alt', text: text.sweep.play, onclick: () => togglePlayer('normal', updateNormal) });
+  controls.normalSlider = emptySlider('hw3-clt-n', players.normal.choose);
+  controls.normalPlay = h('button', { type: 'button', class: 'btn alt', 'data-control': 'clt-play', text: text.sweep.play, onclick: players.normal.toggle });
   return h(
     'section',
     { class: 'section' },
@@ -7773,7 +8058,7 @@ function cltSection() {
     paras(text.clt.intro),
     title('hw3-normal', 1, S.normal),
     h('p', { text: N.intro }),
-    choices(N.modelLabel, ['rademacher', 'bernoulli'].map((m) => [m, N.models[m]]), state.normal.model, (model) => {
+    choices('clt-model', N.modelLabel, ['rademacher', 'bernoulli'].map((m) => [m, N.models[m]]), state.normal.model, (model) => {
       state.normal.model = model;
       updateNormal();
     }),
@@ -7790,31 +8075,36 @@ function updateNormal() {
   const N = text.normal;
   const F = text.fmt;
   const s = computation.shown;
-  controls.normalPlay.textContent = state.normal.playing ? text.sweep.pause : text.sweep.play;
+  controls.normalPlay.textContent = players.normal.playing() ? text.sweep.pause : text.sweep.play;
+  controls.normalSlider.input.disabled = !s;
   if (!s) {
     controls.normalSlider.set(0, 0, N.nLabel(0));
     fill(regions.normal, pending());
     return;
   }
   const M = s.models[state.normal.model];
-  const last = lastIndex();
-  const g = playerIndex('normal', last);
-  const n = M.points[g].n;
+  const g = players.normal.index();
+  const { n } = M.points[g];
   const label = N.models[state.normal.model];
-  controls.normalSlider.set(last, g, N.nLabel(n));
+  controls.normalSlider.set(lastIndex(), g, N.nLabel(n));
   const hist = view.cltHistogram(M, g, F.decimal);
   const qq = view.qqData(M, g, F.decimal);
+  const shape = N.stats(view.shapeAt(M, g));
+  // another n or another model: the same figures, changed in place
   if (sameFigures(normalView, s)) {
-    refreshFigure(normalView.fig, N.histChart(label, n), hist, view.tips.histogram(hist, text.tips));
-    refreshFigure(normalView.qq, N.qqChart(label, n), qq, view.tips.qq(qq, text.tips));
-    normalView.stats.textContent = N.stats(view.shapeAt(M, g));
+    const [bell, quantiles] = normalView.figs;
+    refresh(bell, N.histChart(label, n), hist, view.tips.histogram(hist, text.tips));
+    refresh(quantiles, N.qqChart(label, n), qq, view.tips.qq(qq, text.tips));
+    normalView.stats.textContent = shape;
     return;
   }
-  const histFig = figure(N.histChart(label, n), hw.drawHistogram, hist, { tip: view.tips.histogram(hist, text.tips), items: view.legends.clt(text), keep: keep('clt') });
-  const qqFig = figure(N.qqChart(label, n), hw.drawQQ, qq, { tip: view.tips.qq(qq, text.tips), items: view.legends.qq(text), keep: keep('qq') });
-  const stats = h('p', { class: 'stats', text: N.stats(view.shapeAt(M, g)) });
-  Object.assign(normalView, { fig: histFig, qq: qqFig, stats, data: s, lang: state.lang });
-  fill(regions.normal, h('div', { class: 'charts' }, histFig, qqFig), stats, paras(N.after), tests('clt', s));
+  const figs = [
+    figure('normal/histogram', N.histChart(label, n), hw.drawHistogram, hist, { wide: false, tip: view.tips.histogram(hist, text.tips), items: view.legends.clt(text) }),
+    figure('normal/quantiles', N.qqChart(label, n), hw.drawQQ, qq, { wide: false, tip: view.tips.qq(qq, text.tips), items: view.legends.qq(text) }),
+  ];
+  const stats = h('p', { class: 'stats', text: shape });
+  Object.assign(normalView, { figs, stats, results: s, page: regions.page });
+  fill(regions.normal, h('div', { class: 'charts' }, figs), stats, paras(N.after), tests('clt', s));
 }
 
 function updateSpeed() {
@@ -7826,12 +8116,12 @@ function updateSpeed() {
     return;
   }
   // una legenda per i due grafici
-  const figs = ['rademacher', 'bernoulli'].map((model) => figure(P.chart(text.modelNames[model]), hw.drawLineChart, view.distanceChart(s.models[model], s.params.m, F.decimal), { reveal: 50, tip: view.tips.distance(s.models[model], text.tips) }));
+  const figs = ['rademacher', 'bernoulli'].map((model) => figure(`speed/${model}`, P.chart(text.modelNames[model]), hw.drawLineChart, view.distanceChart(s.models[model], s.params.m, F.decimal), { wide: false, reveal: 50, tip: view.tips.distance(s.models[model], text.tips) }));
   fill(
     regions.speed,
     h('p', { text: P.intro }),
     h('div', { class: 'charts' }, figs),
-    groupLegend('speed', view.legends.speed(text), figs),
+    shared('speed', view.legends.speed(text), figs),
     paras(P.after(s)),
   );
 }
@@ -7898,7 +8188,7 @@ function updateSize() {
   fill(
     regions.size,
     paras(Z.paras(s)),
-    figure(Z.arcsineChart(W.even, s.params.m), hw.drawHistogram, data, { wide: true, tip: view.tips.arcsine(data, text.tips), items: view.legends.arcsine(text), keep: keep('arcsine') }),
+    figure('size/ahead', Z.arcsineChart(W.even, s.params.m), hw.drawHistogram, data, { tip: view.tips.arcsine(data, text.tips), items: view.legends.arcsine(text) }),
     paras(Z.after),
     tests('walk', s),
   );
@@ -7920,8 +8210,8 @@ function updateAttackers() {
     h(
       'div',
       { class: 'charts' },
-      figure(A.bestChart(n), hw.drawLineChart, view.bestChart(G, F.decimal), { reveal: 240, tip: view.tips.best(G, text.tips), items: view.legends.best(text), keep: keep('best') }),
-      figure(A.probabilityChart(n), hw.drawLineChart, view.probabilityChart(G, F.decimal), { reveal: 240, tip: view.tips.probability(G, text.tips), items: view.legends.probability(text), keep: keep('probability') }),
+      figure('attackers/best', A.bestChart(n), hw.drawLineChart, view.bestChart(G, F.decimal), { wide: false, reveal: 240, tip: view.tips.best(G, text.tips), items: view.legends.best(text) }),
+      figure('attackers/found', A.probabilityChart(n), hw.drawLineChart, view.probabilityChart(G, F.decimal), { wide: false, reveal: 240, tip: view.tips.probability(G, text.tips), items: view.legends.probability(text) }),
     ),
     paras(A.after(s)),
   );
@@ -7938,7 +8228,7 @@ function updateAggregate() {
   fill(
     regions.aggregate,
     paras(G.paras(s)),
-    figure(G.systemsChart(s.params.n, s.params.m), hw.drawHistogram, data, { wide: true, tip: view.tips.histogram(data, text.tips), items: view.legends.systems(text), keep: keep('systems') }),
+    figure('aggregate/systems', G.systemsChart(s.params.n, s.params.m), hw.drawHistogram, data, { tip: view.tips.histogram(data, text.tips), items: view.legends.systems(text) }),
     paras(G.after),
   );
 }
@@ -8168,6 +8458,7 @@ function renderChrome() {
 
 function render() {
   text = HW3_TEXTS[state.lang];
+  regions.page = (regions.page || 0) + 1;
   renderChrome();
   const app = document.getElementById('app');
   fill(app, assignmentSection(), modelSection(), distributionsSection(), llnSection(), varianceSection(), cltSection(), interpretationSection(), testsSection(), historySection(), conclusionSection(), toTopButton());

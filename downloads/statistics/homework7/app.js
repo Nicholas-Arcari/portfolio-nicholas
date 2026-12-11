@@ -2519,7 +2519,7 @@ const KIT_LABELS = Object.freeze({
       give: 'Mostrala e basta',
       again: 'Ridisegna',
       gap: (gap) =>
-        `In media il vostro disegno dista dalla curva vera il ${percent(gap)}% dell'altezza del grafico: ${verdict([[0.05, 'quasi identico.'], [0.12, 'ci siete andati molto vicino.'], [0.25, 'l\'idea è quella, la misura no.'], [2, 'la curva vera fa tutt\'altro, ed è proprio quello che il grafico vuole mostrare.']], gap)}`,
+        `Distanza media fra il vostro disegno e la curva vera: ${percent(gap)}% dell'altezza del grafico. ${verdict([[0.05, 'Quasi identico.'], [0.12, 'Ci siete andati molto vicino.'], [0.25, 'L\'idea è quella, la misura no.'], [2, 'La curva vera fa tutt\'altro, ed è proprio quello che il grafico vuole mostrare.']], gap)}`,
     }),
   }),
   en: Object.freeze({
@@ -2823,6 +2823,13 @@ const valueAt = (c, i, x) => valuesOf(c, i)[c.data.x.indexOf(x)];
 const placeAt = (c, x) => c.data.x.reduce((best, v, i) => (Math.abs(v - x) < Math.abs(c.data.x[best] - x) ? i : best), 0);
 /** The first place from which a condition on the value of the line i holds, or -1. */
 const firstWhere = (c, i, holds) => valuesOf(c, i).findIndex((v) => finite(v) && holds(v));
+/** The first place from which on a condition on the value of the line i always holds, or -1. */
+function alwaysFrom(c, i, holds) {
+  const values = valuesOf(c, i);
+  let from = values.length;
+  while (from > 0 && finite(values[from - 1]) && holds(values[from - 1])) from--;
+  return from < values.length ? from : -1;
+}
 /** How many times a path passes from one side to the other of a height. */
 const crossings = (list, y) => list.reduce((n, v, i) => n + (i > 0 && (v > y) !== (list[i - 1] > y) ? 1 : 0), 0);
 
@@ -2921,7 +2928,7 @@ const lastInside = (c, part = 'points') => {
   return best;
 };
 
-return { valuesOf, last, valueAt, placeAt, firstWhere, crossings, middleOf, highest, meanOf, middleShare, heightAt, aroundPaths, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
+return { valuesOf, last, valueAt, placeAt, firstWhere, alwaysFrom, crossings, middleOf, highest, meanOf, middleShare, heightAt, aroundPaths, layerOf, followed, sizeOf, centreOf, linkOf, explainedBy, typicalHeight, topOf, pointOf, without, lastInside };
 })();
 
 var kitRecipes$ = (function () {
