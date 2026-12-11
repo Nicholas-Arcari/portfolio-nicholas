@@ -943,10 +943,11 @@ const HEAVY = 14;
 /**
  * Makes `canvas` an interactive chart. `deps`:
  *   draw, data, palette        the chart and what it draws
- *   frame(draw, data, width)   where the plot lies and what it shows (null: no zoom)
+ *   frame(draw, data, width)   where the plot lies and what it shows (null: no zoom); tools: 'below' in it puts the buttons
+ *                              of the zoom under the plot, for a drawing that leaves nothing free in its corner
  *   withView(draw, data, view) the same data in another view
  *   height(draw, data, width)  the height of the canvas at this width
- *   hitTest, hitAt, pointerLabel   the label under the pointer (as attachChartTooltip)
+ *   hitTest, hitAt, pointerLabel   the label under the pointer (attachPointerLabel of shared/canvas.js)
  *   family                     the parts of the chart and where its curves are (kitFamilies.js)
  *   describe(hit, hidden)      its text, or null for none; link: the linked table, or null
  *   hidden                     the parts hidden by the legend
@@ -1729,13 +1730,13 @@ const BUSY = 15;
 
 const clamp = (v, lo, hi) => Math.min(Math.max(lo, hi), Math.max(lo, v));
 
-/** The corner taken by the buttons of the zoom, { left, bottom } in the pixels of the overlay, or null without them. */
+/** The corner taken by the buttons of the zoom, { left, top, bottom } in the pixels of the overlay, or null without them. */
 function cornerOf({ overlay }) {
   const stage = overlay.closest('.kit-stage, .kit-source');
   const tools = stage && stage.querySelector('.kit-tools');
   if (!tools || tools.hidden) return null;
   const [box, taken] = [overlay.getBoundingClientRect(), tools.getBoundingClientRect()];
-  return { left: taken.left - box.left, bottom: taken.bottom - box.top };
+  return { left: taken.left - box.left, top: taken.top - box.top, bottom: taken.bottom - box.top };
 }
 
 /** A short text on a pill, kept inside the plot and out of the corner of the buttons; (x, y) is its middle. */
@@ -1747,7 +1748,7 @@ function pill(ctx, pal, { plot, corner }, text, x, y) {
   const lowest = plot.y + plot.h - h - 2;
   const left = clamp(x - w / 2, plot.x + 2, plot.x + plot.w - w - 2);
   const free = clamp(y - h / 2, plot.y + 2, lowest);
-  const under = corner && left + w > corner.left - 4 && free < corner.bottom + 4;
+  const under = corner && left + w > corner.left - 4 && free < corner.bottom + 4 && free + h > corner.top;
   const top = under ? Math.min(corner.bottom + 5, lowest) : free;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(left, top, w, h, 10);
@@ -2335,6 +2336,7 @@ var kitSpec$ = (function () {
 //           | { key, kind: 'choice', options: [[value, name], ...], label }
 //           | { key, kind: 'list', options: [[value, name], ...], label }   la stessa scelta, da un elenco
 //           | { key, kind: 'toggle', label }
+//           | { key, kind: 'text', label, most }   una frase, di al massimo `most` caratteri
 //           | { kind: 'action', label, run(params) -> params }
 // Le etichette sono gia' nella lingua della pagina; il modello tiene solo i
 // parametri, che non dipendono dalla lingua.
@@ -2349,10 +2351,10 @@ function sliderIndex(control, params) {
   return best;
 }
 
-/** The parameters after a control is used: a slider gives the index of its value, a choice its value, a toggle true or false, an action nothing. */
+/** The parameters after a control is used: a slider gives the index of its value, a choice or a text its value, a toggle true or false, an action nothing. */
 function applyControl(control, params, input) {
   if (control.kind === 'slider') return { ...params, [control.key]: control.values[input] };
-  if (control.kind === 'choice' || control.kind === 'list') return { ...params, [control.key]: input };
+  if (['choice', 'list', 'text'].includes(control.kind)) return { ...params, [control.key]: input };
   if (control.kind === 'toggle') return { ...params, [control.key]: !!input };
   if (control.kind === 'action') return control.run(params);
   return params;
@@ -2709,9 +2711,10 @@ var kitSteps$ = (function () {
 //   guide(domanda, look(...), light(...), find(...), so(...))
 //
 // Ogni testo e' [italiano, inglese], oppure una funzione (c) => [italiano,
-// inglese] quando contiene numeri: c e' { data, params, F, lang }, i dati del
-// grafico com'e' adesso, i parametri dei comandi della sezione, e le
-// funzioni che scrivono i numeri (kitNumbers.js). I numeri quindi non si
+// inglese] quando contiene numeri: c e' { data, params, own, F, lang }, i dati
+// del grafico com'e' adesso, i parametri dei comandi della sezione, che cosa
+// ne viene fuori (own, piu' sotto) e le funzioni che scrivono i numeri
+// (kitNumbers.js). I numeri quindi non si
 // scrivono mai a mano, e seguono i comandi. Vale anche per le parti da
 // accendere e per i segni. Quello che si legge spesso da un grafico e' in
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
@@ -2720,7 +2723,10 @@ var kitSteps$ = (function () {
 // quando la guida si apre, e se non serve non si vede. Un passo che parla di
 // un particolare ha `closer: (c) => ({ x, y })`, il pezzo degli assi da
 // guardare ([da, a], o null per tutto): il grafico ci si avvicina da solo, e
-// torna com'era quando i passi parlano d'altro.
+// torna com'era quando i passi parlano d'altro. Un passo `move` il cui
+// comando non cambia il grafico ha `own: (params) => ...`, che cosa viene
+// fuori dalle scelte di chi legge: i testi e i segni lo trovano in c.own, e
+// cosi' il grafico, che mostra tanti casi, fa vedere dove cade il suo.
 const { glue } = kitGlue$;
 
 /** A guide: the question the chart answers, and the steps. */
@@ -3086,7 +3092,8 @@ var kitControls$ = (function () {
 //     con se' kitControls { list, params, onChange }
 //   quelli messi uno per uno nella pagina, che portano solo il loro nome
 //     (data-control): un cursore, un elenco, una casella, una fila di
-//     pulsanti, un pulsante solo
+//     pulsanti, un pulsante solo, un campo di testo, un campo con un numero
+//     fra data-min e data-max (che nella scheda diventa un cursore)
 // Il valore dei secondi si legge da loro, e si cambia come farebbe una mano:
 // chi ascolta, React o il programma, non vede la differenza. Una specie nuova
 // e' una voce in piu' in PLAIN, con quattro funzioni.
@@ -3099,11 +3106,12 @@ const valueOf = (text) => (text !== '' && Number.isFinite(Number(text)) ? Number
 
 // writes in a field the way a hand does: whoever listens to it hears the event (React looks at the native value, too)
 const put = (node, value, event) => {
-  const type = node.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
-  Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(node, String(value));
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, String(value));
   node.dispatchEvent(new Event(event, { bubbles: true }));
 };
-const labelOf = (node) => (node.labels && node.labels[0] ? node.labels[0].textContent.trim() : node.getAttribute('aria-label') || '');
+// the words of a label, without what is written in the field it may hold
+const wordsIn = (label) => [...label.childNodes].filter((child) => child.value === undefined).map((child) => child.textContent).join(' ').trim();
+const labelOf = (node) => (node.labels && node.labels[0] ? wordsIn(node.labels[0]) : node.getAttribute('aria-label') || '');
 const buttonsOf = (node) => [...node.querySelectorAll('button[data-value]')];
 const isPressed = (button) => button.getAttribute('aria-pressed') === 'true';
 
@@ -3112,9 +3120,24 @@ const isPressed = (button) => button.getAttribute('aria-pressed') === 'true';
  *   is(node)           whether a node is one of them
  *   read(node)         its value now
  *   write(node, value) the value changed as by hand
- *   spec(node)         what kitSpec would say of it: values, options, label
+ *   spec(node)         what kitSpec would say of it: values, options, label; a `kind` here is how the card of a guide shows it, when it is not its own
  */
 const PLAIN = {
+  number: {
+    is: (node) => node.dataset.min !== undefined,
+    read: (node) => Number(node.value),
+    write: (node, value) => put(node, value, 'input'),
+    spec(node) {
+      const [from, to] = [node.dataset.min, node.dataset.max].map(Number);
+      return { kind: 'slider', values: Array.from({ length: to - from + 1 }, (_, i) => from + i), label: (v) => `${labelOf(node)}: ${v}` };
+    },
+  },
+  text: {
+    is: (node) => node.tagName === 'TEXTAREA' || node.type === 'text',
+    read: (node) => node.value,
+    write: (node, value) => put(node, value, 'input'),
+    spec: (node) => ({ label: labelOf(node), most: node.maxLength }),
+  },
   slider: {
     is: (node) => node.type === 'range',
     read: (node) => Number(node.value),
@@ -3208,6 +3231,9 @@ const say = (node, text) => {
 const row = (label, buttons) => el('div', { class: 'kit-answers', role: label ? 'group' : null, 'aria-label': label || null }, buttons);
 const press = (text, onclick) => el('button', { type: 'button', class: 'kit-answer', text, onclick });
 
+// what one writes stays in the browser: no completions, no outside correctors
+const PRIVATE = { autocomplete: 'off', autocorrect: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-gramm': 'false', 'data-lpignore': 'true' };
+
 /**
  * A control of the page inside the card, by kind (kitSpec.js, and the plain
  * ones of kitControls.js): it makes its node and gives, as node.update(now),
@@ -3253,6 +3279,18 @@ const CONTROLS = {
     node.update = (now) => {
       on = !!now.read()[now.spec.key];
       button.setAttribute('aria-pressed', String(on));
+    };
+    return node;
+  },
+  text({ spec }, turn) {
+    const id = `kit-c${(uid += 1)}`;
+    const label = el('label', { for: id });
+    const field = el('textarea', { ...PRIVATE, id, rows: 2, maxlength: spec.most > 0 ? spec.most : null, oninput: (e) => turn(e.target.value) });
+    const node = el('div', { class: 'kit-move' }, label, field);
+    node.update = (now) => {
+      const text = now.read()[now.spec.key];
+      say(label, now.spec.label);
+      if (field.value !== text) field.value = text;
     };
     return node;
   },
@@ -3445,6 +3483,9 @@ const placesOf = (step, stage) => listOf(typeof step.goal === 'function' ? step.
 
 const centre = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
 
+// whether a control has moved between two readings of the parameters
+const differ = (a, b) => Object.keys({ ...a, ...b }).some((key) => a[key] !== b[key]);
+
 // the place that the reader has found; the first one if the chart has other data since then
 const placeFound = (step, m, stage) => {
   const places = placesOf(step, stage);
@@ -3489,6 +3530,8 @@ const KINDS = {
   find: {
     task: true,
     enter(step, m, stage) {
+      // what is to be found may lie outside a view that the reader enlarged: the chart comes back whole
+      if (!m.done && !step.closer && stage.chart.isZoomed()) stage.chart.resetView();
       return stage.chart.on('hit', (said) => {
         if (m.done || !said) return;
         const places = placesOf(step, stage);
@@ -3646,9 +3689,23 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   let card = null;
   let marked = '';
   let before = null; // the view the reader had, { view }, while a step looks at the chart from closer
+  let shown = {}; // the parameters when the card was last written
 
   const params = (key) => paramsNear(host, key);
-  const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
+  // what the choices of the reader give, in a step that says how (own): worked out again only when a control has moved
+  const ownOf = (now) => {
+    const [s, m] = [steps[index], memory[index]];
+    if (!s || !s.own || !m) return null;
+    if (!m.from || differ(m.from, now)) {
+      m.from = now;
+      m.own = s.own(now);
+    }
+    return m.own;
+  };
+  const context = () => {
+    const now = params();
+    return { data: chart.getData(), params: now, own: ownOf(now), F: numbersIn(lang), lang };
+  };
   const say = (text) => inWords(text, context());
   const step = () => steps[index];
   const kind = () => KINDS[step().kind];
@@ -3711,6 +3768,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     }
     const s = step();
     const m = memory[index];
+    shown = params();
     const more = kind().view ? kind().view(s, m, stage) : {};
     const found = kind().found ? kind().found(s, m, stage) : null;
     const after = m.done ? [more.after, inWords(s.after, { ...context(), found })].filter(Boolean).join(' ') : null;
@@ -3765,6 +3823,8 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     if (kind().check) {
       const look = () => {
         if (!m.done && kind().check(step(), m, stage)) stage.done();
+        // the chart may know nothing of the control: the card and the marks follow it on their own
+        else if (step().own && differ(shown, params())) show();
       };
       look();
       timer = setInterval(look, LOOK_MS);
@@ -3991,6 +4051,43 @@ function hideParts(table, parts) {
 }
 
 /**
+ * The buttons of the zoom and the hint about the wheel: { tools, hint }, to
+ * put over the drawing, and follow(chart), which ties them to it and returns
+ * the function that lets them go.
+ */
+function zoomTools(labels) {
+  const button = (label, text, disabled = null) => el('button', { type: 'button', 'aria-label': label, title: label, text, disabled });
+  const [zoomIn, zoomOut, reset] = [button(labels.zoomIn, '+'), button(labels.zoomOut, '-', true), button(labels.reset, '⤢', true)];
+  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
+  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  let timer = 0;
+  const follow = (chart) => {
+    zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
+    zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
+    reset.addEventListener('click', () => chart.resetView());
+    chart.on('render', ({ frame }) => {
+      tools.hidden = !frame;
+      tools.classList.toggle('is-below', !!frame && frame.tools === 'below');
+    });
+    chart.on('view', () => {
+      const zoomed = chart.isZoomed();
+      tools.classList.toggle('is-zoomed', zoomed);
+      zoomOut.disabled = !zoomed;
+      reset.disabled = !zoomed;
+    });
+    chart.on('hint', () => {
+      hint.hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        hint.hidden = true;
+      }, HINT_MS);
+    });
+    return () => clearTimeout(timer);
+  };
+  return { tools, hint, follow };
+}
+
+/**
  * The legend of a chart: { label, color? | paletteKey?, dashed?, box?,
  * parts }. Every item is a button: pressed its parts are on screen,
  * released they are hidden; onChange(parts) receives the hidden parts.
@@ -4178,11 +4275,7 @@ function createFigure(options) {
 
   const canvas = el('canvas', { class: 'chart', role: 'img', 'aria-label': label });
   const plot = el('div', { class: 'kit-plot' }, canvas);
-  const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
-  const zoomOut = el('button', { type: 'button', 'aria-label': labels.zoomOut, title: labels.zoomOut, text: '-', disabled: true });
-  const reset = el('button', { type: 'button', 'aria-label': labels.reset, title: labels.reset, text: '⤢', disabled: true });
-  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
-  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  const { tools, hint, follow } = zoomTools(labels);
   const busy = el('p', { class: 'kit-busy', role: 'status', text: labels.pending, hidden: !options.pending });
   const caption = el('figcaption', { text: label });
   const noteEl = el('p', { class: 'figure-note', text: note || '', hidden: !note });
@@ -4209,26 +4302,7 @@ function createFigure(options) {
     entrance: !replacing(),
   });
   if (handles) handles.setSpecs(options.handles.items);
-  zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
-  zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
-  reset.addEventListener('click', () => chart.resetView());
-  chart.on('render', ({ frame }) => {
-    tools.hidden = !frame;
-  });
-  chart.on('view', () => {
-    const zoomed = chart.isZoomed();
-    tools.classList.toggle('is-zoomed', zoomed);
-    zoomOut.disabled = !zoomed;
-    reset.disabled = !zoomed;
-  });
-  let hintTimer = 0;
-  chart.on('hint', () => {
-    hint.hidden = false;
-    clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => {
-      hint.hidden = true;
-    }, HINT_MS);
-  });
+  const unfollow = follow(chart);
 
   // the animation: the player starts on the last step, where the chart is complete
   let bar = null;
@@ -4351,7 +4425,7 @@ function createFigure(options) {
       if (table && hidden.size) requestAnimationFrame(() => hideParts(document.getElementById(table), partsOf(items, hidden)));
     },
     destroy() {
-      clearTimeout(hintTimer);
+      unfollow();
       if (sizes) sizes.unobserve(canvas);
       guide.destroy();
       player.destroy();
@@ -4394,11 +4468,7 @@ function releaseFigures(region) {
 function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null }) {
   const labels = kitLabels(lang);
   const plot = el('div', { class: 'kit-plot' }, canvas);
-  const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
-  const zoomOut = el('button', { type: 'button', 'aria-label': labels.zoomOut, title: labels.zoomOut, text: '-', disabled: true });
-  const reset = el('button', { type: 'button', 'aria-label': labels.reset, title: labels.reset, text: '⤢', disabled: true });
-  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
-  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  const { tools, hint, follow } = zoomTools(labels);
   const guideHost = el('div', { class: 'kit-guide' });
   const stage = el('div', { class: 'kit-stage kit-source' }, plot, tools, hint, guideHost);
   const marks = marksPlugin();
@@ -4406,26 +4476,7 @@ function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins 
   const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: [pencil, ...(plugins || [zoomPan(zoom)]), marks], schedule });
   const guide = attachGuide(guideHost, { chart, marks, pencil });
   guide.set(words, lang);
-  zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
-  zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
-  reset.addEventListener('click', () => chart.resetView());
-  chart.on('render', ({ frame }) => {
-    tools.hidden = !frame;
-  });
-  chart.on('view', () => {
-    const zoomed = chart.isZoomed();
-    tools.classList.toggle('is-zoomed', zoomed);
-    zoomOut.disabled = !zoomed;
-    reset.disabled = !zoomed;
-  });
-  let hintTimer = 0;
-  chart.on('hint', () => {
-    hint.hidden = false;
-    clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => {
-      hint.hidden = true;
-    }, HINT_MS);
-  });
+  const unfollow = follow(chart);
   const observer = typeof ResizeObserver === 'function'
     ? new ResizeObserver((entries) => {
       const width = Math.round(entries[entries.length - 1].contentRect.width);
@@ -4434,7 +4485,7 @@ function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins 
     : null;
   if (observer) observer.observe(canvas);
   stage.kitRelease = () => {
-    clearTimeout(hintTimer);
+    unfollow();
     if (observer) observer.disconnect();
     guide.destroy();
     chart.destroy();
@@ -5560,7 +5611,7 @@ const tips = {
 const LINKED_TABLES = Object.freeze({ lln: 'hw3-lln-table' });
 
 /**
- * The links of hw.attachChartTooltip, { table, row, point }: the point
+ * The links of the charts (chartkit/kitChart.js), { table, row, point }: the point
  * under the pointer marks its row of the table, and a row under the
  * pointer outlines its point. The table of section 3 has one row per
  * point of both charts, in the same order.

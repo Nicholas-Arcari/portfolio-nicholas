@@ -12,6 +12,232 @@
 var Homework5 = (function () {
 'use strict';
 
+var canvas$ = (function () {
+'use strict';
+
+// src/pages/statistics/shared/canvas.js
+// Quello che serve a ogni grafico degli homework, qualunque cosa disegni: la
+// tela alla densita' dello schermo, i numeri con la virgola o con il punto,
+// l'etichetta sotto il puntatore. Finisce dentro la libreria di ogni homework
+// (`inner` in build/homework-standalone.js).
+
+/**
+ * Sizes a canvas for drawing at the device's pixel density. `knownWidth`,
+ * when given (for example by a ResizeObserver), avoids reading clientWidth,
+ * which right after another canvas has been resized would force the browser
+ * to lay out the whole page again.
+ */
+function setupCanvas(canvas, aspect, knownWidth = 0) {
+  const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+  const width = knownWidth > 0 ? knownWidth : canvas.clientWidth || 480;
+  const height = Math.round(width * aspect);
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  canvas.style.height = `${height}px`;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, width, height };
+}
+
+/** A number for a chart label, with the decimal separator of the page's language. */
+const chartNumber = (text, decimal) => (decimal === '.' ? text : text.replace('.', decimal));
+
+/**
+ * What is under the pointer on any canvas, or under the finger after a tap,
+ * gets an outline and a label, inserted as plain text; both stay inside the
+ * canvas's parent, which must be positioned. locate(x, y, width) says what is
+ * there, as { rect, text, row? }, or null. With `link`, { table(), locate(row,
+ * width) }, the row `row` of the table's body is marked (class is-marked)
+ * while its point is under the pointer, and the other way round: locate(row,
+ * width) gives the rectangle of a row on the canvas, or null. Returns the
+ * function that removes them; its refresh() asks again what is under a
+ * pointer that did not move.
+ */
+function attachPointerLabel(canvas, locate, link = null) {
+  const box = canvas.parentElement;
+  // where the element lies inside its box: the offsets of an HTML element (a canvas), the
+  // difference of the rectangles for the others (an SVG drawing), which have no offsets
+  const offset = () => {
+    if (typeof canvas.offsetLeft === 'number') return { left: canvas.offsetLeft, top: canvas.offsetTop };
+    const a = canvas.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    return { left: a.left - b.left - box.clientLeft, top: a.top - b.top - box.clientTop };
+  };
+  const mark = document.createElement('div');
+  const tip = document.createElement('div');
+  mark.className = 'chart-mark';
+  tip.className = 'chart-tip';
+  // the canvas already has its description; the label only repeats numbers on screen
+  mark.setAttribute('aria-hidden', 'true');
+  tip.setAttribute('aria-hidden', 'true');
+  mark.hidden = true;
+  tip.hidden = true;
+  box.append(mark, tip);
+  canvas.classList.add('has-tip');
+  let frame = 0;
+  let shown = null;
+  // where the pointer is while the label is on screen: refresh() asks again what is under it
+  let pointer = null;
+  // the marked row of the linked table, and whether the outline on the canvas comes from a row
+  let marked = null;
+  let fromRow = false;
+  // a row marked from the chart and hidden in the scrolling box of its table comes into view,
+  // just inside the edge; only the box scrolls, never the page, so the chart stays under the pointer
+  const revealRow = (row) => {
+    const table = row.closest('table');
+    const area = table && table.parentElement;
+    if (!area || !/auto|scroll/.test(getComputedStyle(area).overflowY)) return;
+    const a = area.getBoundingClientRect();
+    // the part of the box on screen, below the header that stays on top
+    const top = Math.max(a.top + area.clientTop + (table.tHead ? table.tHead.offsetHeight : 0), 0);
+    const bottom = Math.min(a.top + area.clientTop + area.clientHeight, window.innerHeight);
+    if (bottom <= top) return;
+    const r = row.getBoundingClientRect();
+    let by = 0;
+    if (r.top < top || r.height > bottom - top) by = r.top - top;
+    else if (r.bottom > bottom) by = r.bottom - bottom;
+    if (Math.abs(by) < 1) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    area.scrollTo({ top: area.scrollTop + by, behavior: reduced ? 'auto' : 'smooth' });
+  };
+  const markRow = (index, reveal = false) => {
+    const table = link && link.table();
+    const row = (table && index >= 0 && table.tBodies[0] && table.tBodies[0].rows[index]) || null;
+    if (row === marked) return;
+    if (marked) marked.classList.remove('is-marked');
+    if (row) row.classList.add('is-marked');
+    marked = row;
+    if (row && reveal) revealRow(row);
+  };
+  const hide = () => {
+    mark.hidden = true;
+    tip.hidden = true;
+    shown = null;
+    pointer = null;
+    fromRow = false;
+    markRow(-1);
+  };
+  const place = (rect) => {
+    const at = offset();
+    Object.assign(mark.style, {
+      left: `${at.left + rect.x}px`,
+      top: `${at.top + rect.y}px`,
+      width: `${Math.max(2, rect.width)}px`,
+      height: `${rect.height}px`,
+    });
+    mark.classList.toggle('is-thin', rect.width < 6);
+    mark.hidden = false;
+  };
+  const show = (clientX, clientY) => {
+    pointer = { clientX, clientY };
+    fromRow = false;
+    const r = canvas.getBoundingClientRect();
+    const x = clientX - r.left;
+    const y = clientY - r.top;
+    const hit = locate(x, y, r.width);
+    if (!hit) {
+      mark.hidden = true;
+      tip.hidden = true;
+      shown = null;
+      markRow(-1);
+      return;
+    }
+    const { text } = hit;
+    const { left, top } = offset();
+    place(hit.rect);
+    markRow(hit.row ?? -1, true);
+    if (text !== shown) {
+      tip.textContent = text;
+      shown = text;
+    }
+    tip.hidden = false;
+    // above and to the right of the pointer, flipped near the edges of the figure
+    let tx = left + x + 14;
+    if (tx + tip.offsetWidth > box.clientWidth) tx = Math.max(0, left + x - tip.offsetWidth - 14);
+    let ty = top + y - tip.offsetHeight - 12;
+    if (ty < 0) ty = top + y + 18;
+    tip.style.left = `${tx}px`;
+    tip.style.top = `${ty}px`;
+  };
+  // the other way round: a row of the linked table under the mouse, or tapped, outlines its point
+  const rowAt = (target) => {
+    const table = link && link.table();
+    const row = table && target instanceof Element ? target.closest('tr') : null;
+    return row && row.parentElement.tagName === 'TBODY' && row.parentElement.parentElement === table ? row : null;
+  };
+  const showRow = (row) => {
+    const rect = link.locate(row.sectionRowIndex, canvas.getBoundingClientRect().width);
+    tip.hidden = true;
+    shown = null;
+    pointer = null;
+    fromRow = true;
+    if (rect) place(rect);
+    else mark.hidden = true;
+    markRow(rect ? row.sectionRowIndex : -1);
+  };
+  // while a drag zooms or moves the chart (chartkit), the label waits
+  let suspended = false;
+  const onMove = (e) => {
+    if (e.pointerType === 'touch' || suspended) return;
+    const { clientX, clientY } = e;
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => show(clientX, clientY));
+  };
+  // a finger leaves the canvas as soon as it is lifted: the label stays until a tap elsewhere
+  const onLeave = (e) => {
+    if (e.pointerType === 'touch') return;
+    cancelAnimationFrame(frame);
+    hide();
+  };
+  const onDown = (e) => {
+    if (e.pointerType === 'touch') show(e.clientX, e.clientY);
+  };
+  const onDocumentDown = (e) => {
+    const row = rowAt(e.target);
+    if (row) showRow(row);
+    else if (e.target !== canvas) hide();
+  };
+  const onDocumentOver = (e) => {
+    if (e.pointerType === 'touch') return;
+    const row = rowAt(e.target);
+    if (row) showRow(row);
+    else if (fromRow) hide();
+  };
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerleave', onLeave);
+  canvas.addEventListener('pointerdown', onDown);
+  document.addEventListener('pointerdown', onDocumentDown);
+  if (link) document.addEventListener('pointerover', onDocumentOver);
+  const detach = () => {
+    cancelAnimationFrame(frame);
+    canvas.removeEventListener('pointermove', onMove);
+    canvas.removeEventListener('pointerleave', onLeave);
+    canvas.removeEventListener('pointerdown', onDown);
+    document.removeEventListener('pointerdown', onDocumentDown);
+    document.removeEventListener('pointerover', onDocumentOver);
+    markRow(-1);
+    canvas.classList.remove('has-tip');
+    mark.remove();
+    tip.remove();
+  };
+  // a chart that changes under a still pointer calls it after every frame
+  detach.refresh = () => {
+    if (pointer && !suspended) show(pointer.clientX, pointer.clientY);
+  };
+  // a drag on the chart hides the label until it ends
+  detach.suspend = (on) => {
+    suspended = on;
+    if (on) {
+      cancelAnimationFrame(frame);
+      hide();
+    }
+  };
+  return detach;
+}
+
+return { setupCanvas, chartNumber, attachPointerLabel };
+})();
+
 /* global process */
 /**
  * Homework #5 - Riemann and Lebesgue integration, and the numerical
@@ -52,6 +278,7 @@ var Homework5 = (function () {
  *   9. Charts (browser, <canvas>)
  *  10. Checks, printed report and command line
  */
+const { attachPointerLabel: pointerLabel, chartNumber, setupCanvas } = canvas$;
 
 // ---------------------------------------------------------------------------
 // 0. Parameters and input validation
@@ -2405,26 +2632,6 @@ const DEFAULT_PALETTE = {
   series: ['#5c6bc0', '#d52349', '#2e7d6b', '#f0a500', '#8e24aa', '#00838f', '#777777'],
 };
 
-/**
- * Sizes a canvas for drawing at the device's pixel density. `knownWidth`,
- * when given (for example by a ResizeObserver), avoids reading clientWidth,
- * which right after another canvas has been resized would force the browser
- * to lay out the whole page again.
- */
-function setupCanvas(canvas, aspect, knownWidth = 0) {
-  const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-  const width = knownWidth > 0 ? knownWidth : canvas.clientWidth || 480;
-  const height = Math.round(width * aspect);
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-  canvas.style.height = `${height}px`;
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, width, height };
-}
-
-const chartNumber = (text, decimal) => (decimal === '.' ? text : text.replace('.', decimal));
-
 /** A short number for an axis: 0, 0.05, 1.5, 200, 10000, 1e-4. */
 function axisLabel(v, decimal = '.') {
   if (v === 0) return '0';
@@ -3086,222 +3293,8 @@ function chartHitAt(draw, data, width, index) {
   return null;
 }
 
-/**
- * Explains a chart under the pointer: the bar or the point below the
- * mouse, or below the finger after a tap, gets an outline and a label with
- * the text describe(hit), inserted as plain text. Both stay inside the
- * canvas's parent, which must be positioned. `link` ties the chart to a
- * table, as { table() (the element, or null), row(hit) (the index of the
- * row in the body, -1 for none), point(row) (the index of its point) }:
- * the row of the point under the pointer gets the outline too, and a row
- * under the pointer, or tapped, outlines its point. Returns the function
- * that removes them.
- */
-const attachChartTooltip = (canvas, { draw, data, describe: explain, link = null }) =>
-  attachPointerLabel(
-    canvas,
-    (x, y, width) => {
-      const hit = chartHitTest(draw, data, width, x, y);
-      const text = hit && explain(hit);
-      return text ? { rect: hit.rect, text, row: link ? link.row(hit) : -1 } : null;
-    },
-    link && {
-      table: link.table,
-      locate: (row, width) => {
-        const hit = chartHitAt(draw, data, width, link.point(row));
-        return hit && hit.rect;
-      },
-    },
-  );
-
-/**
- * The same label for any canvas: locate(x, y, width) says what is under
- * the point, as { rect, text, row? }, or null. With `link`, { table(),
- * locate(row, width) }, the row `row` of the table's body is marked (class
- * is-marked) while its point is under the pointer, and the other way round:
- * locate(row, width) gives the rectangle of a row on the canvas, or null.
- */
-function attachPointerLabel(canvas, locate, link = null) {
-  const box = canvas.parentElement;
-  // where the element lies inside its box: the offsets of an HTML element (a canvas), the
-  // difference of the rectangles for the others (an SVG drawing), which have no offsets
-  const offset = () => {
-    if (typeof canvas.offsetLeft === 'number') return { left: canvas.offsetLeft, top: canvas.offsetTop };
-    const a = canvas.getBoundingClientRect();
-    const b = box.getBoundingClientRect();
-    return { left: a.left - b.left - box.clientLeft, top: a.top - b.top - box.clientTop };
-  };
-  const mark = document.createElement('div');
-  const tip = document.createElement('div');
-  mark.className = 'chart-mark';
-  tip.className = 'chart-tip';
-  // the canvas already has its description; the label only repeats numbers on screen
-  mark.setAttribute('aria-hidden', 'true');
-  tip.setAttribute('aria-hidden', 'true');
-  mark.hidden = true;
-  tip.hidden = true;
-  box.append(mark, tip);
-  canvas.classList.add('has-tip');
-  let frame = 0;
-  let shown = null;
-  // where the pointer is while the label is on screen: refresh() asks again what is under it
-  let pointer = null;
-  // the marked row of the linked table, and whether the outline on the canvas comes from a row
-  let marked = null;
-  let fromRow = false;
-  // a row marked from the chart and hidden in the scrolling box of its table comes into view,
-  // just inside the edge; only the box scrolls, never the page, so the chart stays under the pointer
-  const revealRow = (row) => {
-    const table = row.closest('table');
-    const area = table && table.parentElement;
-    if (!area || !/auto|scroll/.test(getComputedStyle(area).overflowY)) return;
-    const a = area.getBoundingClientRect();
-    // the part of the box on screen, below the header that stays on top
-    const top = Math.max(a.top + area.clientTop + (table.tHead ? table.tHead.offsetHeight : 0), 0);
-    const bottom = Math.min(a.top + area.clientTop + area.clientHeight, window.innerHeight);
-    if (bottom <= top) return;
-    const r = row.getBoundingClientRect();
-    let by = 0;
-    if (r.top < top || r.height > bottom - top) by = r.top - top;
-    else if (r.bottom > bottom) by = r.bottom - bottom;
-    if (Math.abs(by) < 1) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    area.scrollTo({ top: area.scrollTop + by, behavior: reduced ? 'auto' : 'smooth' });
-  };
-  const markRow = (index, reveal = false) => {
-    const table = link && link.table();
-    const row = (table && index >= 0 && table.tBodies[0] && table.tBodies[0].rows[index]) || null;
-    if (row === marked) return;
-    if (marked) marked.classList.remove('is-marked');
-    if (row) row.classList.add('is-marked');
-    marked = row;
-    if (row && reveal) revealRow(row);
-  };
-  const hide = () => {
-    mark.hidden = true;
-    tip.hidden = true;
-    shown = null;
-    pointer = null;
-    fromRow = false;
-    markRow(-1);
-  };
-  const place = (rect) => {
-    const at = offset();
-    Object.assign(mark.style, {
-      left: `${at.left + rect.x}px`,
-      top: `${at.top + rect.y}px`,
-      width: `${Math.max(2, rect.width)}px`,
-      height: `${rect.height}px`,
-    });
-    mark.classList.toggle('is-thin', rect.width < 6);
-    mark.hidden = false;
-  };
-  const show = (clientX, clientY) => {
-    pointer = { clientX, clientY };
-    fromRow = false;
-    const r = canvas.getBoundingClientRect();
-    const x = clientX - r.left;
-    const y = clientY - r.top;
-    const hit = locate(x, y, r.width);
-    if (!hit) {
-      mark.hidden = true;
-      tip.hidden = true;
-      shown = null;
-      markRow(-1);
-      return;
-    }
-    const { text } = hit;
-    const { left, top } = offset();
-    place(hit.rect);
-    markRow(hit.row ?? -1, true);
-    if (text !== shown) {
-      tip.textContent = text;
-      shown = text;
-    }
-    tip.hidden = false;
-    // above and to the right of the pointer, flipped near the edges of the figure
-    let tx = left + x + 14;
-    if (tx + tip.offsetWidth > box.clientWidth) tx = Math.max(0, left + x - tip.offsetWidth - 14);
-    let ty = top + y - tip.offsetHeight - 12;
-    if (ty < 0) ty = top + y + 18;
-    tip.style.left = `${tx}px`;
-    tip.style.top = `${ty}px`;
-  };
-  // the other way round: a row of the linked table under the mouse, or tapped, outlines its point
-  const rowAt = (target) => {
-    const table = link && link.table();
-    const row = table && target instanceof Element ? target.closest('tr') : null;
-    return row && row.parentElement.tagName === 'TBODY' && row.parentElement.parentElement === table ? row : null;
-  };
-  const showRow = (row) => {
-    const rect = link.locate(row.sectionRowIndex, canvas.getBoundingClientRect().width);
-    tip.hidden = true;
-    shown = null;
-    pointer = null;
-    fromRow = true;
-    if (rect) place(rect);
-    else mark.hidden = true;
-    markRow(rect ? row.sectionRowIndex : -1);
-  };
-  // while a drag zooms or moves the chart (chartkit), the label waits
-  let suspended = false;
-  const onMove = (e) => {
-    if (e.pointerType === 'touch' || suspended) return;
-    const { clientX, clientY } = e;
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => show(clientX, clientY));
-  };
-  // a finger leaves the canvas as soon as it is lifted: the label stays until a tap elsewhere
-  const onLeave = (e) => {
-    if (e.pointerType === 'touch') return;
-    cancelAnimationFrame(frame);
-    hide();
-  };
-  const onDown = (e) => {
-    if (e.pointerType === 'touch') show(e.clientX, e.clientY);
-  };
-  const onDocumentDown = (e) => {
-    const row = rowAt(e.target);
-    if (row) showRow(row);
-    else if (e.target !== canvas) hide();
-  };
-  const onDocumentOver = (e) => {
-    if (e.pointerType === 'touch') return;
-    const row = rowAt(e.target);
-    if (row) showRow(row);
-    else if (fromRow) hide();
-  };
-  canvas.addEventListener('pointermove', onMove);
-  canvas.addEventListener('pointerleave', onLeave);
-  canvas.addEventListener('pointerdown', onDown);
-  document.addEventListener('pointerdown', onDocumentDown);
-  if (link) document.addEventListener('pointerover', onDocumentOver);
-  const detach = () => {
-    cancelAnimationFrame(frame);
-    canvas.removeEventListener('pointermove', onMove);
-    canvas.removeEventListener('pointerleave', onLeave);
-    canvas.removeEventListener('pointerdown', onDown);
-    document.removeEventListener('pointerdown', onDocumentDown);
-    document.removeEventListener('pointerover', onDocumentOver);
-    markRow(-1);
-    canvas.classList.remove('has-tip');
-    mark.remove();
-    tip.remove();
-  };
-  // a chart that changes under a still pointer calls it after every frame
-  detach.refresh = () => {
-    if (pointer && !suspended) show(pointer.clientX, pointer.clientY);
-  };
-  // a drag on the chart hides the label until it ends
-  detach.suspend = (on) => {
-    suspended = on;
-    if (on) {
-      cancelAnimationFrame(frame);
-      hide();
-    }
-  };
-  return detach;
-}
+/** The outline and the label of what is under the pointer, on any canvas of this homework (shared/canvas.js). */
+const attachPointerLabel = pointerLabel;
 
 // ---------------------------------------------------------------------------
 // 10. Checks, printed report and command line
@@ -3606,7 +3599,7 @@ function runCli(argv, print = console.log) {
 /** True under Node, where the downloadable program can run runCli. */
 const isNode = typeof process !== 'undefined' && !!(process.versions && process.versions.node);
 
-return { DEFAULT_SEED, DEFAULT_SAMPLE, DEFAULT_POINTS, DEFAULT_REPS, LIMITS, SIGNIFICANCE, CONFIDENCE, Z95, parseInteger, parseNumber, checkParams, SQRT_2PI, phi, normalDensity, RULES, RULE_ORDER, GAUSS_MAX, gaussLegendre, integrate, evaluationsOf, validN, rulePieces, STRATEGIES, TRUNCATIONS, TRUNCATION, PRECISE, substituted, cdfStandard, normalCdfNumeric, tailBySubtraction, tailDirect, STRATEGY_POINTS, STRATEGY_RULES, strategyRows, CONVERGENCE_N, CONVERGENCE_Z, convergenceStudy, ZTABLE, zTable, QUANTILE_LEVELS, quantileNewton, TAIL_KS, tailRows, alarmThreshold, CURVE_POINTS, CURVE_SPAN, cdfCurve, cdfAlternating, cdfPositive, millsRatio, ERF_AS, erfAS, cdfAS, CDF_ZS, cdfZS, SWITCH_Z, cdfOursDetail, cdfOurs, CDF_METHODS, METHOD_N, cdfBy, MPMATH_PHI, MPMATH_TAILS, REFERENCE_POINTS, NIST_ROWS, NIST_URL, nistPhi, referencePhi, accuracyOf, nistComparison, referenceRows, SERIES_Z, seriesRows, seriesPath, LIOUVILLE_X, liouvilleRows, RULE_K, empiricalRuleRows, termsOf, EXP_CALLS, TIMING_Z, TIMING_RUNS, medianInterval, FUNCTIONS, PATHOLOGICAL, CUSTOM, JUMP_AT, jump, indicator, sinc, sineIntegral, TRAFFIC, traffic, cosineIntegral, FUNCTION_DEFS, CAPS, FORMULA_MAX, DEFAULT_FORMULA, DEFAULT_RANGE, RANGE_LIMIT, FORMULA_NAMES, parseFormula, CHECK_POINTS, UNDEFINED_SHARE, customFunction, functionOf, adaptiveSimpson, compositeGauss, referenceIntegral, RIEMANN_KINDS, DARBOUX_SAMPLES, riemannSums, LEVEL_CELLS, BISECTIONS, sampleGrid, levelSet, lebesgueSums, COMPARE_N, measuredOrder, comparisonStudy, EFFICIENCY_TARGETS, efficiencyStudy, rearrangement, TRAFFIC_THRESHOLDS, trafficReport, gcd, smallestDenominator, thomaeOnDoubles, dirichletOnDoubles, PATHOLOGICAL_N, fareyLength, FAREY_Q, pathologicalStudy, splitMix64, xoshiro128ss, STREAMS, streamState, generator, uniform53, randomSeed, normalSampler, HEAVY_DF, heavySampler, heavySf, heavyDistance, monteCarlo, monteCarloPath, COINS, COIN_WEIGHTS, HANDFUL, handful, exactFraction, twoSidedNormalTail, normalSf, normalCdf, normalQuantile, betaIncomplete, studentSf, sampleMoments, kolmogorovSf, ksTest, proportionTest, biasTest, fitLine, runSteps, runStepsAsync, ALARM_K, ECDF_POINTS, exploreSteps, explore, exploreAsync, statisticalTests, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawQuadrature, drawIntegral, chartFamilies, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachChartTooltip, attachPointerLabel, CHECK_VECTORS, verifyAll, TEST_LABELS, runCli, isNode };
+return { DEFAULT_SEED, DEFAULT_SAMPLE, DEFAULT_POINTS, DEFAULT_REPS, LIMITS, SIGNIFICANCE, CONFIDENCE, Z95, parseInteger, parseNumber, checkParams, SQRT_2PI, phi, normalDensity, RULES, RULE_ORDER, GAUSS_MAX, gaussLegendre, integrate, evaluationsOf, validN, rulePieces, STRATEGIES, TRUNCATIONS, TRUNCATION, PRECISE, substituted, cdfStandard, normalCdfNumeric, tailBySubtraction, tailDirect, STRATEGY_POINTS, STRATEGY_RULES, strategyRows, CONVERGENCE_N, CONVERGENCE_Z, convergenceStudy, ZTABLE, zTable, QUANTILE_LEVELS, quantileNewton, TAIL_KS, tailRows, alarmThreshold, CURVE_POINTS, CURVE_SPAN, cdfCurve, cdfAlternating, cdfPositive, millsRatio, ERF_AS, erfAS, cdfAS, CDF_ZS, cdfZS, SWITCH_Z, cdfOursDetail, cdfOurs, CDF_METHODS, METHOD_N, cdfBy, MPMATH_PHI, MPMATH_TAILS, REFERENCE_POINTS, NIST_ROWS, NIST_URL, nistPhi, referencePhi, accuracyOf, nistComparison, referenceRows, SERIES_Z, seriesRows, seriesPath, LIOUVILLE_X, liouvilleRows, RULE_K, empiricalRuleRows, termsOf, EXP_CALLS, TIMING_Z, TIMING_RUNS, medianInterval, FUNCTIONS, PATHOLOGICAL, CUSTOM, JUMP_AT, jump, indicator, sinc, sineIntegral, TRAFFIC, traffic, cosineIntegral, FUNCTION_DEFS, CAPS, FORMULA_MAX, DEFAULT_FORMULA, DEFAULT_RANGE, RANGE_LIMIT, FORMULA_NAMES, parseFormula, CHECK_POINTS, UNDEFINED_SHARE, customFunction, functionOf, adaptiveSimpson, compositeGauss, referenceIntegral, RIEMANN_KINDS, DARBOUX_SAMPLES, riemannSums, LEVEL_CELLS, BISECTIONS, sampleGrid, levelSet, lebesgueSums, COMPARE_N, measuredOrder, comparisonStudy, EFFICIENCY_TARGETS, efficiencyStudy, rearrangement, TRAFFIC_THRESHOLDS, trafficReport, gcd, smallestDenominator, thomaeOnDoubles, dirichletOnDoubles, PATHOLOGICAL_N, fareyLength, FAREY_Q, pathologicalStudy, splitMix64, xoshiro128ss, STREAMS, streamState, generator, uniform53, randomSeed, normalSampler, HEAVY_DF, heavySampler, heavySf, heavyDistance, monteCarlo, monteCarloPath, COINS, COIN_WEIGHTS, HANDFUL, handful, exactFraction, twoSidedNormalTail, normalSf, normalCdf, normalQuantile, betaIncomplete, studentSf, sampleMoments, kolmogorovSf, ksTest, proportionTest, biasTest, fitLine, runSteps, runStepsAsync, ALARM_K, ECDF_POINTS, exploreSteps, explore, exploreAsync, statisticalTests, DEFAULT_PALETTE, axisLabel, niceTicks, drawLineChart, drawHistogram, drawQuadrature, drawIntegral, chartFamilies, chartHeight, axisTicks, chartFrame, withView, chartHitTest, chartHitAt, attachPointerLabel, CHECK_VECTORS, verifyAll, TEST_LABELS, runCli, isNode };
 })();
 
 // src/pages/statistics/hw5/standalone/cli.js

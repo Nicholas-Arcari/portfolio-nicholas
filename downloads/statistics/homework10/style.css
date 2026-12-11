@@ -456,7 +456,7 @@ canvas.chart {
   margin: 0 0 1rem;
 }
 
-/* i valori della barra o della cella sotto il puntatore (attachChartTooltip) */
+/* i valori della barra o della cella sotto il puntatore (attachPointerLabel, shared/canvas.js) */
 canvas.has-tip {
   cursor: crosshair;
 }
@@ -1525,7 +1525,14 @@ canvas.editor:focus-visible {
  * grafico, e per i programmi scaricabili: la build lo aggiunge in fondo al
  * loro style.css. I colori vengono dalle variabili di chi lo ospita (prima
  * quelle del sito, poi quelle dei programmi), percio' segue i due temi da se'.
+ * In testa, il posto dei pulsanti dello zoom di un disegno che non ha niente di
+ * libero nell'angolo: una guida puo' chiedere di toccare proprio quello che c'e' li'.
  */
+.kit-figure .kit-tools.is-below {
+  top: auto;
+  bottom: 3px;
+}
+
 .kit-guide {
   --kit-accent: var(--accent-text, var(--accent, #d52349));
   --kit-muted: var(--text-muted, var(--muted, #666666));
@@ -1783,8 +1790,9 @@ canvas.editor:focus-visible {
   accent-color: var(--slider, var(--accent, #d52349));
 }
 
-/* e un elenco: il template gli toglie la freccia e gli da' un bordo nero (nel tema scuro del sito lo sfondo lo mette lui) */
-.kit-guide .kit-move select {
+/* e un elenco, o una frase da scrivere: il template toglie la freccia e da' un bordo nero (nel tema scuro del sito lo sfondo lo mette lui) */
+.kit-guide .kit-move select,
+.kit-guide .kit-move textarea {
   all: revert;
   box-sizing: border-box;
   width: 100%;
@@ -1798,7 +1806,15 @@ canvas.editor:focus-visible {
   font-size: 0.88em;
 }
 
-.kit-guide .kit-move select:focus-visible {
+/* sotto i 16 pixel un telefono ingrandisce la pagina quando si comincia a scrivere */
+.kit-guide .kit-move textarea {
+  resize: vertical;
+  font-size: max(16px, 0.9em);
+  line-height: 1.4;
+}
+
+.kit-guide .kit-move select:focus-visible,
+.kit-guide .kit-move textarea:focus-visible {
   outline: 2px solid var(--kit-accent);
   outline-offset: 2px;
 }

@@ -943,10 +943,11 @@ const HEAVY = 14;
 /**
  * Makes `canvas` an interactive chart. `deps`:
  *   draw, data, palette        the chart and what it draws
- *   frame(draw, data, width)   where the plot lies and what it shows (null: no zoom)
+ *   frame(draw, data, width)   where the plot lies and what it shows (null: no zoom); tools: 'below' in it puts the buttons
+ *                              of the zoom under the plot, for a drawing that leaves nothing free in its corner
  *   withView(draw, data, view) the same data in another view
  *   height(draw, data, width)  the height of the canvas at this width
- *   hitTest, hitAt, pointerLabel   the label under the pointer (as attachChartTooltip)
+ *   hitTest, hitAt, pointerLabel   the label under the pointer (attachPointerLabel of shared/canvas.js)
  *   family                     the parts of the chart and where its curves are (kitFamilies.js)
  *   describe(hit, hidden)      its text, or null for none; link: the linked table, or null
  *   hidden                     the parts hidden by the legend
@@ -1729,13 +1730,13 @@ const BUSY = 15;
 
 const clamp = (v, lo, hi) => Math.min(Math.max(lo, hi), Math.max(lo, v));
 
-/** The corner taken by the buttons of the zoom, { left, bottom } in the pixels of the overlay, or null without them. */
+/** The corner taken by the buttons of the zoom, { left, top, bottom } in the pixels of the overlay, or null without them. */
 function cornerOf({ overlay }) {
   const stage = overlay.closest('.kit-stage, .kit-source');
   const tools = stage && stage.querySelector('.kit-tools');
   if (!tools || tools.hidden) return null;
   const [box, taken] = [overlay.getBoundingClientRect(), tools.getBoundingClientRect()];
-  return { left: taken.left - box.left, bottom: taken.bottom - box.top };
+  return { left: taken.left - box.left, top: taken.top - box.top, bottom: taken.bottom - box.top };
 }
 
 /** A short text on a pill, kept inside the plot and out of the corner of the buttons; (x, y) is its middle. */
@@ -1747,7 +1748,7 @@ function pill(ctx, pal, { plot, corner }, text, x, y) {
   const lowest = plot.y + plot.h - h - 2;
   const left = clamp(x - w / 2, plot.x + 2, plot.x + plot.w - w - 2);
   const free = clamp(y - h / 2, plot.y + 2, lowest);
-  const under = corner && left + w > corner.left - 4 && free < corner.bottom + 4;
+  const under = corner && left + w > corner.left - 4 && free < corner.bottom + 4 && free + h > corner.top;
   const top = under ? Math.min(corner.bottom + 5, lowest) : free;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(left, top, w, h, 10);
@@ -2335,6 +2336,7 @@ var kitSpec$ = (function () {
 //           | { key, kind: 'choice', options: [[value, name], ...], label }
 //           | { key, kind: 'list', options: [[value, name], ...], label }   la stessa scelta, da un elenco
 //           | { key, kind: 'toggle', label }
+//           | { key, kind: 'text', label, most }   una frase, di al massimo `most` caratteri
 //           | { kind: 'action', label, run(params) -> params }
 // Le etichette sono gia' nella lingua della pagina; il modello tiene solo i
 // parametri, che non dipendono dalla lingua.
@@ -2349,10 +2351,10 @@ function sliderIndex(control, params) {
   return best;
 }
 
-/** The parameters after a control is used: a slider gives the index of its value, a choice its value, a toggle true or false, an action nothing. */
+/** The parameters after a control is used: a slider gives the index of its value, a choice or a text its value, a toggle true or false, an action nothing. */
 function applyControl(control, params, input) {
   if (control.kind === 'slider') return { ...params, [control.key]: control.values[input] };
-  if (control.kind === 'choice' || control.kind === 'list') return { ...params, [control.key]: input };
+  if (['choice', 'list', 'text'].includes(control.kind)) return { ...params, [control.key]: input };
   if (control.kind === 'toggle') return { ...params, [control.key]: !!input };
   if (control.kind === 'action') return control.run(params);
   return params;
@@ -2709,9 +2711,10 @@ var kitSteps$ = (function () {
 //   guide(domanda, look(...), light(...), find(...), so(...))
 //
 // Ogni testo e' [italiano, inglese], oppure una funzione (c) => [italiano,
-// inglese] quando contiene numeri: c e' { data, params, F, lang }, i dati del
-// grafico com'e' adesso, i parametri dei comandi della sezione, e le
-// funzioni che scrivono i numeri (kitNumbers.js). I numeri quindi non si
+// inglese] quando contiene numeri: c e' { data, params, own, F, lang }, i dati
+// del grafico com'e' adesso, i parametri dei comandi della sezione, che cosa
+// ne viene fuori (own, piu' sotto) e le funzioni che scrivono i numeri
+// (kitNumbers.js). I numeri quindi non si
 // scrivono mai a mano, e seguono i comandi. Vale anche per le parti da
 // accendere e per i segni. Quello che si legge spesso da un grafico e' in
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
@@ -2720,7 +2723,10 @@ var kitSteps$ = (function () {
 // quando la guida si apre, e se non serve non si vede. Un passo che parla di
 // un particolare ha `closer: (c) => ({ x, y })`, il pezzo degli assi da
 // guardare ([da, a], o null per tutto): il grafico ci si avvicina da solo, e
-// torna com'era quando i passi parlano d'altro.
+// torna com'era quando i passi parlano d'altro. Un passo `move` il cui
+// comando non cambia il grafico ha `own: (params) => ...`, che cosa viene
+// fuori dalle scelte di chi legge: i testi e i segni lo trovano in c.own, e
+// cosi' il grafico, che mostra tanti casi, fa vedere dove cade il suo.
 const { glue } = kitGlue$;
 
 /** A guide: the question the chart answers, and the steps. */
@@ -3086,7 +3092,8 @@ var kitControls$ = (function () {
 //     con se' kitControls { list, params, onChange }
 //   quelli messi uno per uno nella pagina, che portano solo il loro nome
 //     (data-control): un cursore, un elenco, una casella, una fila di
-//     pulsanti, un pulsante solo
+//     pulsanti, un pulsante solo, un campo di testo, un campo con un numero
+//     fra data-min e data-max (che nella scheda diventa un cursore)
 // Il valore dei secondi si legge da loro, e si cambia come farebbe una mano:
 // chi ascolta, React o il programma, non vede la differenza. Una specie nuova
 // e' una voce in piu' in PLAIN, con quattro funzioni.
@@ -3099,11 +3106,12 @@ const valueOf = (text) => (text !== '' && Number.isFinite(Number(text)) ? Number
 
 // writes in a field the way a hand does: whoever listens to it hears the event (React looks at the native value, too)
 const put = (node, value, event) => {
-  const type = node.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
-  Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(node, String(value));
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, String(value));
   node.dispatchEvent(new Event(event, { bubbles: true }));
 };
-const labelOf = (node) => (node.labels && node.labels[0] ? node.labels[0].textContent.trim() : node.getAttribute('aria-label') || '');
+// the words of a label, without what is written in the field it may hold
+const wordsIn = (label) => [...label.childNodes].filter((child) => child.value === undefined).map((child) => child.textContent).join(' ').trim();
+const labelOf = (node) => (node.labels && node.labels[0] ? wordsIn(node.labels[0]) : node.getAttribute('aria-label') || '');
 const buttonsOf = (node) => [...node.querySelectorAll('button[data-value]')];
 const isPressed = (button) => button.getAttribute('aria-pressed') === 'true';
 
@@ -3112,9 +3120,24 @@ const isPressed = (button) => button.getAttribute('aria-pressed') === 'true';
  *   is(node)           whether a node is one of them
  *   read(node)         its value now
  *   write(node, value) the value changed as by hand
- *   spec(node)         what kitSpec would say of it: values, options, label
+ *   spec(node)         what kitSpec would say of it: values, options, label; a `kind` here is how the card of a guide shows it, when it is not its own
  */
 const PLAIN = {
+  number: {
+    is: (node) => node.dataset.min !== undefined,
+    read: (node) => Number(node.value),
+    write: (node, value) => put(node, value, 'input'),
+    spec(node) {
+      const [from, to] = [node.dataset.min, node.dataset.max].map(Number);
+      return { kind: 'slider', values: Array.from({ length: to - from + 1 }, (_, i) => from + i), label: (v) => `${labelOf(node)}: ${v}` };
+    },
+  },
+  text: {
+    is: (node) => node.tagName === 'TEXTAREA' || node.type === 'text',
+    read: (node) => node.value,
+    write: (node, value) => put(node, value, 'input'),
+    spec: (node) => ({ label: labelOf(node), most: node.maxLength }),
+  },
   slider: {
     is: (node) => node.type === 'range',
     read: (node) => Number(node.value),
@@ -3208,6 +3231,9 @@ const say = (node, text) => {
 const row = (label, buttons) => el('div', { class: 'kit-answers', role: label ? 'group' : null, 'aria-label': label || null }, buttons);
 const press = (text, onclick) => el('button', { type: 'button', class: 'kit-answer', text, onclick });
 
+// what one writes stays in the browser: no completions, no outside correctors
+const PRIVATE = { autocomplete: 'off', autocorrect: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-gramm': 'false', 'data-lpignore': 'true' };
+
 /**
  * A control of the page inside the card, by kind (kitSpec.js, and the plain
  * ones of kitControls.js): it makes its node and gives, as node.update(now),
@@ -3253,6 +3279,18 @@ const CONTROLS = {
     node.update = (now) => {
       on = !!now.read()[now.spec.key];
       button.setAttribute('aria-pressed', String(on));
+    };
+    return node;
+  },
+  text({ spec }, turn) {
+    const id = `kit-c${(uid += 1)}`;
+    const label = el('label', { for: id });
+    const field = el('textarea', { ...PRIVATE, id, rows: 2, maxlength: spec.most > 0 ? spec.most : null, oninput: (e) => turn(e.target.value) });
+    const node = el('div', { class: 'kit-move' }, label, field);
+    node.update = (now) => {
+      const text = now.read()[now.spec.key];
+      say(label, now.spec.label);
+      if (field.value !== text) field.value = text;
     };
     return node;
   },
@@ -3445,6 +3483,9 @@ const placesOf = (step, stage) => listOf(typeof step.goal === 'function' ? step.
 
 const centre = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
 
+// whether a control has moved between two readings of the parameters
+const differ = (a, b) => Object.keys({ ...a, ...b }).some((key) => a[key] !== b[key]);
+
 // the place that the reader has found; the first one if the chart has other data since then
 const placeFound = (step, m, stage) => {
   const places = placesOf(step, stage);
@@ -3489,6 +3530,8 @@ const KINDS = {
   find: {
     task: true,
     enter(step, m, stage) {
+      // what is to be found may lie outside a view that the reader enlarged: the chart comes back whole
+      if (!m.done && !step.closer && stage.chart.isZoomed()) stage.chart.resetView();
       return stage.chart.on('hit', (said) => {
         if (m.done || !said) return;
         const places = placesOf(step, stage);
@@ -3646,9 +3689,23 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
   let card = null;
   let marked = '';
   let before = null; // the view the reader had, { view }, while a step looks at the chart from closer
+  let shown = {}; // the parameters when the card was last written
 
   const params = (key) => paramsNear(host, key);
-  const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
+  // what the choices of the reader give, in a step that says how (own): worked out again only when a control has moved
+  const ownOf = (now) => {
+    const [s, m] = [steps[index], memory[index]];
+    if (!s || !s.own || !m) return null;
+    if (!m.from || differ(m.from, now)) {
+      m.from = now;
+      m.own = s.own(now);
+    }
+    return m.own;
+  };
+  const context = () => {
+    const now = params();
+    return { data: chart.getData(), params: now, own: ownOf(now), F: numbersIn(lang), lang };
+  };
   const say = (text) => inWords(text, context());
   const step = () => steps[index];
   const kind = () => KINDS[step().kind];
@@ -3711,6 +3768,7 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     }
     const s = step();
     const m = memory[index];
+    shown = params();
     const more = kind().view ? kind().view(s, m, stage) : {};
     const found = kind().found ? kind().found(s, m, stage) : null;
     const after = m.done ? [more.after, inWords(s.after, { ...context(), found })].filter(Boolean).join(' ') : null;
@@ -3765,6 +3823,8 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     if (kind().check) {
       const look = () => {
         if (!m.done && kind().check(step(), m, stage)) stage.done();
+        // the chart may know nothing of the control: the card and the marks follow it on their own
+        else if (step().own && differ(shown, params())) show();
       };
       look();
       timer = setInterval(look, LOOK_MS);
@@ -3991,6 +4051,43 @@ function hideParts(table, parts) {
 }
 
 /**
+ * The buttons of the zoom and the hint about the wheel: { tools, hint }, to
+ * put over the drawing, and follow(chart), which ties them to it and returns
+ * the function that lets them go.
+ */
+function zoomTools(labels) {
+  const button = (label, text, disabled = null) => el('button', { type: 'button', 'aria-label': label, title: label, text, disabled });
+  const [zoomIn, zoomOut, reset] = [button(labels.zoomIn, '+'), button(labels.zoomOut, '-', true), button(labels.reset, '⤢', true)];
+  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
+  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  let timer = 0;
+  const follow = (chart) => {
+    zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
+    zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
+    reset.addEventListener('click', () => chart.resetView());
+    chart.on('render', ({ frame }) => {
+      tools.hidden = !frame;
+      tools.classList.toggle('is-below', !!frame && frame.tools === 'below');
+    });
+    chart.on('view', () => {
+      const zoomed = chart.isZoomed();
+      tools.classList.toggle('is-zoomed', zoomed);
+      zoomOut.disabled = !zoomed;
+      reset.disabled = !zoomed;
+    });
+    chart.on('hint', () => {
+      hint.hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        hint.hidden = true;
+      }, HINT_MS);
+    });
+    return () => clearTimeout(timer);
+  };
+  return { tools, hint, follow };
+}
+
+/**
  * The legend of a chart: { label, color? | paletteKey?, dashed?, box?,
  * parts }. Every item is a button: pressed its parts are on screen,
  * released they are hidden; onChange(parts) receives the hidden parts.
@@ -4178,11 +4275,7 @@ function createFigure(options) {
 
   const canvas = el('canvas', { class: 'chart', role: 'img', 'aria-label': label });
   const plot = el('div', { class: 'kit-plot' }, canvas);
-  const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
-  const zoomOut = el('button', { type: 'button', 'aria-label': labels.zoomOut, title: labels.zoomOut, text: '-', disabled: true });
-  const reset = el('button', { type: 'button', 'aria-label': labels.reset, title: labels.reset, text: '⤢', disabled: true });
-  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
-  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  const { tools, hint, follow } = zoomTools(labels);
   const busy = el('p', { class: 'kit-busy', role: 'status', text: labels.pending, hidden: !options.pending });
   const caption = el('figcaption', { text: label });
   const noteEl = el('p', { class: 'figure-note', text: note || '', hidden: !note });
@@ -4209,26 +4302,7 @@ function createFigure(options) {
     entrance: !replacing(),
   });
   if (handles) handles.setSpecs(options.handles.items);
-  zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
-  zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
-  reset.addEventListener('click', () => chart.resetView());
-  chart.on('render', ({ frame }) => {
-    tools.hidden = !frame;
-  });
-  chart.on('view', () => {
-    const zoomed = chart.isZoomed();
-    tools.classList.toggle('is-zoomed', zoomed);
-    zoomOut.disabled = !zoomed;
-    reset.disabled = !zoomed;
-  });
-  let hintTimer = 0;
-  chart.on('hint', () => {
-    hint.hidden = false;
-    clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => {
-      hint.hidden = true;
-    }, HINT_MS);
-  });
+  const unfollow = follow(chart);
 
   // the animation: the player starts on the last step, where the chart is complete
   let bar = null;
@@ -4351,7 +4425,7 @@ function createFigure(options) {
       if (table && hidden.size) requestAnimationFrame(() => hideParts(document.getElementById(table), partsOf(items, hidden)));
     },
     destroy() {
-      clearTimeout(hintTimer);
+      unfollow();
       if (sizes) sizes.unobserve(canvas);
       guide.destroy();
       player.destroy();
@@ -4394,11 +4468,7 @@ function releaseFigures(region) {
 function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins = null, zoom = {}, schedule = null, guide: words = null }) {
   const labels = kitLabels(lang);
   const plot = el('div', { class: 'kit-plot' }, canvas);
-  const zoomIn = el('button', { type: 'button', 'aria-label': labels.zoomIn, title: labels.zoomIn, text: '+' });
-  const zoomOut = el('button', { type: 'button', 'aria-label': labels.zoomOut, title: labels.zoomOut, text: '-', disabled: true });
-  const reset = el('button', { type: 'button', 'aria-label': labels.reset, title: labels.reset, text: '⤢', disabled: true });
-  const tools = el('div', { class: 'kit-tools', role: 'group', 'aria-label': labels.tools, hidden: true }, zoomIn, zoomOut, reset);
-  const hint = el('p', { class: 'kit-hint', 'aria-live': 'polite', text: labels.hint, hidden: true });
+  const { tools, hint, follow } = zoomTools(labels);
   const guideHost = el('div', { class: 'kit-guide' });
   const stage = el('div', { class: 'kit-stage kit-source' }, plot, tools, hint, guideHost);
   const marks = marksPlugin();
@@ -4406,26 +4476,7 @@ function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins 
   const chart = createSourceChart(canvas, source, { palette, pointerLabel: lib.attachPointerLabel, plugins: [pencil, ...(plugins || [zoomPan(zoom)]), marks], schedule });
   const guide = attachGuide(guideHost, { chart, marks, pencil });
   guide.set(words, lang);
-  zoomIn.addEventListener('click', () => chart.zoomBy(1.5));
-  zoomOut.addEventListener('click', () => chart.zoomBy(1 / 1.5));
-  reset.addEventListener('click', () => chart.resetView());
-  chart.on('render', ({ frame }) => {
-    tools.hidden = !frame;
-  });
-  chart.on('view', () => {
-    const zoomed = chart.isZoomed();
-    tools.classList.toggle('is-zoomed', zoomed);
-    zoomOut.disabled = !zoomed;
-    reset.disabled = !zoomed;
-  });
-  let hintTimer = 0;
-  chart.on('hint', () => {
-    hint.hidden = false;
-    clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => {
-      hint.hidden = true;
-    }, HINT_MS);
-  });
+  const unfollow = follow(chart);
   const observer = typeof ResizeObserver === 'function'
     ? new ResizeObserver((entries) => {
       const width = Math.round(entries[entries.length - 1].contentRect.width);
@@ -4434,7 +4485,7 @@ function createSourceStage(canvas, source, { palette, lib, lang = 'en', plugins 
     : null;
   if (observer) observer.observe(canvas);
   stage.kitRelease = () => {
-    clearTimeout(hintTimer);
+    unfollow();
     if (observer) observer.disconnect();
     guide.destroy();
     chart.destroy();
@@ -4995,12 +5046,13 @@ function caesarFacts(message, shift) {
 /**
  * The letter counts of a text for a bar chart, with the counts expected
  * from the frequencies of the training chapters (L q) as the dashed
- * reference.
+ * reference; for a Caesar ciphertext, `shift` says by how much.
  */
-function letterChart(text, decimal = '.') {
+function letterChart(text, decimal = '.', shift = 0) {
   const counts = hw.letterCounts(hw.letterIndices(text));
   const L = counts.reduce((s, c) => s + c, 0);
-  return { values: counts, expected: hw.trainingFrequencies().map((q) => q * L), labels: UPPER, allLabels: true, decimal };
+  const english = hw.trainingFrequencies();
+  return { values: counts, expected: english.map((q) => q * L), labels: UPPER, allLabels: true, decimal, letters: L, english, shift };
 }
 
 /** The table of section 2.3: entropy and index of coincidence of the plaintext and of the two ciphertexts. */
@@ -5017,7 +5069,7 @@ function cipherRows(s) {
 function ecBytesChart(s, decimal = '.') {
   const counts = s.ciphers.ec.counts;
   const N = counts.reduce((a, b) => a + b, 0);
-  return { values: counts, expected: N / 256, labels: counts.map((_, i) => String(i)), decimal };
+  return { values: counts, expected: N / 256, labels: counts.map((_, i) => String(i)), decimal, total: N, pValue: s.ciphers.ec.uniform.pValue };
 }
 
 // ---------------------------------------------------------------------------
@@ -5054,14 +5106,17 @@ function candidateRows(crack, limit = 5) {
     .slice(0, limit);
 }
 
-/** The posterior of the 26 shifts, with the best one in another colour. */
-const posteriorChart = (crack, decimal = '.') => ({
+/** The posterior of the 26 shifts, with the best one in another colour; `shift` is the one used. */
+const posteriorChart = (crack, shift, decimal = '.') => ({
   values: crack.posterior,
   labels: Array.from({ length: 26 }, (_, s) => String(s)),
   allLabels: true,
   highlight: crack.key === null ? [] : [crack.key],
   max: 1,
   decimal,
+  letters: crack.letters,
+  key: crack.key,
+  shift,
 });
 
 /** The check of the live attack: the letters decrypted with the best shift, and with the second best, against the English frequencies. */
@@ -5194,6 +5249,7 @@ function scalingChart(sc, decimal = '.') {
     xTicks: [8, 16, 24, 32],
     yFormat: (v) => String(v),
     decimal,
+    fits: sc.fits,
   };
 }
 
@@ -5261,7 +5317,7 @@ function testSummary(s) {
 
 /**
  * What the label over each chart says for the bar or the point under the
- * pointer (hw.attachChartTooltip), from the same data the chart draws. P
+ * pointer (attachPointerLabel), from the same data the chart draws. P
  * is the `tips` part of the texts.
  */
 // ---------------------------------------------------------------------------
@@ -5333,7 +5389,7 @@ const LINKED_TABLES = Object.freeze({ candidates: 'hw2a-candidates-table', lengt
 const tableById = (id) => () => document.getElementById(id);
 
 /**
- * The links of hw.attachChartTooltip, { table, row, point }: the bar or
+ * The links of the charts (chartkit/kitChart.js), { table, row, point }: the bar or
  * the point under the pointer marks its row of the table, and a row under
  * the pointer outlines its bar or point.
  */
@@ -5374,6 +5430,281 @@ function scheduleFrameJob(job) {
 }
 
 return { SECTIONS, tocEntries, KEY_MAX_LENGTH, MESSAGE_MAX_LENGTH, SHIFT_MAX_LENGTH, DEFAULT_INPUTS, parseMessage, readInputs, isDefaultInput, inputBadge, shortHex, charOf, keyFacts, blockRows, firstBlock, ciphertextSize, cipherSummary, checkGroups, substitution, caesarFacts, letterChart, cipherRows, ecBytesChart, chapterRows, corpusChart, modelRows, candidateRows, posteriorChart, fitChecks, reveal, LENGTH_TICKS, successChart, methodsChart, LEVELS, thresholds, rateAt, lengthRows, exhaustiveSummary, bsgsSummary, scalingBits, ATTACKS, scalingChart, EXTRAPOLATION_BITS, FAST_RATE, extrapolationRows, reuseDemo, augustusDemo, TEST_GROUPS, EXPECTED_VERDICTS, statTests, testSummary, legends, tips, LINKED_TABLES, links, scheduleFrameJob };
+})();
+
+var guides$ = (function () {
+'use strict';
+
+// src/pages/statistics/hw2a/guides.js
+// Le guide dei grafici dell'Homework #2, per chi non conosce la statistica ne'
+// la crittografia: sotto ogni grafico la domanda a cui risponde, e in pochi
+// passi la risposta, con parole di tutti i giorni e qualcosa da fare con le
+// proprie mani. Le parole con cui si scrivono sono in chartkit/kitSteps.js,
+// quello che si legge dai dati in chartkit/kitRead.js. Ogni guida porta il
+// nome del suo grafico, 'sezione/grafico', lo stesso nella pagina e nel
+// programma. Il messaggio e lo spostamento li sceglie chi legge, anche dentro
+// la scheda: puo' essere una frase lunga, una parola, o niente lettere.
+const hw = Homework2a;
+const { FAST_RATE } = view$;
+const { firstWhere, last, valueAt, valuesOf } = kitRead$;
+const { HIGHEST_BAR, join } = kitRecipes$;
+const { axis, find, guide, light, look, move, moved, pick, sketch, so } = kitSteps$;
+
+// ---------------------------------------------------------------------------
+// Parole che tornano
+// ---------------------------------------------------------------------------
+
+const HOW_MANY_TIMES = ['quante volte', 'how many times'];
+/** The axes of the charts by length. */
+const BY_LENGTH = [axis('x', ['quante lettere ha il testo', 'how many letters it has']), axis('y', ['quante volte trova la chiave', 'how often it finds the key'])];
+
+/** The index of E, the most used letter in English. */
+const E = 4;
+const top = (values) => values.indexOf(Math.max(...values));
+const hasLetters = (c) => c.data.letters > 0;
+/** So many times, so many letters, in words. */
+const times = ({ F }, n) => (n === 1 ? ['1 volta', '1 time'] : [`${F.int(n)} volte`, `${F.int(n)} times`]);
+const letters = ({ F }, n) => (n === 1 ? ['1 lettera', '1 letter'] : [`${F.int(n)} lettere`, `${F.int(n)} letters`]);
+
+// ---------------------------------------------------------------------------
+// 2.3 Le lettere del messaggio, quelle del cifrato, i byte sulla curva
+// ---------------------------------------------------------------------------
+
+/** From so many letters on, a message begins to look like its language. */
+const A_SENTENCE = 40;
+/** The most used letters of English, and how much of a text they make. */
+const MOST_USED = 8;
+const favourites = ({ data: { english } }) => english.map((q, i) => i).sort((a, b) => english[b] - english[a]).slice(0, MOST_USED);
+const shareOf = (list, values) => list.reduce((s, i) => s + values[i], 0);
+const fingerprint = guide(
+  ['Una lingua ha un\'impronta digitale?', 'Does a language have a fingerprint?'],
+  look(['Ogni barra conta una lettera del messaggio scritto nella sezione 1.1: più è alta, più volte compare.', 'Each bar counts one letter of the message written in section 1.1: the taller, the more often it appears.'], { x: ['le lettere dell\'alfabeto', 'the letters of the alphabet'], y: HOW_MANY_TIMES }),
+  light('expected', ['I trattini dicono quante volte quella lettera compare di solito in un testo inglese lungo uguale. Vengono da un libro, Alice nel paese delle meraviglie.', 'The dashes say how often that letter usually appears in an English text just as long. They come from a book, Alice in Wonderland.'], { when: hasLetters }),
+  find('max', {
+    quiet: true,
+    when: hasLetters,
+    text: HIGHEST_BAR,
+    after(c) {
+      const { values, labels, english } = c.data;
+      const i = c.found.index;
+      const [n, all, usual] = [times(c, values[i]), letters(c, c.data.letters), c.F.hundred(english[i])];
+      return [`La ${labels[i]} compare ${n[0]} su ${all[0]}: ${c.F.hundred(values[i] / c.data.letters)} su 100. In inglese di solito sono ${usual}.`, `${labels[i]} appears ${n[1]} in ${all[1]}: ${c.F.hundred(values[i] / c.data.letters)} out of 100. In English it is usually ${usual}.`];
+    },
+  }),
+  move('message', (p, c, start) => p.message !== start.message && c.data.letters >= A_SENTENCE, [`Ora scrivete voi, in inglese, una frase di almeno ${A_SENTENCE} lettere: le barre vanno verso i trattini?`, `Now write your own sentence in English, at least ${A_SENTENCE} letters long: do the bars move towards the dashes?`], {
+    after(c) {
+      const list = favourites(c);
+      const names = list.map((i) => c.data.labels[i]).join(' ');
+      const [here, usual] = [shareOf(list, c.data.values) / c.data.letters, shareOf(list, c.data.english)].map(c.F.hundred);
+      return [`Le otto lettere più usate in inglese sono ${names}: qui fanno ${here} lettere su 100, in un libro ${usual}.`, `The eight most used letters in English are ${names}: here they make ${here} letters out of 100, in a book ${usual}.`];
+    },
+  }),
+  so(['Sì: quali lettere usa, e quanto spesso. In una frase si intravede, in una pagina è chiara. È da qui che comincia chi vuole leggere un messaggio segreto.', 'Yes: which letters it uses, and how often. In a sentence it can be glimpsed, in a page it is clear. This is where anyone who wants to read a secret message begins.']),
+);
+
+/** A shift, in words. */
+const places = (s) => (s === 1 ? ['1 posto', '1 place'] : [`${s} posti`, `${s} places`]);
+/** The letter of the message that became the one found in the ciphertext. */
+const before = (c) => (c.found.index - c.data.shift + 26) % 26;
+const shifted = guide(
+  ['Spostare le lettere basta a nascondere un messaggio?', 'Is shifting the letters enough to hide a message?'],
+  look((c) => join(c.data.shift === 0 ? ['Con spostamento 0 ogni lettera resta com\'è.', 'With shift 0 every letter stays as it is.'] : [`Ogni lettera è diventata quella ${places(c.data.shift)[0]} più avanti: la A è diventata ${c.data.labels[c.data.shift]}.`, `Every letter became the one ${places(c.data.shift)[1]} further on: A became ${c.data.labels[c.data.shift]}.`], ['Le barre contano le lettere del messaggio cifrato.', 'The bars count the letters of the encrypted message.'])(c), { x: ['le lettere del cifrato', 'the letters of the ciphertext'], y: HOW_MANY_TIMES }),
+  find('max', {
+    quiet: true,
+    when: hasLetters,
+    text: HIGHEST_BAR,
+    after: (c) => (before(c) === E ? ['Nel messaggio era una E, la lettera più usata in inglese. Chi lo indovina sa già di quanti posti tornare indietro.', 'In the message it was an E, the most used letter in English. Whoever guesses that already knows how many places to go back.'] : [`Nel messaggio era una ${c.data.labels[before(c)]}, non la E come ci si aspetterebbe: una lettera sola può ingannare, la forma di tutte insieme no.`, `In the message it was ${c.data.labels[before(c)]}, not E as one would expect: a single letter can mislead, the shape of them all together does not.`]),
+  }),
+  move('shift', moved('shift'), ['Cambiate lo spostamento, e guardate la forma che fanno le barre.', 'Change the shift, and watch the shape the bars make.'], { after: ['La forma resta la stessa: scorre di lato, e quello che esce da una parte rientra dall\'altra.', 'The shape stays the same: it slides sideways, and what goes out on one side comes back in on the other.'] }),
+  move('shift', (p) => p.shift === 0, ['Ora mettetevi nei panni di chi attacca: muovetelo finché le barre cadono sui trattini, che sono le lettere di un libro inglese.', 'Now put yourself in the shoes of an attacker: move it until the bars fall on the dashes, which are the letters of an English book.'], {
+    when: (c) => c.data.letters >= A_SENTENCE,
+    after: ['Ci siete: con 0 ogni lettera è tornata al suo posto, e il messaggio si legge.', 'There you are: with 0 every letter is back in its place, and the message can be read.'],
+  }),
+  so(['No: le barre cambiano posto, ma non forma, e gli spostamenti possibili sono solo 26. Chi conosce la lingua li prova tutti e ritrova il messaggio.', 'No: the bars change place but not shape, and there are only 26 possible shifts. Whoever knows the language tries them all and gets the message back.']),
+);
+
+const ALIKE = ['Ogni numero esce quasi lo stesso numero di volte, in qualunque lingua sia il messaggio: non c\'è una forma da riconoscere.', 'Every number comes up almost equally often, whatever the language of the message: there is no shape to recognise.'];
+const scrambled = guide(
+  ['Che aspetto ha un messaggio cifrato bene?', 'What does a well encrypted message look like?'],
+  look(['Un brano inglese, cifrato con la curva ellittica, è diventato una fila di numeri da 0 a 255. Ogni barra conta quante volte è uscito un numero.', 'A piece of English, encrypted with the elliptic curve, became a string of numbers from 0 to 255. Each bar counts how often one number came up.'], { x: ['i 256 numeri possibili', 'the 256 possible numbers'], y: HOW_MANY_TIMES }),
+  light('expected', ({ data, F }) => [`La linea tratteggiata è quello che farebbe un dado con 256 facce: ogni numero circa ${F.int(data.expected)} volte.`, `The dashed line is what a die with 256 faces would do: every number about ${F.int(data.expected)} times.`]),
+  find('max', {
+    quiet: true,
+    text: ['Trovate il numero uscito più spesso, la barra più alta: passateci sopra, o toccatela.', 'Find the number that came up most often, the tallest bar: move over it, or tap it.'],
+    after({ data, F, found }) {
+      const n = F.int(data.values[found.index]);
+      return [`È uscito ${n} volte. Con 256 numeri è normale: il caso, da solo, fa differenze così grandi ${F.often(data.pValue)}.`, `It came up ${n} times. With 256 numbers that is normal: chance alone makes differences this large ${F.often(data.pValue)}.`];
+    },
+  }),
+  pick(['Da queste barre si può capire in che lingua era scritto il messaggio?', 'Can these bars tell in which language the message was written?'], [
+    [['Sì, dalle barre più alte', 'Yes, from the tallest bars'], false, ALIKE],
+    [['No', 'No'], true, ALIKE],
+    [['Solo se il messaggio è lungo', 'Only if the message is long'], false, ALIKE],
+  ]),
+  so(['Sembra fatto a caso: barre quasi uguali, che non dicono niente del testo. Quando le lettere si spostano soltanto, invece, la forma della lingua resta lì da vedere.', 'It looks random: bars nearly all alike, which say nothing about the text. When letters are only shifted, instead, the shape of the language is there for all to see.']),
+);
+
+// ---------------------------------------------------------------------------
+// 3. La crittanalisi: il corpus, la chiave, quante lettere servono, i metodi
+// ---------------------------------------------------------------------------
+
+/** Where the dashes are furthest from the bars, and how far that is. */
+const furthest = ({ data: { values, expected } }) => {
+  const apart = values.map((v, i) => Math.abs(v - expected[i]));
+  return { index: top(apart), by: Math.max(...apart) };
+};
+const MOST_USED_IS = (c) => {
+  const i = top(c.data.values);
+  return [`In questo libro la più usata è la ${c.data.labels[i]}: ${c.F.hundred(c.data.values[i])} lettere su 100.`, `In this book the most used is ${c.data.labels[i]}: ${c.F.hundred(c.data.values[i])} letters out of 100.`];
+};
+const usedMost = (letter) => [[letter, letter], (c) => c.data.labels[top(c.data.values)] === letter, MOST_USED_IS];
+const chapters = guide(
+  ['Ogni capitolo di un libro usa le stesse lettere?', 'Does every chapter of a book use the same letters?'],
+  pick(['Prima una scommessa: in inglese, qual è la lettera più usata?', 'First a guess: in English, which letter is used most?'], ['A', 'E', 'S', 'T'].map(usedMost), { hide: ['bars', 'expected'] }),
+  look([`Le barre vengono dai primi ${hw.SPLIT.training.length} capitoli di Alice nel paese delle meraviglie: più una barra è alta, più quella lettera è usata.`, `The bars come from the first ${hw.SPLIT.training.length} chapters of Alice in Wonderland: the taller a bar, the more that letter is used.`], { x: ['le lettere dell\'alfabeto', 'the letters of the alphabet'], y: ['che parte del testo', 'how much of the text'] }),
+  light('expected', [`I trattini sono gli altri ${hw.SPLIT.test.length} capitoli, contati a parte.`, `The dashes are the other ${hw.SPLIT.test.length} chapters, counted separately.`]),
+  find((c) => ({ index: furthest(c).index }), {
+    quiet: true,
+    text: ['Quale lettera cambia di più da una parte all\'altra del libro? Cercate il trattino più lontano dalla cima della sua barra.', 'Which letter changes most from one part of the book to the other? Look for the dash furthest from the top of its bar.'],
+    after(c) {
+      const i = furthest(c).index;
+      const [a, b] = [c.data.values[i], c.data.expected[i]].map(c.F.hundred);
+      return [`La ${c.data.labels[i]}: ${a} su 100 nei primi capitoli, ${b} negli ultimi.`, `${c.data.labels[i]}: ${a} out of 100 in the first chapters, ${b} in the last ones.`];
+    },
+  }),
+  so((c) => [`Quasi: anche la lettera che cambia di più cambia di ${c.F.hundred(furthest(c).by)} su 100. Per questo le lettere contate in un libro aiutano a riconoscere altri testi della stessa lingua.`, `Almost: even the letter that changes most changes by ${c.F.hundred(furthest(c).by)} out of 100. That is why the letters counted in one book help to recognise other texts in the same language.`]),
+);
+
+/** At most so many letters: a message too short for the method. */
+const A_WORD = 5;
+const guessed = (c) => c.data.key === c.data.shift;
+const NO_LETTERS = ['Il messaggio non ha lettere: nessuno spostamento è più credibile degli altri.', 'The message has no letters: no shift is more believable than the others.'];
+const keyless = guide(
+  ['Come si trova una chiave senza conoscerla?', 'How can you find a key you do not know?'],
+  look(['Chi attacca prova tutti i 26 spostamenti. Per ognuno si chiede: il testo che ne esce sembra inglese? La barra dice quanto quello spostamento è credibile.', 'The attacker tries all 26 shifts. For each one: does the text that comes out look like English? The bar says how believable that shift is.'], { x: ['i 26 spostamenti possibili', 'the 26 possible shifts'], y: ['quanto è credibile', 'how believable it is'] }),
+  find('max', {
+    quiet: true,
+    when: (c) => c.data.key !== null,
+    text: HIGHEST_BAR,
+    after: (c) => (guessed(c) ? [`È ${c.data.key}, proprio lo spostamento usato per cifrare: trovato senza chiederlo a nessuno.`, `It is ${c.data.key}, the very shift used to encrypt: found without asking anybody.`] : [`È ${c.data.key}, ma per cifrare si è usato ${c.data.shift}: il messaggio è corto, o non somiglia abbastanza all'inglese.`, `It is ${c.data.key}, but the shift used to encrypt is ${c.data.shift}: the message is short, or not enough like English.`]),
+  }),
+  move('shift', moved('shift'), ['Cambiate lo spostamento con cui si cifra. Il metodo se ne accorge?', 'Change the shift used to encrypt. Does the method notice?'], {
+    after(c) {
+      if (c.data.key === null) return NO_LETTERS;
+      return guessed(c) ? [`Sì: adesso la barra alta è su ${c.data.key}, lo spostamento nuovo.`, `Yes: the tall bar is now at ${c.data.key}, the new shift.`] : [`Si sposta, ma su ${c.data.key} invece che su ${c.data.shift}: con questo messaggio il metodo si confonde.`, `It moves, but to ${c.data.key} instead of ${c.data.shift}: with this message the method gets confused.`];
+    },
+  }),
+  move('message', (p, c, start) => p.message !== start.message && c.data.letters > 0 && c.data.letters <= A_WORD, [`Ora scrivete un messaggio cortissimo: una parola inglese di ${A_WORD} lettere o meno.`, `Now write a very short message: an English word of ${A_WORD} letters or fewer.`], {
+    when: (c) => c.data.letters > A_WORD,
+    after(c) {
+      const most = c.F.hundred(Math.max(...c.data.values));
+      return guessed(c) ? [`Trova ancora la chiave, ma con meno certezza: ${most} su 100. Con un'altra parola potrebbe sbagliare.`, `It still finds the key, but with less certainty: ${most} out of 100. With another word it might be wrong.`] : [`Sbaglia: dice ${c.data.key}, ma quella vera è ${c.data.shift}. Con così poche lettere tante parole diverse sembrano inglesi.`, `It is wrong: it says ${c.data.key}, but the true one is ${c.data.shift}. With so few letters, many different words look like English.`];
+    },
+  }),
+  so(['Provandole tutte, e tenendo quella che dà il testo più simile all\'inglese. Servono abbastanza lettere: con una parola sola vince spesso una chiave sbagliata.', 'By trying them all, and keeping the one whose text looks most like English. It takes enough letters: with a single word a wrong key often wins.']),
+);
+
+/** From here on the method is hardly ever wrong. */
+const ALMOST_ALWAYS = 0.99;
+const enough = (c) => firstWhere(c, 0, (v) => v >= ALMOST_ALWAYS);
+/** How often the line i finds the key with so many letters, in words. */
+const often = (c, i, n) => c.F.often(valueAt(c, i, n));
+const howLong = guide(
+  ['Quanto deve essere lungo un messaggio per tradirsi?', 'How long must a message be to give itself away?'],
+  sketch('series:0', (c) => [`Si cifra un pezzo di libro, e si cerca la chiave contando le lettere. Con 1 lettera la si trova ${often(c, 0, 1)}. Più a destra ci sono più lettere: continuate voi la linea.`, `Encrypt a piece of a book, then look for the key by counting the letters. With 1 letter it is found ${often(c, 0, 1)}. Further right there are more letters: go on with the line yourself.`], {
+    given: 0.2,
+    hide: 'series:1',
+    marks: BY_LENGTH,
+    after: (c) => [`Sale in fretta. 10 lettere: ${often(c, 0, 10)}. 20 lettere: ${often(c, 0, 20)}.`, `It climbs fast. 10 letters: ${often(c, 0, 10)}. 20 letters: ${often(c, 0, 20)}.`],
+  }),
+  find((c) => ({ index: enough(c) }), {
+    quiet: true,
+    light: 'series:0',
+    text: (c) => [`Da quante lettere in poi trova la chiave almeno ${c.F.hundred(ALMOST_ALWAYS)} volte su 100? Cercate il primo pallino che ci arriva.`, `From how many letters on does it find the key at least ${c.F.hundred(ALMOST_ALWAYS)} times out of 100? Look for the first dot that gets there.`],
+    after: (c) => [`Da ${c.data.x[enough(c)]}: meno di una riga di testo.`, `From ${c.data.x[enough(c)]}: less than a line of text.`],
+  }),
+  light('series:1', ['Questa linea è una garanzia, calcolata senza provare niente: se le lettere fossero estratte a caso, il metodo non potrebbe andare peggio di così. Sui testi corti non promette niente.', 'This line is a guarantee, computed without trying anything: if the letters were drawn at random, the method could not do worse than this. On short texts it promises nothing.']),
+  so((c) => [`Pochissimo: con ${c.data.x[enough(c)]} lettere, meno di una riga, la chiave si trova quasi sempre. Ogni lettera in più è un indizio, e gli indizi si sommano.`, `Not long at all: with ${c.data.x[enough(c)]} letters, less than a line, the key is almost always found. Every further letter is a clue, and clues add up.`]),
+);
+
+/** Three of the methods (hw.METHODS): the most frequent letter alone, all the letters, four letters in a row. */
+const [ONE_LETTER, ALL_LETTERS, IN_A_ROW] = ['top', 'unigram', 'quadgram'].map((m) => hw.METHODS.indexOf(m));
+const line = (i) => `series:${i}`;
+const ONE_CLUE = (c) => [`Indovina ${c.F.often(last(valuesOf(c, ONE_LETTER)))}: a volte la lettera più usata è un'altra, come la T o la A.`, `It is right ${c.F.often(last(valuesOf(c, ONE_LETTER)))}: sometimes the most used letter is another one, such as T or A.`];
+const rightBetween = (lo, hi) => (c) => {
+  const p = last(valuesOf(c, ONE_LETTER));
+  return p >= lo && p < hi;
+};
+const clues = guide(
+  ['Basta sapere che la E è la lettera più usata?', 'Is it enough to know that E is the most used letter?'],
+  pick((c) => [`Ogni linea è un modo di cercare la chiave. Manca il più semplice: dire che la lettera più usata nel cifrato è una E, e basta. Con ${last(c.data.x)} lettere quante volte indovina?`, `Each line is a way to look for the key. The simplest is missing: saying that the most used letter in the ciphertext is an E, and that is all. With ${last(c.data.x)} letters, how often is it right?`], [
+    [['Quasi sempre', 'Almost always'], rightBetween(0.9, 2), ONE_CLUE],
+    [['Circa 3 volte su 4', 'About 3 times out of 4'], rightBetween(0.5, 0.9), ONE_CLUE],
+    [['Quasi mai', 'Hardly ever'], rightBetween(0, 0.5), ONE_CLUE],
+  ], { hide: line(ONE_LETTER), marks: BY_LENGTH }),
+  light([line(ONE_LETTER), line(ALL_LETTERS)], (c) => {
+    const n = c.data.x[firstWhere(c, ALL_LETTERS, (v) => v >= 0.9)];
+    return [`Eccolo, in basso. La linea alta invece conta tutte le lettere, non solo la più usata: con ${n} indovina già ${often(c, ALL_LETTERS, n)}.`, `Here it is, at the bottom. The high line counts all the letters instead, not only the most used: with ${n} it is already right ${often(c, ALL_LETTERS, n)}.`];
+  }),
+  light([line(ALL_LETTERS), line(IN_A_ROW)], (c) => [`Questa in più guarda l'ordine, quattro lettere alla volta: TION in inglese si vede spesso, NTOI no. Con ${A_WORD} lettere indovina ${often(c, IN_A_ROW, A_WORD)}; contandole soltanto, ${often(c, ALL_LETTERS, A_WORD)}.`, `The other one looks at the order too, four letters at a time: TION is common in English, NTOI is not. With ${A_WORD} letters it is right ${often(c, IN_A_ROW, A_WORD)}; just counting them, ${often(c, ALL_LETTERS, A_WORD)}.`]),
+  so(['No: è un indizio solo, e spesso inganna. Chi conta tutte le lettere, e guarda in che ordine stanno, indovina con molto meno testo.', 'No: it is a single clue, and it often misleads. Whoever counts all the letters, and looks at their order, gets there with far less text.']),
+);
+
+// ---------------------------------------------------------------------------
+// 4.4 Quanto costa rompere una chiave piu' lunga
+// ---------------------------------------------------------------------------
+
+/** The points and the line of an attack: trying every key, and the clever one that keeps a table. */
+const [EVERY_KEY, CLEVER] = [0, 1].map((i) => [line(i), line(i + 3)]);
+/** The operations an attack takes with a key of so many bits, from its line. */
+const work = ({ data: { fits } }, attack, bits) => 2 ** (fits[attack].constant + fits[attack].exponent * bits);
+/** The bits of a real key, and the age of the universe in seconds. */
+const A_REAL_KEY = 256;
+const UNIVERSE = 13.8e9 * 365.25 * 86400;
+const ages = (c) => work(c, 'bsgs', A_REAL_KEY) / FAST_RATE / UNIVERSE;
+const FOREVER = (c) => {
+  const doublings = (A_REAL_KEY - last(c.data.x)) / 2;
+  return [`Da ${last(c.data.x)} a ${A_REAL_KEY} bit il suo lavoro raddoppia ${doublings} volte: ci vorrebbero più di ${c.F.about(Math.floor(ages(c) / 1e8) / 10)} miliardi di volte l'età dell'universo.`, `From ${last(c.data.x)} to ${A_REAL_KEY} bits its work doubles ${doublings} times: it would take more than ${c.F.about(Math.floor(ages(c) / 1e8) / 10)} billion times the age of the universe.`];
+};
+const longer = guide(
+  ['Quanto è più difficile rompere una chiave più lunga?', 'How much harder is a longer key to break?'],
+  look((c) => {
+    const [a, b] = c.data.yTicks;
+    return [`Più a destra, chiavi più lunghe; più in alto, più tentativi per trovarle. Ogni riga della griglia vale ${2 ** (b - a)} volte quella sotto.`, `Further right, longer keys; further up, more tries to find them. Every line of the grid is worth ${2 ** (b - a)} times the one below.`];
+  }, { x: ['quanto è lunga la chiave, in bit', 'how long the key is, in bits'], y: ['quanti tentativi', 'how many tries'] }),
+  light(EVERY_KEY, ['Questo è chi prova tutte le chiavi, una per una. A ogni bit in più il lavoro raddoppia: con 10 bit in più è circa mille volte tanto.', 'This is whoever tries all the keys, one by one. With every further bit the work doubles: with 10 more bits it is about a thousand times as much.']),
+  find('last', {
+    part: line(1),
+    light: CLEVER,
+    quiet: true,
+    text: (c) => [`Un metodo più furbo si prepara prima una tabella di appunti. Trovate il suo ultimo pallino, con una chiave di ${last(c.data.x)} bit.`, `A cleverer method first prepares a table of notes. Find its last dot, with a key of ${last(c.data.x)} bits.`],
+    after(c) {
+      const bits = last(c.data.x);
+      const [few, many] = [c.F.about(2 ** last(valuesOf(c, 1))), c.F.about(work(c, 'exhaustive', bits) / 1e9)];
+      return [`Gli bastano circa ${few} tentativi. Provandole tutte ne servirebbero circa ${many} miliardi.`, `About ${few} tries are enough for it. Trying them all would take about ${many} billion.`];
+    },
+  }),
+  pick([`E una chiave vera, di ${A_REAL_KEY} bit? Quanto ci mette il metodo furbo, con mille miliardi di tentativi al secondo?`, `And a real key, of ${A_REAL_KEY} bits? How long does the clever method take, with a trillion tries a second?`], [
+    [['Qualche giorno', 'A few days'], false, FOREVER],
+    [['Qualche secolo', 'A few centuries'], false, FOREVER],
+    [['Più dell\'età dell\'universo', 'Longer than the age of the universe'], (c) => ages(c) > 1, FOREVER],
+  ]),
+  so((c) => [`A provarle tutte, ogni bit in più raddoppia il lavoro; al metodo furbo ne servono due. A ${last(c.data.x)} bit è questione di un attimo, a ${A_REAL_KEY} non basta l'età dell'universo.`, `Trying them all, every further bit doubles the work; the clever method needs two. At ${last(c.data.x)} bits it is a matter of a moment, at ${A_REAL_KEY} the age of the universe is not enough.`]),
+);
+
+/** The guide of each chart, by its name. */
+const GUIDES = Object.freeze({
+  'properties/letters': fingerprint,
+  'properties/cipher': shifted,
+  'properties/bytes': scrambled,
+  'corpus/letters': chapters,
+  'algorithm/posterior': keyless,
+  'lengths/success': howLong,
+  'methods/success': clues,
+  'scaling/cost': longer,
+});
+
+return { GUIDES };
 })();
 
 var texts$ = (function () {
@@ -6761,9 +7092,11 @@ return { originalAssignment, HW2A_TEXTS };
 // L'interfaccia del programma scaricabile, in JavaScript puro: niente React,
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
-// stessi calcoli (homework2a.js). La build (build/homework-standalone.js) lo
-// unisce a view.js e texts.js in un unico app.js, uno script classico che si
-// apre anche da file:// con un doppio clic su index.html.
+// stessi calcoli (homework2a.js); i pezzi di pagina e chi costruisce i grafici
+// sono quelli del kit (chartkit/kitPage.js). La build
+// (build/homework-standalone.js) lo unisce a view.js, guides.js e texts.js in
+// un unico app.js, uno script classico che si apre anche da file:// con un
+// doppio clic su index.html.
 //
 // Da file:// i worker non partono: i calcoli lunghi (esplorazione, costo
 // degli attacchi, attacchi sulla chiave) girano qui, a fette di pochi
@@ -6773,8 +7106,10 @@ return { originalAssignment, HW2A_TEXTS };
 // quello che si scrive nei campi puo' diventare markup.
 const hw = Homework2a;
 const view = view$;
+const { GUIDES } = guides$;
 const { HW2A_TEXTS, originalAssignment } = texts$;
-const kit = kitDom$;
+const { el: h } = kitEl$;
+const { chartMaker, fill } = kitPage$;
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -6875,26 +7210,8 @@ function languageModels() {
 }
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi della pagina e i grafici
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => list.filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -6909,41 +7226,9 @@ const formulas = (content, label = null) => [label && subtitle(label), h('pre', 
 /** A labelled value: the label above, the (long) value below. */
 const value = (label, content, extra = '') => h('div', { class: `value ${extra}`.trim() }, h('span', { class: 'value-label', text: label }), h('code', null, content));
 
-// what the reader hid in the legends, by chart: a region filled anew (a step, a result) keeps it
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
+const { figure, tie } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
-/** The parts of the drawing covered by the hidden items of a legend. */
-const partsOf = (items, hidden) => items.flatMap((item, i) => (hidden.has(i) ? item.parts || [] : []));
-
-/** Hides the cells and rows of a table that belong to hidden parts (data-part), and shows the others. */
-function hideParts(tableEl, parts) {
-  for (const el of tableEl.querySelectorAll('[data-part]')) el.hidden = parts.includes(el.dataset.part);
-}
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework2a.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom (bars by whole groups). onHide(parts) runs when the reader hides
- * or shows a part, for the table tied to the chart, and `keep` (a set,
- * keep(name)) remembers the hidden items when the chart is built again.
- * `reveal` (milliseconds a point) draws a line chart point by point, as
- * the length or the key grows.
- */
-function figure(caption, draw, data, { wide = false, tip = null, items = null, note = null, link = null, onHide = null, keep: kept = null, reveal = 0 } = {}) {
-  return kit.createFigure({ label: caption, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note, link, onHide, keep: kept, wide, animation: reveal ? view.reveal(data, reveal) : null });
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
-
-/** A table: column headers, then rows of cells, each { text | node, class?, head? } (head: a row header, th); `id` for a table tied to a chart (view.LINKED_TABLES); `columns` gives the part of a chart each column belongs to, and a row can have its own `part`: hideParts() hides them with their curve. */
+/** A table: column headers, then rows of cells, each { text | node, class?, head? } (head: a row header, th); `id` for a table tied to a chart (view.LINKED_TABLES); `columns` gives the part of a chart each column belongs to, and a row can have its own `part`: the legend of the chart (tie) hides them with their curve. */
 function table(className, headers, rows, id = null, columns = []) {
   return h(
     'table',
@@ -7070,6 +7355,7 @@ function inputBlock() {
   });
   controls.key.value = f.keyText;
   controls.message = h('textarea', {
+    'data-control': 'message',
     rows: 3,
     ...PRIVATE_FIELD,
     maxlength: view.MESSAGE_MAX_LENGTH,
@@ -7289,6 +7575,9 @@ function caesarSection() {
   const C = text.caesarCipher;
   for (const name of ['shiftHelp', 'caesarLive', 'compare', 'propertiesLive', 'propertiesStats']) regions[name] = h('div');
   controls.shift = h('input', {
+    'data-control': 'shift',
+    'data-min': 0,
+    'data-max': 25,
     type: 'text',
     inputmode: 'numeric',
     class: 'shift',
@@ -7341,14 +7630,14 @@ function updateCaesar() {
   );
   const F = text.fmt;
   const letters = view.letterChart(state.applied.message, F.decimal);
-  const cipherLetters = view.letterChart(c.caesar.cipher, F.decimal);
+  const cipherLetters = view.letterChart(c.caesar.cipher, F.decimal, shift);
   fill(
     regions.propertiesLive,
     h(
       'div',
       { class: 'charts' },
-      figure(P.lettersChart, hw.drawBarChart, letters, { tip: view.tips.letters(letters, text.tips), items: view.legends.letters(text), keep: keep('letters') }),
-      figure(P.cipherChart(shift), hw.drawBarChart, cipherLetters, { tip: view.tips.letters(cipherLetters, text.tips), items: view.legends.cipher(text), keep: keep('cipher') }),
+      figure('properties/letters', P.lettersChart, hw.drawBarChart, letters, { wide: false, tip: view.tips.letters(letters, text.tips), items: view.legends.letters(text) }),
+      figure('properties/cipher', P.cipherChart(shift), hw.drawBarChart, cipherLetters, { wide: false, tip: view.tips.letters(cipherLetters, text.tips), items: view.legends.cipher(text) }),
     ),
   );
   updateAlgorithm();
@@ -7378,7 +7667,7 @@ function updateProperties() {
   fill(
     regions.propertiesStats,
     h('p', { text: P.sampleIntro(s) }),
-    figure(P.bytesChart(s), hw.drawBarChart, bytes, { wide: true, tip: view.tips.ecBytes(bytes, text.tips), items: view.legends.bytes(text), keep: keep('bytes') }),
+    figure('properties/bytes', P.bytesChart(s), hw.drawBarChart, bytes, { tip: view.tips.ecBytes(bytes, text.tips), items: view.legends.bytes(text) }),
     subtitle(P.tableTitle),
     table('discussion ciphers', [P.cols.text, P.cols.symbols, P.cols.entropy, P.cols.ic], view.cipherRows(s).map((r) => ({
       cells: [{ head: true, text: P.rowNames[r.key] }, { text: F.int(r.symbols) }, { text: P.entropyCell(r.entropy, r.max) }, { text: P.icCell(r.ic, r.uniformIc) }],
@@ -7439,7 +7728,7 @@ function updateCorpus() {
       class: `is-${c.role}`,
       cells: [{ head: true, text: c.number }, { text: c.title }, { text: F.int(c.letters) }, { text: C.roles[c.role] }],
     }))),
-    figure(C.chart(s), hw.drawBarChart, chart, { wide: true, tip: view.tips.corpus(chart, text.tips), items: view.legends.corpus(text), keep: keep('corpus') }),
+    figure('corpus/letters', C.chart(s), hw.drawBarChart, chart, { tip: view.tips.corpus(chart, text.tips), items: view.legends.corpus(text) }),
     paras(C.facts(s)),
     tests('corpus', s),
     paras(C.modelsIntro),
@@ -7463,12 +7752,12 @@ function updateAlgorithm() {
   const c = current();
   const shift = state.applied.shift;
   const crack = hw.crackCaesar(c.caesar.cipher, models);
-  const chart = view.posteriorChart(crack, F.decimal);
+  const chart = view.posteriorChart(crack, shift, F.decimal);
   const candidates = view.candidateRows(crack);
   fill(
     regions.algorithmLive,
     check(crack.key === shift, A.live(crack, shift)),
-    figure(A.posteriorChart, hw.drawBarChart, chart, { wide: true, tip: view.tips.posterior(crack, text.tips), link: view.links.candidates(candidates), items: view.legends.posterior(text), keep: keep('posterior') }),
+    figure('algorithm/posterior', A.posteriorChart, hw.drawBarChart, chart, { tip: view.tips.posterior(crack, text.tips), link: view.links.candidates(candidates), items: view.legends.posterior(text) }),
     subtitle(A.candidatesTitle),
     table('discussion candidates', [A.candidateCols.shift, A.candidateCols.perLetter, A.candidateCols.posterior, A.candidateCols.text], candidates.map((r) => ({
       class: r.shift === crack.key ? 'is-current' : null,
@@ -7491,11 +7780,11 @@ function updateLengths() {
   const lengths = table('compact lengths', [L.cols.length, L.cols.trials, L.cols.rate, L.cols.interval, L.cols.bound], view.lengthRows(s).map((r) => ({
     cells: [{ text: r.length }, { text: F.int(r.trials) }, { text: F.pct(r.rates.unigram) }, { text: `${F.pct(r.interval[0])} - ${F.pct(r.interval[1])}` }, { text: F.pct(r.bound) }],
   })), view.LINKED_TABLES.lengths, [null, null, 'series:0', 'series:0', 'series:1']);
-  hideParts(lengths, partsOf(view.legends.success(text), keep('success')));
+  const legend = tie('lengths/success', view.legends.success(text), lengths);
   fill(
     regions.lengths,
     paras(L.intro(s)),
-    figure(L.chart, hw.drawLineChart, chart, { wide: true, reveal: 200, tip: view.tips.success(s, text.tips), link: view.links.lengths, items: view.legends.success(text), keep: keep('success'), onHide: (parts) => hideParts(lengths, parts) }),
+    figure('lengths/success', L.chart, hw.drawLineChart, chart, { reveal: 200, tip: view.tips.success(s, text.tips), link: view.links.lengths, ...legend }),
     subtitle(L.tableTitle),
     h('div', { class: 'scroll' }, lengths),
     paras(L.explain(s)),
@@ -7516,10 +7805,10 @@ function updateMethods() {
     part: `series:${hw.METHODS.indexOf(row.method)}`,
     cells: [{ head: true, text: text.methodNames[row.method] }, ...row.levels.map((v) => ({ text: v === null ? M.never : String(v) }))],
   })));
-  hideParts(thresholds, partsOf(view.legends.methods(text), keep('methods')));
+  const legend = tie('methods/success', view.legends.methods(text), thresholds);
   fill(
     regions.methods,
-    figure(M.chart, hw.drawLineChart, chart, { wide: true, reveal: 200, tip: view.tips.methods(s, text.tips), items: view.legends.methods(text), keep: keep('methods'), onHide: (parts) => hideParts(thresholds, parts) }),
+    figure('methods/success', M.chart, hw.drawLineChart, chart, { reveal: 200, tip: view.tips.methods(s, text.tips), ...legend }),
     subtitle(M.tableTitle),
     thresholds,
     paras(M.explain(s)),
@@ -7605,11 +7894,11 @@ function updateScaling() {
     part: `series:${i}`,
     cells: [{ head: true, text: text.attackNames[m] }, { text: `${F.num(sc.fits[m].slope, 3)} ± ${F.num(sc.fits[m].slopeError, 3)}` }, { text: F.num(sc.fits[m].exponent, 1) }, { text: F.num(sc.fits[m].constant, 2) }],
   })));
-  hideParts(fits, partsOf(view.legends.scaling(text), keep('scaling')));
+  const legend = tie('scaling/cost', view.legends.scaling(text), fits);
   fill(
     regions.scaling,
     paras(C.intro(sc)),
-    figure(C.chart, hw.drawLineChart, chart, { wide: true, reveal: 220, tip: view.tips.scaling(sc, text.tips), items: view.legends.scaling(text), keep: keep('scaling'), onHide: (parts) => hideParts(fits, parts) }),
+    figure('scaling/cost', C.chart, hw.drawLineChart, chart, { reveal: 220, tip: view.tips.scaling(sc, text.tips), ...legend }),
     subtitle(C.fitsTitle),
     fits,
     subtitle(C.extrapolationTitle),
