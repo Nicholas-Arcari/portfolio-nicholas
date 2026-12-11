@@ -215,30 +215,77 @@ export const frequencyRows = (s) => s.freqX.map((x, v) => ({ v, x, y: s.freqY[v]
 export const FREQUENCY_TABLE_MAX_P = 97;
 
 /**
+ * Which values of [0, p) are the x and which the y of some point of the
+ * curve: x only when x^3 + b is a square modulo p, y every value when
+ * p = 2 (mod 3), about one in three otherwise.
+ */
+export function valuesOnCurve(p) {
+  const x = new Array(p).fill(false);
+  const y = new Array(p).fill(false);
+  for (const P of hw.curvePoints(hw.explorationCurve(p))) {
+    x[P.x] = true;
+    y[P.y] = true;
+  }
+  return { x, y };
+}
+
+/**
  * The data of every chart and heatmap of one statistical exploration.
- * `decimal` is the decimal separator of the axis labels and legends.
+ * `decimal` is the decimal separator of the axis labels and legends. Each
+ * chart carries also what its guide tells (hw1/guides.js): how many values
+ * are possible and how many come up, how many times, the p-values of the
+ * exact tests.
  */
 export function chartData(s, { kBits = 'k', flipBits = 'k', decimal = '.' } = {}) {
   const labels = binLabels(s.p, s.histogram.bins);
   const values = Array.from({ length: s.p }, (_, v) => String(v));
   const bitLabels = Array.from({ length: s.bitLength }, (_, i) => String(i));
-  const bits = (list) => ({ values: list.map((b) => b.fraction ?? 0), expected: list.map((b) => b.expected), labels: bitLabels, max: 1, decimal });
+  const bits = (list) => ({
+    values: list.map((b) => b.fraction ?? 0),
+    expected: list.map((b) => b.expected),
+    labels: bitLabels,
+    max: 1,
+    decimal,
+    p: s.p,
+    z: list.map((b) => b.z),
+    distinct: list.length ? list[0].distinct : 0,
+  });
   const a = s.avalanche;
+  // one bar for each value of [0, p): which ones a point of the curve can have
+  const onCurve = s.histogram.bins === s.p ? valuesOnCurve(s.p) : null;
+  // the exact test of uniformity, when it says something
+  const uniform = (u) => (['valid', 'descriptive'].includes(testStatus(u.distinct)) ? u.distinct.pValue : null);
+  const about = (u) => ({ p: s.p, N: s.N, pooled: !!s.pooled, small: !!s.smallSample, possible: u.attainable, seen: u.observedValues, minMult: u.minMult, maxMult: u.maxMult });
+  const b = s.correlation.bits;
   return {
-    histX: { values: s.histogram.x, expected: s.histogram.expected, labels, decimal },
-    histY: { values: s.histogram.y, expected: s.histogram.expected, labels, decimal },
-    freqX: { values: s.freqX, expected: s.N / s.p, labels: values, decimal },
-    freqY: { values: s.freqY, expected: s.N / s.p, labels: values, decimal },
+    histX: { values: s.histogram.x, expected: s.histogram.expected, labels, decimal, ...about(s.uniformity.x), onCurve: onCurve && onCurve.x, uniform: uniform(s.uniformity.x) },
+    histY: { values: s.histogram.y, expected: s.histogram.expected, labels, decimal, ...about(s.uniformity.y), onCurve: onCurve && onCurve.y, uniform: uniform(s.uniformity.y) },
+    freqX: { values: s.freqX, expected: s.N / s.p, labels: values, decimal, ...about(s.uniformity.x) },
+    freqY: { values: s.freqY, expected: s.N / s.p, labels: values, decimal, ...about(s.uniformity.y) },
     bitsX: bits(s.bits.x),
     bitsY: bits(s.bits.y),
-    distances: { values: a.distances, expected: a.expectedDistances, labels: a.distances.map((_, d) => String(d)), decimal },
+    distances: {
+      values: a.distances,
+      expected: a.expectedDistances,
+      labels: a.distances.map((_, d) => String(d)),
+      decimal,
+      pairs: a.measurements,
+      bits: a.outputBits,
+      average: a.meanFraction,
+      ideal: a.idealMeanFraction,
+    },
     correlation: {
-      values: s.correlation.bits.values,
+      values: b.values,
       range: correlationRange(s.N),
       split: s.bitLength,
       rowLabel: kBits,
       colLabels: ['x', 'y'],
       decimal,
+      N: s.N,
+      pooled: !!s.pooled,
+      orders: s.orders ? s.orders.length : 1,
+      strongest: b.maxAbs,
+      pValue: b.pValue,
     },
     // the avalanche matrix as z-scores against the reference functions of the exact test
     sac: {
@@ -248,6 +295,10 @@ export function chartData(s, { kBits = 'k', flipBits = 'k', decimal = '.' } = {}
       rowLabel: flipBits,
       colLabels: ['x', 'y'],
       decimal,
+      N: s.N,
+      pooled: !!s.pooled,
+      pValue: a.exact.pValue,
+      cells: a.exact.cells,
     },
   };
 }

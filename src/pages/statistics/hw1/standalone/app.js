@@ -7,11 +7,14 @@
 // apre anche da file:// con un doppio clic su index.html.
 //
 // Ogni testo entra nella pagina con textContent, mai come HTML: nemmeno
-// quello che si scrive nel campo k puo' diventare markup.
+// quello che si scrive nel campo k puo' diventare markup. I grafici, la loro
+// guida e il contenuto delle regioni sono quelli del kit (chartkit/kitPage.js).
 import * as hw from '../homework1.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW1_TEXTS, originalAssignment } from '../texts.js';
-import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { chartMaker, fill } from '../../chartkit/kitPage.js';
 
 const TASK = hw.TASK;
 const TASK_CURVE = hw.explorationCurve(TASK.p);
@@ -39,6 +42,7 @@ const PALETTES = {
     heatZero: '#1e1e1e',
     heatPositive: '#ff6b81',
     heatNull: '#3a3a3a',
+    highlight: '#ff6b81',
   },
 };
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -83,62 +87,17 @@ const taskOptions = view.basePointOptions(TASK_CURVE, { pooled: true });
 const extFacts = hw.EXTENSION_PRIMES.map((q) => view.curveFacts(hw.explorationCurve(q)));
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// DOM: i grafici e il loro ridisegno
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => list.filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
 const label = (caption, field) => h('label', null, h('span', { text: caption }), field);
 const pending = () => h('p', { class: 'note pending', role: 'status', text: text.ui.computing });
 
-// what the reader hid in the legends, by chart: the analyses are built again when the curve changes
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
-
-/** The parts of the drawing covered by the hidden items of a legend. */
-const partsOf = (items, hidden) => items.flatMap((item, i) => (hidden.has(i) ? item.parts || [] : []));
-
-/** Hides the cells of a table that belong to hidden parts (data-part), and shows the others. */
-function hideParts(tableEl, parts) {
-  for (const el of tableEl.querySelectorAll('[data-part]')) el.hidden = parts.includes(el.dataset.part);
-}
-
-/**
- * A chart (chartkit/kitDom.js), bars or heatmap: drawn by homework1.js,
- * with the label under the pointer, the table tied to it (`link`), zoom (by
- * whole bars, by rows and columns) and, with `items`, its legend; `keep`
- * remembers the hidden items when the chart is built again, onHide(parts)
- * runs when the reader hides or shows a part.
- */
-function figure(caption, draw, data, wide = false, tip = null, link = null, { items = null, keep: hiddenItems = null, onHide = null } = {}) {
-  return kit.createFigure({ label: caption, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, keep: hiddenItems, onHide, link, wide });
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+// The charts (bars, heatmaps, the animation) by the name of their guide: what the legends hide is
+// remembered by that name when the analyses are built again
+const charts = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 function redrawAll() {
   // the charts take the colours of the theme, and the animation too, where it is
@@ -224,8 +183,13 @@ function taskSection() {
     if (view.basePointOptions(hw.explorationCurve(state.p)).some((o) => o.value === value)) state.gKey = value;
     updateTask();
   });
+  controls.p.dataset.control = 'field';
+  controls.g.dataset.control = 'base';
   controls.k = h('input', {
     type: 'text',
+    'data-control': 'key',
+    'data-min': 1,
+    'data-max': view.K_MAX,
     inputmode: 'numeric',
     autocomplete: 'off',
     spellcheck: 'false',
@@ -374,18 +338,16 @@ function guruSection() {
   );
 }
 
+// the animation is a canvas of the kit that draws itself (chartMaker.source): the region that holds it,
+// when filled again, releases it; the mouse moves nothing of its own, so dragging pans or draws a box
 function rebuildAnimation(curve, G, k, Q) {
-  if (animation) {
-    animation.destroy();
-    animation = null;
-  }
   const g = text.guru;
   const bits = k.toString(2);
-  const canvas = h('canvas', { class: 'chart anim', role: 'img', 'aria-label': text.sections.guru });
   const caption = h('p', { class: 'caption', 'aria-live': 'polite' });
   const bitsLine = h('p', { class: 'bits', 'aria-label': `${g.bitsLabel}: ${bits}` }, bits.split('').map((b) => h('span', { class: 'bit', text: b })));
   const play = h('button', {
     type: 'button',
+    'data-control': 'animPlay',
     class: 'btn',
     text: g.play,
     onclick: () => (animation.playing ? animation.pause() : animation.play()),
@@ -401,14 +363,31 @@ function rebuildAnimation(curve, G, k, Q) {
       rebuildAnimation(curve, G, k, Q);
     },
   );
+  method.dataset.control = 'method';
   const speed = select(SPEEDS.map((s) => ({ value: String(s), label: `${s}×` })), String(state.speed), (value) => {
     state.speed = SPEEDS.includes(Number(value)) ? Number(value) : 1;
     animation.setSpeed(state.speed);
   });
-  // the canvas in a box of the kit, as a chart: zoom and panning while the animation goes on
-  const { stage, chart } = kit.createSourceStage(canvas, { draw: (...a) => animation.draw(...a), frame: (...a) => animation.frame(...a), height: (...a) => animation.height(...a) }, { palette: palette(), lib: hw, lang: state.lang });
+  speed.dataset.control = 'speed';
+  const onUpdate = (status) => {
+    play.textContent = status.playing ? g.pause : g.play;
+    if (status.done) caption.textContent = g.done(k, Q);
+    else if (status.op) caption.textContent = `${g.progress(status.opIndex + 1, status.opCount, g.phases[status.phase])}. ${g.caption(status.op, status.phase)}`;
+    else caption.textContent = '';
+    const current = state.method === 'double-and-add' && status.op ? status.op.bitIndex : null;
+    bitsLine.querySelectorAll('.bit').forEach((el, i) => el.classList.toggle('is-current', i === current));
+  };
+  const made = charts.source('guru/animation', {
+    make: (canvas, { palette: colours, requestDraw }) => hw.createAnimation(canvas, { curve, G, k, method: state.method, speed: state.speed, palette: colours, onUpdate, requestDraw, describe: g.pointTip }),
+    label: text.sections.guru,
+    kind: 'anim',
+    attrs: { role: 'img' },
+    zoom: {},
+  });
+  const { stage } = made;
   stage.classList.add('anim-stage');
-  animationChart = chart;
+  animation = made.source;
+  animationChart = made.chart;
   fill(
     regions.guru,
     h(
@@ -420,23 +399,14 @@ function rebuildAnimation(curve, G, k, Q) {
         'span',
         { class: 'buttons' },
         play,
-        h('button', { type: 'button', class: 'btn alt', text: g.step, onclick: () => animation.step() }),
-        h('button', { type: 'button', class: 'btn alt', text: g.reset, onclick: () => animation.reset() }),
+        h('button', { type: 'button', 'data-control': 'animStep', class: 'btn alt', text: g.step, onclick: () => animation.step() }),
+        h('button', { type: 'button', 'data-control': 'animReset', class: 'btn alt', text: g.reset, onclick: () => animation.reset() }),
       ),
     ),
     state.method === 'double-and-add' ? bitsLine : null,
     stage,
     caption,
   );
-  const onUpdate = (status) => {
-    play.textContent = status.playing ? g.pause : g.play;
-    if (status.done) caption.textContent = g.done(k, Q);
-    else if (status.op) caption.textContent = `${g.progress(status.opIndex + 1, status.opCount, g.phases[status.phase])}. ${g.caption(status.op, status.phase)}`;
-    else caption.textContent = '';
-    const current = state.method === 'double-and-add' && status.op ? status.op.bitIndex : null;
-    bitsLine.querySelectorAll('.bit').forEach((el, i) => el.classList.toggle('is-current', i === current));
-  };
-  animation = hw.createAnimation(canvas, { curve, G, k, method: state.method, speed: state.speed, palette: palette(), onUpdate, requestDraw: () => animationChart && animationChart.redraw() });
 }
 
 // ---------------------------------------------------------------------------
@@ -465,6 +435,7 @@ function statsSection() {
     if (taskOptions.some((o) => o.value === value)) state.taskBase = value;
     updateStats('task');
   });
+  controls.taskBase.dataset.control = 'taskBase';
   controls.extP = select(hw.EXTENSION_PRIMES.map((q) => ({ value: String(q), label: `p = ${q}` })), String(state.extP), (value) => {
     const next = Number(value);
     state.extP = hw.EXTENSION_PRIMES.includes(next) ? next : EXT_LAST;
@@ -476,6 +447,8 @@ function statsSection() {
     if (extOptions().some((o) => o.value === value)) state.extBase = value;
     updateStats('ext');
   });
+  controls.extP.dataset.control = 'extP';
+  controls.extBase.dataset.control = 'extBase';
   regions.taskSummary = h('div');
   regions.statsTask = h('div');
   regions.extSummary = h('div');
@@ -557,23 +530,26 @@ function analyses(prefix, result) {
   const link = view.frequencyLink(prefix);
   const C = T.correlation;
   const A = T.avalanche;
+  // each chart has the name of its guide: 'task/histX', 'ext/sac', ...
+  const where = prefix.replace('hw1-stats-', '');
+  const name = (chart) => `${where}/${chart}`;
   // the legends of the bar charts; the bars of the two frequency charts are the columns x and y of the table
   const L = (key) => view.barLegend(T.legends[key]);
-  const bars = (name, key) => ({ items: L(key), keep: keep(`${prefix}-${name}`) });
+  const bar = (chart, key, label, tip, more = {}) => charts.figure(name(chart), label, hw.drawBarChart, data[chart], { tip, items: L(key), wide: false, ...more });
+  const column = (chart) => `${name(chart)} bars`;
   const frequencies = h(
     'table',
     { id: view.frequencyTable(prefix), class: 'table compact' },
-    h('thead', null, h('tr', null, h('th', { text: T.frequency.colValue }), h('th', { text: T.frequency.colX, 'data-part': 'x' }), h('th', { text: T.frequency.colY, 'data-part': 'y' }))),
-    h('tbody', null, view.frequencyRows(s).map((r) => h('tr', { class: r.x || r.y ? null : 'is-empty' }, h('td', { text: r.v }), h('td', { text: r.x, 'data-part': 'x' }), h('td', { text: r.y, 'data-part': 'y' })))),
+    h('thead', null, h('tr', null, h('th', { text: T.frequency.colValue }), h('th', { text: T.frequency.colX, 'data-part': column('freqX') }), h('th', { text: T.frequency.colY, 'data-part': column('freqY') }))),
+    h('tbody', null, view.frequencyRows(s).map((r) => h('tr', { class: r.x || r.y ? null : 'is-empty' }, h('td', { text: r.v }), h('td', { text: r.x, 'data-part': column('freqX') }), h('td', { text: r.y, 'data-part': column('freqY') })))),
   );
   // a column is hidden when the bars of its chart are
-  const hideColumns = () => hideParts(frequencies, [['x', 'freqX'], ['y', 'freqY']].filter(([, name]) => partsOf(L('freq'), keep(`${prefix}-${name}`)).includes('bars')).map(([part]) => part));
-  hideColumns();
+  const tied = charts.tieAll(frequencies, { [name('freqX')]: L('freq'), [name('freqY')]: L('freq') });
   const valueRows = ['pearsonKX', 'pearsonKY', 'spearmanKX', 'spearmanKY'];
   return [
     titles[0],
     h('p', { text: T.distribution.intro }),
-    h('div', { class: 'charts' }, figure(T.distribution.chartX, hw.drawBarChart, data.histX, false, tips.histX, null, bars('histX', 'hist')), figure(T.distribution.chartY, hw.drawBarChart, data.histY, false, tips.histY, null, bars('histY', 'hist'))),
+    h('div', { class: 'charts' }, bar('histX', 'hist', T.distribution.chartX, tips.histX), bar('histY', 'hist', T.distribution.chartY, tips.histY)),
     paras(T.distribution.explain(s)),
 
     titles[1],
@@ -581,8 +557,8 @@ function analyses(prefix, result) {
     h(
       'div',
       { class: 'charts' },
-      figure(T.frequency.chartX, hw.drawBarChart, data.freqX, false, tips.freqX, link, { ...bars('freqX', 'freq'), onHide: hideColumns }),
-      figure(T.frequency.chartY, hw.drawBarChart, data.freqY, false, tips.freqY, link, { ...bars('freqY', 'freq'), onHide: hideColumns }),
+      bar('freqX', 'freq', T.frequency.chartX, tips.freqX, { link, ...tied[name('freqX')] }),
+      bar('freqY', 'freq', T.frequency.chartY, tips.freqY, { link, ...tied[name('freqY')] }),
     ),
     s.p <= view.FREQUENCY_TABLE_MAX_P
       ? [
@@ -594,7 +570,7 @@ function analyses(prefix, result) {
 
     titles[2],
     h('p', { text: T.bits.intro }),
-    h('div', { class: 'charts' }, figure(T.bits.chartX, hw.drawBarChart, data.bitsX, false, tips.bitsX, null, bars('bitsX', 'bits')), figure(T.bits.chartY, hw.drawBarChart, data.bitsY, false, tips.bitsY, null, bars('bitsY', 'bits'))),
+    h('div', { class: 'charts' }, bar('bitsX', 'bits', T.bits.chartX, tips.bitsX), bar('bitsY', 'bits', T.bits.chartY, tips.bitsY)),
     paras(T.bits.explain(s)),
 
     titles[3],
@@ -631,15 +607,15 @@ function analyses(prefix, result) {
       ),
     ),
     valueRows.some((key) => s.correlation[key] === null) ? h('p', { class: 'note', text: C.undefinedWhy }) : null,
-    figure(C.heatmapTitle(data.correlation.range), hw.drawHeatmap, data.correlation, true, tips.correlation),
+    charts.figure(name('correlation'), C.heatmapTitle(data.correlation.range), hw.drawHeatmap, data.correlation, { tip: tips.correlation }),
     paras(C.explain(s)),
 
     titles[5],
     h('p', { text: A.intro }),
     s.avalanche.measurements > 0
       ? [
-        figure(A.chartTitle, hw.drawBarChart, data.distances, false, tips.distances, null, bars('distances', 'distances')),
-        figure(A.heatmapTitle(), hw.drawHeatmap, data.sac, true, tips.sac),
+        bar('distances', 'distances', A.chartTitle, tips.distances),
+        charts.figure(name('sac'), A.heatmapTitle(), hw.drawHeatmap, data.sac, { tip: tips.sac }),
         h('div', { class: 'uniformity' }, view.avalancheBlocks(s, A, T.uniformity).map((block) => h('section', { class: 'coord' }, testResult(block)))),
       ]
       : null,
@@ -655,8 +631,9 @@ function updateStats(which) {
   const region = isTask ? regions.statsTask : regions.statsExt;
   const token = ++tokens[which];
   if (!results.has(key)) {
-    fill(summaryRegion);
-    fill(region, analyses(prefix, { pending: true }));
+    // the charts of before stay, with the notice of the computation, and take the new numbers when they come
+    fill(summaryRegion, region.querySelector('figure') ? pending() : null);
+    if (!region.querySelector('figure')) fill(region, analyses(prefix, { pending: true }));
     if (!isTask) fill(regions.properties, pending());
   }
   withStats(key, (result) => {

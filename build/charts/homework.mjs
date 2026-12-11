@@ -25,9 +25,12 @@ export const HOMEWORK = [
     zip: 'homework1',
     anchors: ['hw1-conclusion', 'hw1-discussion'],
     charts: 19,
+    guides: true,
     steps: [
       { type: 'wheel', title: 'la mappa di phi', label: 'φ|phi', at: [0.5, 0.35], tip: true },
       { type: 'box', title: 'le frequenze', label: 'N/p', tip: true },
+      { type: 'sketch', title: 'dove cadono le x', section: 'hw1-stats-task-distribution', chart: 0 },
+      { type: 'sketch', title: 'quante cifre cambiano', section: 'hw1-stats-ext-avalanche', chart: 0 },
     ],
     sources: [{ kind: 'animation', title: 'l\'animazione', section: 'hw1-guru', site: 'canvas.hw1-anim', zip: 'canvas.anim', box: true }],
   },

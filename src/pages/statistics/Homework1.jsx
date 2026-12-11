@@ -9,18 +9,17 @@
 // presentazione in hw1/view.js: sono gli stessi file da cui la build ricava
 // il programma scaricabile (build/homework-standalone.js), cosi' la pagina e
 // il download non possono raccontare due cose diverse.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { ChartLegend } from './ChartLegend';
 import { useHidden } from './legendState';
 import { ChartFigure } from './chartkit/ChartFigure';
-import { useChartTools } from './chartkit/ChartTools';
-import { createSourceChart } from './chartkit/kitSource';
-import { zoomPan } from './chartkit/kitPlugins';
+import { SourceCanvas } from './chartkit/SourceCanvas';
 import * as hw from './hw1/homework1';
 import * as view from './hw1/view';
+import { GUIDES } from './hw1/guides';
 import { HW1_TEXTS, originalAssignment } from './hw1/texts';
 import { exploreKey, useExplore } from './hw1/useExplore';
 
@@ -43,6 +42,7 @@ const PALETTES = {
     heatZero: '#1e1e1e',
     heatPositive: '#ff6b81',
     heatNull: '#3a3a3a',
+    highlight: '#ff6b81',
   },
 };
 
@@ -72,56 +72,23 @@ const Pending = ({ text }) => <p className="hw1-note hw1-pending" role="status">
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
 
 // L'animazione al rallentatore: il disegno e' di homework1.js, qui i controlli.
-// Il canvas e' un grafico del kit (chartkit/kitSource.js): si ingrandisce e si
-// sposta come gli altri, mentre l'animazione va avanti.
+// Il canvas e' un grafico del kit (chartkit/SourceCanvas.jsx): si ingrandisce e
+// si sposta come gli altri mentre l'animazione va avanti, dice al kit le sue
+// parti (la retta, il terzo punto, il risultato) e ha la sua guida. Una
+// curva, un punto, una chiave o un algoritmo nuovi fanno un'animazione nuova.
+// Il mouse non muove niente dell'animazione: trascinando si sposta la vista o
+// si disegna il riquadro da ingrandire, come sugli altri grafici.
+const FREE_ZOOM = Object.freeze({});
+const ANIMATION_ATTRS = Object.freeze({ role: 'img' });
+
 const Animation = ({ curve, G, k, Q, text, palette }) => {
-  const canvasRef = useRef(null);
   const animRef = useRef(null);
-  const chartRef = useRef(null);
-  const speedRef = useRef(1);
-  const paletteRef = useRef(palette);
   const [method, setMethod] = useState('double-and-add');
   const [speed, setSpeed] = useState(1);
   const [status, setStatus] = useState(null);
-  const { attach, tools } = useChartTools();
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    let chart = null;
-    const anim = hw.createAnimation(canvas, {
-      curve, G, k, method, speed: speedRef.current, palette: paletteRef.current, onUpdate: setStatus, requestDraw: () => chart && chart.redraw(),
-    });
-    animRef.current = anim;
-    chart = createSourceChart(canvas, anim, { palette: paletteRef.current, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan()] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      anim.destroy();
-      animRef.current = null;
-      chartRef.current = null;
-    };
-  }, [curve, G, k, method, attach]);
-
-  useEffect(() => {
-    speedRef.current = speed;
-    if (animRef.current) animRef.current.setSpeed(speed);
-  }, [speed]);
-
-  useEffect(() => {
-    paletteRef.current = palette;
-    if (animRef.current) animRef.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
 
   const g = text.guru;
+  const create = (canvas, redraw) => hw.createAnimation(canvas, { curve, G, k, method, speed, palette, onUpdate: setStatus, requestDraw: redraw, describe: g.pointTip });
   const bits = k.toString(2);
   const currentBit = method === 'double-and-add' && status && status.op ? status.op.bitIndex : null;
   let caption = '';
@@ -133,27 +100,28 @@ const Animation = ({ curve, G, k, Q, text, palette }) => {
       <div className="hw1-controls">
         <label>
           {g.methodLabel}
-          <select value={method} onChange={(e) => setMethod(e.target.value === 'repeated' ? 'repeated' : 'double-and-add')}>
+          <select data-control="method" value={method} onChange={(e) => setMethod(e.target.value === 'repeated' ? 'repeated' : 'double-and-add')}>
             <option value="double-and-add">{g.methodDouble}</option>
             <option value="repeated">{g.methodRepeated}</option>
           </select>
         </label>
         <label>
           {g.speedLabel}
-          <select value={speed} onChange={(e) => setSpeed(SPEEDS.includes(Number(e.target.value)) ? Number(e.target.value) : 1)}>
+          <select data-control="speed" value={speed} onChange={(e) => setSpeed(SPEEDS.includes(Number(e.target.value)) ? Number(e.target.value) : 1)}>
             {SPEEDS.map((s) => <option key={s} value={s}>{s}×</option>)}
           </select>
         </label>
         <span className="hw1-buttons">
           <button
             type="button"
+            data-control="animPlay"
             className="button"
             onClick={() => (status && status.playing ? animRef.current.pause() : animRef.current.play())}
           >
             {status && status.playing ? g.pause : g.play}
           </button>
-          <button type="button" className="button alt" onClick={() => animRef.current.step()}>{g.step}</button>
-          <button type="button" className="button alt" onClick={() => animRef.current.reset()}>{g.reset}</button>
+          <button type="button" data-control="animStep" className="button alt" onClick={() => animRef.current.step()}>{g.step}</button>
+          <button type="button" data-control="animReset" className="button alt" onClick={() => animRef.current.reset()}>{g.reset}</button>
         </span>
       </div>
       {method === 'double-and-add' && (
@@ -163,11 +131,20 @@ const Animation = ({ curve, G, k, Q, text, palette }) => {
           ))}
         </p>
       )}
-      <div className="kit-stage kit-source hw1-anim-stage">
-        <div className="kit-plot">
-          <canvas ref={canvasRef} className="hw1-canvas hw1-anim" role="img" aria-label={text.sections.guru} />
-        </div>
-        {tools}
+      <div className="hw1-anim-stage">
+        <SourceCanvas
+          key={`${curve.p}|${G.x},${G.y}|${k}|${method}`}
+          name="guru/animation"
+          lib={hw}
+          create={create}
+          sourceRef={animRef}
+          follow={{ setSpeed: speed, setDescribe: g.pointTip }}
+          palette={palette}
+          label={text.sections.guru}
+          className="hw1-canvas hw1-anim"
+          zoom={FREE_ZOOM}
+          attrs={ANIMATION_ATTRS}
+        />
       </div>
       <p className="hw1-caption" aria-live="polite">{caption}</p>
     </>
@@ -191,9 +168,16 @@ const TestResult = ({ block }) => (
   </div>
 );
 
-// Le sei analisi della consegna (a-f) su una curva e un punto base
+// Le sei analisi della consegna (a-f) su una curva e un punto base. Ogni
+// grafico ha il nome della sua guida, 'task/...' o 'ext/...'. Mentre si
+// calcola una curva o un punto base nuovi i grafici restano quelli di prima,
+// con l'avviso del calcolo, e quando i numeri arrivano scorrono verso di loro.
 const Analyses = ({ prefix, result, text, palette }) => {
-  const s = result.stats || null;
+  const [last, setLast] = useState(null);
+  if (result.stats && result.stats !== last) setLast(result.stats);
+  const s = result.error ? null : result.stats || last;
+  const busy = !result.stats && !result.error && !!last;
+  const where = prefix.replace('hw1-stats-', '');
   const T = text.stats;
   const F = text.fmt;
   const charts = useMemo(
@@ -225,19 +209,20 @@ const Analyses = ({ prefix, result, text, palette }) => {
   const hasUndefined = ['pearsonKX', 'pearsonKY', 'spearmanKX', 'spearmanKY'].some((key) => s.correlation[key] === null);
   return (
     <>
+      {busy && <Pending text={text} />}
       {titles[0]}
       <p>{T.distribution.intro}</p>
       <div className="hw1-charts">
-        <Figure title={T.distribution.chartX} draw={hw.drawBarChart} data={charts.histX} palette={palette} tip={tips.histX} legend={legends.hist} />
-        <Figure title={T.distribution.chartY} draw={hw.drawBarChart} data={charts.histY} palette={palette} tip={tips.histY} legend={legends.hist} />
+        <Figure name={`${where}/histX`} title={T.distribution.chartX} draw={hw.drawBarChart} data={charts.histX} palette={palette} tip={tips.histX} legend={legends.hist} />
+        <Figure name={`${where}/histY`} title={T.distribution.chartY} draw={hw.drawBarChart} data={charts.histY} palette={palette} tip={tips.histY} legend={legends.hist} />
       </div>
       <Paras list={T.distribution.explain(s)} />
 
       {titles[1]}
       <p>{T.frequency.intro}</p>
       <div className="hw1-charts">
-        <Figure title={T.frequency.chartX} draw={hw.drawBarChart} data={charts.freqX} palette={palette} tip={tips.freqX} link={link} legend={legends.freq} hidden={freqXHidden} onToggle={toggleFreqX} />
-        <Figure title={T.frequency.chartY} draw={hw.drawBarChart} data={charts.freqY} palette={palette} tip={tips.freqY} link={link} legend={legends.freq} hidden={freqYHidden} onToggle={toggleFreqY} />
+        <Figure name={`${where}/freqX`} title={T.frequency.chartX} draw={hw.drawBarChart} data={charts.freqX} palette={palette} tip={tips.freqX} link={link} legend={legends.freq} hidden={freqXHidden} onToggle={toggleFreqX} />
+        <Figure name={`${where}/freqY`} title={T.frequency.chartY} draw={hw.drawBarChart} data={charts.freqY} palette={palette} tip={tips.freqY} link={link} legend={legends.freq} hidden={freqYHidden} onToggle={toggleFreqY} />
       </div>
       {s.p <= view.FREQUENCY_TABLE_MAX_P ? (
         <>
@@ -271,8 +256,8 @@ const Analyses = ({ prefix, result, text, palette }) => {
       {titles[2]}
       <p>{T.bits.intro}</p>
       <div className="hw1-charts">
-        <Figure title={T.bits.chartX} draw={hw.drawBarChart} data={charts.bitsX} palette={palette} tip={tips.bitsX} legend={legends.bits} />
-        <Figure title={T.bits.chartY} draw={hw.drawBarChart} data={charts.bitsY} palette={palette} tip={tips.bitsY} legend={legends.bits} />
+        <Figure name={`${where}/bitsX`} title={T.bits.chartX} draw={hw.drawBarChart} data={charts.bitsX} palette={palette} tip={tips.bitsX} legend={legends.bits} />
+        <Figure name={`${where}/bitsY`} title={T.bits.chartY} draw={hw.drawBarChart} data={charts.bitsY} palette={palette} tip={tips.bitsY} legend={legends.bits} />
       </div>
       <Paras list={T.bits.explain(s)} />
 
@@ -308,15 +293,15 @@ const Analyses = ({ prefix, result, text, palette }) => {
         </tbody>
       </table>
       {hasUndefined && <p className="hw1-note">{C.undefinedWhy}</p>}
-      <Figure wide title={C.heatmapTitle(charts.correlation.range)} draw={hw.drawHeatmap} data={charts.correlation} palette={palette} tip={tips.correlation} />
+      <Figure name={`${where}/correlation`} wide title={C.heatmapTitle(charts.correlation.range)} draw={hw.drawHeatmap} data={charts.correlation} palette={palette} tip={tips.correlation} />
       <Paras list={C.explain(s)} />
 
       {titles[5]}
       <p>{A.intro}</p>
       {s.avalanche.measurements > 0 && (
         <>
-          <Figure title={A.chartTitle} draw={hw.drawBarChart} data={charts.distances} palette={palette} tip={tips.distances} legend={legends.distances} />
-          <Figure wide title={A.heatmapTitle()} draw={hw.drawHeatmap} data={charts.sac} palette={palette} tip={tips.sac} />
+          <Figure name={`${where}/distances`} title={A.chartTitle} draw={hw.drawBarChart} data={charts.distances} palette={palette} tip={tips.distances} legend={legends.distances} />
+          <Figure name={`${where}/sac`} wide title={A.heatmapTitle()} draw={hw.drawHeatmap} data={charts.sac} palette={palette} tip={tips.sac} />
           <div className="hw1-uniformity">
             {view.avalancheBlocks(s, A, T.uniformity).map((block) => (
               <section key={block.label} className="hw1-coord">
@@ -332,12 +317,12 @@ const Analyses = ({ prefix, result, text, palette }) => {
 };
 
 // Il selettore del punto base di una sezione statistica
-const BaseSelect = ({ label, value, options, onChange, text, taskPoint = null }) => {
+const BaseSelect = ({ control, label, value, options, onChange, text, taskPoint = null }) => {
   const T = text.stats;
   return (
     <label>
       {label}
-      <select value={value} onChange={(e) => onChange(options.some((o) => o.value === e.target.value) ? e.target.value : value)}>
+      <select data-control={control} value={value} onChange={(e) => onChange(options.some((o) => o.value === e.target.value) ? e.target.value : value)}>
         {options.map((o) => {
           if (o.value === 'pooled') return <option key={o.value} value={o.value}>{T.pooled}</option>;
           let tag = '';
@@ -467,7 +452,7 @@ const Homework1 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-1" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-1" sidebar={sidebar} toc={toc} guides={GUIDES}>
       {/* 0. La consegna */}
       <section className="hw1-section">
         <Title id="hw1-assignment" level={0}>{S.assignment}</Title>
@@ -502,13 +487,13 @@ const Homework1 = () => {
         <div className="hw1-controls">
           <label>
             {text.setup.fieldLabel}
-            <select value={p} onChange={(e) => changeP(e.target.value)}>
+            <select data-control="field" value={p} onChange={(e) => changeP(e.target.value)}>
               {view.VIZ_PRIMES.map((q) => <option key={q} value={q}>p = {q}</option>)}
             </select>
           </label>
           <label>
             {text.setup.baseLabel}
-            <select value={gKey} onChange={(e) => setGKey(pointOptions.some((o) => o.value === e.target.value) ? e.target.value : gKey)}>
+            <select data-control="base" value={gKey} onChange={(e) => setGKey(pointOptions.some((o) => o.value === e.target.value) ? e.target.value : gKey)}>
               {pointOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {`${fmt(o.point)}, ${text.setup.orderWord} ${o.order}${p === TASK.p && hw.samePoint(o.point, TASK.G) ? ` (${text.setup.taskTag})` : ''}`}
@@ -520,6 +505,9 @@ const Homework1 = () => {
             {text.setup.keyLabel}
             <input
               type="text"
+              data-control="key"
+              data-min={1}
+              data-max={view.K_MAX}
               inputMode="numeric"
               autoComplete="off"
               spellCheck={false}
@@ -634,6 +622,7 @@ const Homework1 = () => {
         <p>{text.stats.taskIntro(TASK, taskOrder)}</p>
         <div className="hw1-controls">
           <BaseSelect
+            control="taskBase"
             label={text.stats.baseLabel}
             value={taskBase}
             options={taskOptions}
@@ -656,11 +645,11 @@ const Homework1 = () => {
         <div className="hw1-controls">
           <label>
             {text.stats.fieldLabel}
-            <select value={extP} onChange={(e) => changeExtP(e.target.value)}>
+            <select data-control="extP" value={extP} onChange={(e) => changeExtP(e.target.value)}>
               {hw.EXTENSION_PRIMES.map((q) => <option key={q} value={q}>p = {q}</option>)}
             </select>
           </label>
-          <BaseSelect label={text.stats.baseLabel} value={extBase} options={extOptions} onChange={setExtBase} text={text} />
+          <BaseSelect control="extBase" label={text.stats.baseLabel} value={extBase} options={extOptions} onChange={setExtBase} text={text} />
         </div>
         {extListed < extPointCount && <p className="hw1-note">{text.stats.pointsShown(extListed, extPointCount)}</p>}
         {discussionE && (

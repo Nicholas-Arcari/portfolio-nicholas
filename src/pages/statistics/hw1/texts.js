@@ -251,6 +251,8 @@ const it = {
       return `${head}${tail}.`;
     },
     done: (k, Q) => `Fatto: Q = ${k}G = ${fmtPoint(Q)}.`,
+    // l'etichetta sopra un punto della curva sotto il puntatore: il multiplo di G che e', se l'animazione ci e' gia' passata
+    pointTip: (P, multiple) => (multiple ? `${fmtPoint(P)} = ${multiple}` : `${fmtPoint(P)}, un punto della curva`),
   },
   stats: {
     intro: (task, facts) => [
@@ -810,6 +812,8 @@ const en = {
       return `${head}${tail}.`;
     },
     done: (k, Q) => `Done: Q = ${k}G = ${fmtPoint(Q)}.`,
+    // the label over a point of the curve under the pointer: the multiple of G it is, once the animation has been there
+    pointTip: (P, multiple) => (multiple ? `${fmtPoint(P)} = ${multiple}` : `${fmtPoint(P)}, a point of the curve`),
   },
   stats: {
     intro: (task, facts) => [

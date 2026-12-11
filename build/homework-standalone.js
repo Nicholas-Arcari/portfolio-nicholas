@@ -64,6 +64,7 @@ export const HOMEWORKS = [
     global: 'Homework1',
     inner: ['../shared/canvas.js', '../shared/barCharts.js', 'task.js'],
     ui: CHARTKIT,
+    guides: true,
     contents: 'Computations: toy curve, point addition, scalar multiplication, statistics,\n * animation and command line (node homework1.js [k] [p]).',
     description: 'Homework #1 - Exercise 1 - Statistics: from a private key to a public key with elliptic-curve scalar multiplication, as in Ethereum.',
   },

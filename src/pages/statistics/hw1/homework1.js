@@ -1400,6 +1400,7 @@ export const DEFAULT_PALETTE = {
   heatZero: '#f2f2f2',
   heatPositive: '#d52349',
   heatNull: '#d9d9d9',
+  highlight: '#d52349',
 };
 
 const PHASES = [
@@ -1450,6 +1451,16 @@ const phasesOf = (op) => {
   if (op.vertical) return [PHASES[0], PHASES[1], ['result', 900]];
   return PHASES;
 };
+
+/** Whether the phase `name` of an operation is already on screen when the phase `phase` is. */
+const phaseReached = (op, phase, name) => {
+  const phases = phasesOf(op);
+  const i = phases.findIndex(([n]) => n === name);
+  return i !== -1 && phases.findIndex(([n]) => n === phase) >= i;
+};
+
+/** The parts of the drawing of the animation, which a chart of the kit can light or leave out one by one. */
+export const SCENE_PARTS = Object.freeze(['curve', 'reached', 'operands', 'line', 'third', 'result']);
 
 /**
  * The line through P and Q, seen modulo p, is a set of parallel segments
@@ -1512,14 +1523,27 @@ function sceneLayout(p, width, view = null) {
   };
 }
 
-/** Where the square of the animation lies on a canvas of this width, and the cells it shows: its frame for the interactive charts (chartkit). */
+/**
+ * Where the square of the animation lies on a canvas of this width, and the
+ * cells it shows: its frame for the interactive charts (chartkit). The rings
+ * and the names of the points may go past the square: `area`, where the
+ * parts of the drawing lie, is the whole canvas.
+ */
 export function sceneFrame(p, width, view = null) {
   const L = sceneLayout(p, width, view);
-  return { plot: { x: L.margin.left, y: L.margin.top, w: L.size, h: L.size }, x: { min: L.x0, max: L.x1, log: false }, y: { min: L.y0, max: L.y1, log: false }, zoom: 'xy' };
+  return {
+    plot: { x: L.margin.left, y: L.margin.top, w: L.size, h: L.size },
+    area: { x: 0, y: 0, w: width, h: Math.round(width) },
+    x: { min: L.x0, max: L.x1, log: false },
+    y: { min: L.y0, max: L.y1, log: false },
+    zoom: 'xy',
+  };
 }
 
-function drawScene(canvas, state, palette, view = null, knownWidth = 0) {
+// `off`: the parts of SCENE_PARTS to leave out (a chart of the kit draws the lit ones apart from the others)
+function drawScene(canvas, state, palette, view = null, knownWidth = 0, off = []) {
   const { curve, points, subgroupLabels, op, phase, t, reached } = state;
+  const on = (part) => !off.includes(part);
   const { p } = curve;
   const { ctx, width, height } = setupCanvas(canvas, 1, knownWidth);
   const L = sceneLayout(p, width, view);
@@ -1592,19 +1616,19 @@ function drawScene(canvas, state, palette, view = null, knownWidth = 0) {
 
   // the curve, and the multiples of G reached so far
   ctx.fillStyle = palette.muted;
-  for (const P of points) {
+  for (const P of on('curve') ? points : []) {
     ctx.beginPath();
     ctx.arc(X(P.x), Y(P.y), dot * 0.75, 0, 2 * Math.PI);
     ctx.fill();
   }
   ctx.fillStyle = palette.subgroup;
-  for (const R of reached) {
+  for (const R of on('reached') ? reached : []) {
     if (R.point === null) continue;
     ctx.beginPath();
     ctx.arc(X(R.point.x), Y(R.point.y), dot, 0, 2 * Math.PI);
     ctx.fill();
   }
-  if (small) {
+  if (small && on('reached')) {
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
     for (const [key, label] of subgroupLabels) {
@@ -1628,7 +1652,7 @@ function drawScene(canvas, state, palette, view = null, knownWidth = 0) {
   if (!op) {
     // animation over: the public key Q = kG stays highlighted
     const last = reached[reached.length - 1];
-    if (last && last.point) {
+    if (last && last.point && on('result')) {
       ring(last.point, palette.result, dot + 3, true);
       ctx.fillStyle = palette.text;
       ctx.font = 'bold 12px sans-serif';
@@ -1639,20 +1663,16 @@ function drawScene(canvas, state, palette, view = null, knownWidth = 0) {
     return;
   }
 
-  const phaseIndex = phasesOf(op).findIndex(([name]) => name === phase);
-  const reachedPhase = (name) => {
-    const i = phasesOf(op).findIndex(([n]) => n === name);
-    return i !== -1 && phaseIndex >= i;
-  };
+  const reachedPhase = (name) => phaseReached(op, phase, name);
 
   // operands
-  if (op.kind !== 'identity') {
+  if (op.kind !== 'identity' && on('operands')) {
     if (op.P) ring(op.P, palette.operandP, dot + 5, false);
     if (op.Q && !samePoint(op.P, op.Q)) ring(op.Q, palette.operandQ, dot + 5, false);
   }
 
   // the line (chord or tangent), drawn progressively
-  if (op.kind !== 'identity' && reachedPhase('line')) {
+  if (op.kind !== 'identity' && reachedPhase('line') && on('line')) {
     const segments = wrappedSegments(op, p);
     const lengths = segments.map(([x0, y0, x1, y1]) => Math.hypot(x1 - x0, y1 - y0));
     const total = lengths.reduce((s, l) => s + l, 0);
@@ -1673,8 +1693,8 @@ function drawScene(canvas, state, palette, view = null, knownWidth = 0) {
   }
 
   // the third intersection -R, and its reflection R
-  if (op.third && reachedPhase('third')) ring(op.third, palette.third, dot + 4, false);
-  if (op.third && reachedPhase('reflect')) {
+  if (op.third && reachedPhase('third') && on('third')) ring(op.third, palette.third, dot + 4, false);
+  if (op.third && reachedPhase('reflect') && on('third')) {
     const f = phase === 'reflect' ? t : 1;
     const y = op.third.y + (op.result.y - op.third.y) * f;
     ctx.setLineDash([5, 4]);
@@ -1686,7 +1706,7 @@ function drawScene(canvas, state, palette, view = null, knownWidth = 0) {
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  if (reachedPhase('result') && op.result) {
+  if (reachedPhase('result') && op.result && on('result')) {
     ring(op.result, palette.result, dot + 2, true);
     ctx.fillStyle = palette.text;
     ctx.font = 'bold 12px sans-serif';
@@ -1710,6 +1730,8 @@ function drawScene(canvas, state, palette, view = null, knownWidth = 0) {
 export function createAnimation(canvas, options) {
   const { curve, G, k, method = 'double-and-add', onUpdate = () => {} } = options;
   let speed = options.speed || 1;
+  // the words of the label over a point of the curve under the pointer: describe(point, name of its multiple of G or null)
+  let describe = options.describe || null;
   let palette = { ...DEFAULT_PALETTE, ...(options.palette || {}) };
   const ops = animationOps(k, G, curve, method);
   const points = curvePoints(curve);
@@ -1731,6 +1753,42 @@ export function createAnimation(canvas, options) {
   const scene = () => {
     const { op, phase } = current();
     return { curve, points, subgroupLabels, op, phase, t, reached };
+  };
+
+  // what the scene shows now, for the kit (chartkit/kitFamilies.js, plane): the points in the units of
+  // sceneFrame and only the parts on screen, so that a guide lights what is there; with the state of the
+  // animation, for the words of the guide
+  const centres = (list) => ({ xs: list.map((P) => P.x + 0.5), ys: list.map((P) => P.y + 0.5) });
+  const sums = ops.filter((o) => o.kind !== 'identity').length;
+  let told = null;
+  const sceneData = () => {
+    const key = `${opIndex}|${phaseIndex}|${reached.length}|${playing}`;
+    if (told && told.key === key) return told;
+    const { op, phase } = current();
+    const sum = !!op && op.kind !== 'identity';
+    const shows = (name) => !!op && phaseReached(op, phase, name);
+    const landed = reached.flatMap((R) => (R.point ? [R.point] : []));
+    const last = reached.length ? reached[reached.length - 1] : null;
+    const result = op ? shows('result') && !!op.result : !!(last && last.point);
+    told = {
+      key,
+      p: curve.p,
+      k,
+      method,
+      step: opIndex,
+      steps: ops.length,
+      sums,
+      added: ops.slice(0, opIndex).filter((o) => o.kind !== 'identity').length,
+      phase,
+      playing,
+      done: opIndex >= ops.length,
+      op: op && { op: op.op, kind: op.kind, multiple: op.multiple, P: op.P, Q: op.Q, third: op.third, result: op.result, vertical: !!op.vertical },
+      last: last && { multiple: last.multiple, point: last.point },
+      points: [{ part: 'curve', ...centres(points) }, landed.length && { part: 'reached', ...centres(landed) }].filter(Boolean),
+      segments: sum && shows('line') ? [{ part: 'line', list: [] }] : [],
+      markers: [sum && { part: 'operands' }, sum && op.third && shows('third') && { part: 'third' }, result && { part: 'result' }].filter(Boolean),
+    };
+    return told;
   };
   // the drawing: by the chart of the kit that hosts the canvas (requestDraw: zoom and panning), or here, the whole square
   const requestDraw = options.requestDraw || (() => drawScene(canvas, scene(), palette));
@@ -1792,9 +1850,12 @@ export function createAnimation(canvas, options) {
       render();
     },
     step() {
-      // a step shows the next phase already complete: a line at 0% is invisible
+      // a step shows the next phase already complete: a line at 0% is invisible; after the end it starts again
       controller.pause();
-      if (opIndex >= ops.length) return;
+      if (opIndex >= ops.length) {
+        controller.reset();
+        return;
+      }
       nextPhase();
       t = 1;
       render();
@@ -1816,13 +1877,31 @@ export function createAnimation(canvas, options) {
       palette = { ...DEFAULT_PALETTE, ...next };
       render();
     },
+    setDescribe(next) {
+      describe = next;
+    },
     redraw: render,
-    // a source of the kit (chartkit/kitSource.js): the state as it is now, in a view
-    draw(target, view, width, pal) {
-      drawScene(target, scene(), pal ? { ...DEFAULT_PALETTE, ...pal } : palette, view, width);
+    // a source of the kit (chartkit/kitSource.js): the state as it is now, in a view, with its parts
+    kind: 'plane',
+    data: () => sceneData(),
+    draw(target, view, width, pal, off = []) {
+      drawScene(target, scene(), pal ? { ...DEFAULT_PALETTE, ...pal } : palette, view, width, off);
     },
     frame: (view, width) => sceneFrame(curve.p, width, view),
     height: (width) => Math.round(width),
+    locate(x, y, view, width) {
+      if (!describe) return null;
+      const L = sceneLayout(curve.p, width, view);
+      const reach = Math.max(7, Math.min(L.cellX, L.cellY) * 0.5);
+      let best = null;
+      for (const P of points) {
+        const d = Math.hypot(L.X(P.x) - x, L.Y(P.y) - y);
+        if (d <= reach && (!best || d < best.d)) best = { P, d };
+      }
+      if (!best) return null;
+      const [X, Y] = [L.X(best.P.x), L.Y(best.P.y)];
+      return { rect: { x: X - 7, y: Y - 7, width: 14, height: 14 }, text: describe(best.P, subgroupLabels.get(`${best.P.x},${best.P.y}`) || null) };
+    },
     destroy() {
       playing = false;
       cancelAnimationFrame(frame);
