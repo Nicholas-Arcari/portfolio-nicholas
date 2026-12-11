@@ -8,7 +8,7 @@
 //   animation  { frames, at(t) -> data, ms }: il grafico passo per passo, con il lettore
 //   handles    { items: [{ id, axis, value, ... }], onChange(id, value) }: le linee da trascinare
 //   pending    una simulazione e' in corso: il grafico mostra ancora i dati di prima
-//   off        le parti nascoste da una legenda fuori dal grafico (una legenda per un gruppo di grafici)
+//   off, lit   le parti nascoste e quelle accese da una legenda fuori dal grafico (una per un gruppo di grafici: useSharedLegend)
 //   name       'sezione/grafico': con questo nome il grafico trova la sua guida fra quelle dell'homework (guideContext.js)
 // I parametri non stanno qui ma nel modello della sezione (useModel), che li
 // condivide con le tabelle.
@@ -50,7 +50,7 @@ const ChartPlayer = ({ id, state, player, labels }) => (
   </div>
 );
 
-export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wide = false, legend = null, note = null, link = null, hidden: shared = null, onToggle = null, lib, schedule = null, animation = null, handles = null, pending = false, off: offGiven = null, name = null }) => {
+export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wide = false, legend = null, note = null, link = null, hidden: shared = null, onToggle = null, lib, schedule = null, animation = null, handles = null, pending = false, off: offGiven = null, lit = null, name = null }) => {
   const { language } = useLanguage();
   const guide = useGuide(name);
   const labels = kitLabels(language);
@@ -153,6 +153,9 @@ export const ChartFigure = ({ title, draw, data: given, palette, tip = null, wid
   useEffect(() => {
     if (chartRef.current) chartRef.current.setHidden(off ? off.split(' ') : []);
   }, [off]);
+  useEffect(() => {
+    if (chartRef.current) chartRef.current.setLight(lit);
+  }, [lit]);
   useEffect(() => {
     if (chartRef.current) chartRef.current.setDescribe(tip);
   }, [tip]);

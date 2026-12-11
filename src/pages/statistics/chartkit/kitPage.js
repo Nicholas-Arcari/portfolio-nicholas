@@ -79,6 +79,7 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  *   source(name, { make, label, kind, items, attrs, zoom })   a canvas that draws itself, with its legend under it:
  *     make(canvas, { palette, hidden, requestDraw }) gives the source (kitSource.js). Returns { source, chart, stage, legend };
  *     the stage, when its region goes away, releases the source too
+ *   shared(name, items, figures, onHide)   one legend for a group of charts: what it hides and lights, it does in all of them
  */
 export function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const kept = new Map();
@@ -103,6 +104,21 @@ export function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
         if (made.destroy) made.destroy();
       };
       return { source: made, chart, stage: box.stage, legend: items && legend(items, (parts) => made.setHidden(parts), hidden, palette(), (parts) => chart.setLight(parts)) };
+    },
+    shared(name, items, figures, onHide = null) {
+      const hidden = keep(name);
+      const hide = (parts) => figures.forEach((chart) => chart.kit.setHidden(parts));
+      hide(partsOf(items, hidden));
+      return legend(
+        items,
+        (parts) => {
+          hide(parts);
+          if (onHide) onHide(parts);
+        },
+        hidden,
+        palette(),
+        (parts) => figures.forEach((chart) => chart.kit.chart.setLight(parts)),
+      );
     },
   };
 }

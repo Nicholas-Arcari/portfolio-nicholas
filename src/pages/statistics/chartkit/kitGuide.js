@@ -22,14 +22,22 @@ const LOOK_MS = 150;
 /** How close, in pixels, the pointer must come to the place to find. */
 const NEAR = 10;
 
-// the place a `find` step asks for: from its function, or from the family of the chart
-const placeOf = (step, stage) => (typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
+// the places that a `find` step accepts, from its function or from the family of the chart: any of them will do, and the first is the one to show
+const placesOf = (step, stage) => listOf(typeof step.goal === 'function' ? step.goal(stage.context()) : stage.chart.family.place(stage.chart.getData(), step.goal, step.part || undefined));
 
-// whether the thing under the pointer is the one to find
+const centre = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
+
+// whether the thing under the pointer is the one to find, or so close to it that a hand cannot tell them apart
 function reached(hit, place, chart) {
-  if (!place) return false;
-  // many bars in one column of pixels: the pointer is on all of them
-  if (place.index !== undefined) return hit.index === undefined ? place.index >= hit.from && place.index < hit.to : hit.index === place.index;
+  if (place.index !== undefined) {
+    // many bars in one column of pixels: the pointer is on all of them
+    if (hit.index === undefined ? place.index >= hit.from && place.index < hit.to : hit.index === place.index) return true;
+    // bars thinner than a fingertip: one right next to it will do
+    const there = chart.read(place);
+    if (!there || !hit.rect) return false;
+    const [a, b] = [centre(hit.rect), centre(there.hit.rect)];
+    return Math.abs(a[0] - b[0]) < NEAR && Math.abs(a[1] - b[1]) < NEAR;
+  }
   const f = chart.getFrame();
   if (!f || !hit.rect) return false;
   const at = pixelAt(f, place.x, place.y);
@@ -54,10 +62,13 @@ export const KINDS = {
     task: true,
     enter(step, m, stage) {
       return stage.chart.on('hit', (said) => {
-        const place = placeOf(step, stage);
-        if (m.done || !said || !reached(said.hit, place, stage.chart)) return;
+        if (m.done || !said) return;
+        const places = placesOf(step, stage);
+        const at = places.findIndex((place) => reached(said.hit, place, stage.chart));
+        if (at < 0) return;
+        m.at = at;
         // the words of the place itself: the pointer may be on the point next to it
-        m.said = (stage.chart.read(place) || said).text;
+        m.said = (stage.chart.read(places[at]) || said).text;
         stage.done();
       });
     },
@@ -67,13 +78,14 @@ export const KINDS = {
       actions: m.done ? [] : [{ id: 'show', label: labels.show }],
     }),
     act(id, value, step, m, stage) {
-      const place = placeOf(step, stage);
+      const place = placesOf(step, stage)[0];
       const said = place && stage.chart.read(place);
+      m.at = 0;
       m.said = said && said.text;
       stage.done();
     },
     marks(step, m, stage) {
-      const place = m.done && placeOf(step, stage);
+      const place = m.done && placesOf(step, stage)[m.at];
       if (!place) return [];
       if (place.index === undefined) return [{ type: 'point', x: place.x, y: place.y }];
       const said = stage.chart.read(place);
@@ -191,6 +203,7 @@ export const KINDS = {
  */
 export function attachGuide(host, { chart, marks, pencil, handles = null, player = null }) {
   let now = null; // the guide
+  let steps = []; // its steps, chosen when it opens: some are there only if the chart is in a certain way
   let lang = 'en';
   let open = false;
   let finished = false;
@@ -205,7 +218,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
   const params = (key) => paramsNear(host, key);
   const context = () => ({ data: chart.getData(), params: params(), F: numbersIn(lang), lang });
   const say = (text) => inWords(text, context());
-  const step = () => now.steps[index];
+  const step = () => steps[index];
   const kind = () => KINDS[step().kind];
 
   const stage = {
@@ -273,8 +286,8 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
       open: true,
       labels,
       index,
-      count: now.steps.length,
-      last: index === now.steps.length - 1,
+      count: steps.length,
+      last: index === steps.length - 1,
       so: s.so,
       answers: [],
       actions: [],
@@ -315,6 +328,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
   const start = () => {
     open = true;
     memory = [];
+    steps = now.steps.filter((s) => !s.when || s.when(context()));
     enter(0);
   };
   const stop = () => {
@@ -338,7 +352,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
       leave();
       enter(Math.max(0, index - 1));
     } else if (action === 'next') {
-      if (index < now.steps.length - 1) {
+      if (index < steps.length - 1) {
         leave();
         enter(index + 1);
       } else {

@@ -153,6 +153,7 @@ export const HOMEWORK = [
     charts: 18,
     zoomable: 17,
     checks: 77,
+    guides: true,
     steps: [
       { type: 'slider', title: '2.2, la pendenza', section: 'hw8-try-line', chart: 0 },
       { type: 'slider', title: '2.3, rho', section: 'hw8-try-rho', chart: 0 },
@@ -160,6 +161,7 @@ export const HOMEWORK = [
       { type: 'box', title: '3.2, le 256 ipotesi', section: 'hw8-try-cpa', chart: 0 },
       { type: 'wheel', title: '2.7, Galton', section: 'hw8-mean', chart: 0 },
       { type: 'choice', title: '3.1, Spearman', section: 'hw8-nslkdd', button: '^Spearman$' },
+      { type: 'sketch', title: '3.2, la migliore delle chiavi sbagliate', section: 'hw8-try-cpa', chart: 1 },
     ],
     sources: [{ kind: 'drag', title: 'i punti da trascinare', section: 'hw8-try-points', site: 'canvas.hw7-editor', zip: 'canvas.editor', zoomAt: [0.5, 0.5], rows: POINT_ROWS }],
   },

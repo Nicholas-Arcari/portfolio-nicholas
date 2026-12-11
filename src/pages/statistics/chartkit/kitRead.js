@@ -33,6 +33,16 @@ export const meanOf = (c) => {
   const total = c.data.bars.reduce((s, b) => s + b.count, 0);
   return total ? c.data.bars.reduce((s, b) => s + b.count * middleOf(b), 0) / total : 0;
 };
+/** Between which values lies the given share of what a histogram holds, with as much left out on one side as on the other: [from, to], at the edges of its bars. */
+export function middleShare(c, share = 0.95) {
+  const { bars } = c.data;
+  const out = (bars.reduce((s, b) => s + b.count, 0) * (1 - share)) / 2;
+  const edge = (list) => {
+    let seen = 0;
+    return list.find((b) => (seen += b.count) > out) || list[list.length - 1];
+  };
+  return [edge(bars).from, edge([...bars].reverse()).to];
+}
 /** The height at x of a curve given by its points [x, y]. */
 export function heightAt(points, x) {
   const k = points.findIndex((p) => p[0] >= x);
@@ -52,20 +62,41 @@ export const layerOf = (c, part, kind = null) => {
   }
   return null;
 };
-/** How many arrivals, people or connections a cloud of points stands for. */
-export const sizeOf = (layer) => (layer.weights ? Array.from(layer.weights).reduce((s, w) => s + w, 0) : layer.xs.length);
 /** The height at x of a line or of a curve of a plane. */
 export const followed = (layer) => (layer.points ? (x) => heightAt(layer.points, x) : (x) => layer.a + layer.b * x);
-/** How much of the differences between the heights of some points a line or a curve accounts for: 0 nothing, 1 everything. */
+
+// ---- le nuvole di punti: un punto puo' valerne tanti uguali (weights)
+
+const weightOf = (cloud, i) => (cloud.weights ? cloud.weights[i] : 1);
+/** How many arrivals, people or connections a cloud of points stands for. */
+export const sizeOf = (cloud) => (cloud.weights ? Array.from(cloud.weights).reduce((s, w) => s + w, 0) : cloud.xs.length);
+/** A sum over a cloud, every point counted as many times as it stands for. */
+const total = (cloud, value) => Array.from(cloud.xs).reduce((s, x, i) => s + weightOf(cloud, i) * value(x, cloud.ys[i]), 0);
+/** The centre of a cloud: the mean of each of the two measures. */
+export const centreOf = (cloud) => ({ x: total(cloud, (x) => x) / sizeOf(cloud), y: total(cloud, (x, y) => y) / sizeOf(cloud) });
+/** How much the two measures of a cloud go together along a line: r, from -1 to 1; NaN when one of them never changes. */
+export function linkOf(cloud) {
+  const { x: mx, y: my } = centreOf(cloud);
+  const [xx, yy, xy] = [(x) => (x - mx) ** 2, (x, y) => (y - my) ** 2, (x, y) => (x - mx) * (y - my)].map((value) => total(cloud, value));
+  return xx > 0 && yy > 0 ? Math.max(-1, Math.min(1, xy / Math.sqrt(xx * yy))) : NaN;
+}
+/** How much of the differences between the heights of a cloud a line or a curve accounts for: 0 nothing, 1 everything. */
 export function explainedBy(cloud, layer) {
   const at = followed(layer);
-  const n = sizeOf(cloud);
-  const w = (i) => (cloud.weights ? cloud.weights[i] : 1);
-  const ys = Array.from(cloud.ys);
-  const mean = ys.reduce((s, y, i) => s + w(i) * y, 0) / n;
-  const left = ys.reduce((s, y, i) => s + w(i) * (y - at(cloud.xs[i])) ** 2, 0);
-  const all = ys.reduce((s, y, i) => s + w(i) * (y - mean) ** 2, 0);
-  return all > 0 ? Math.max(0, 1 - left / all) : 0;
+  const { y: mean } = centreOf(cloud);
+  const all = total(cloud, (x, y) => (y - mean) ** 2);
+  return all > 0 ? Math.max(0, 1 - total(cloud, (x, y) => (y - at(x)) ** 2) / all) : 0;
+}
+/** The size of a typical height of a cloud, above or below zero. */
+export const typicalHeight = (cloud) => Math.sqrt(total(cloud, (x, y) => y * y) / sizeOf(cloud));
+/** The place in the cloud of the point for which value(x, y, weight) is largest. */
+export const topOf = (cloud, value) => Array.from(cloud.xs, (x, i) => value(x, cloud.ys[i], weightOf(cloud, i))).reduce((best, v, i, list) => (v > list[best] ? i : best), 0);
+/** Where the point i of a cloud is. */
+export const pointOf = (cloud, i) => ({ x: cloud.xs[i], y: cloud.ys[i] });
+/** The same cloud without the point i. */
+export function without(cloud, i) {
+  const others = (list) => list && Array.from(list).filter((v, k) => k !== i);
+  return { xs: others(cloud.xs), ys: others(cloud.ys), weights: others(cloud.weights) };
 }
 /** The point of a cloud that lies furthest to the right and is still inside the chart. */
 export const lastInside = (c, part = 'points') => {

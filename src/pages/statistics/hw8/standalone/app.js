@@ -8,15 +8,19 @@
 // doppio clic su index.html.
 //
 // I calcoli lenti (le verifiche, le tabelle su tutti i dataset) partono dopo
-// il primo disegno; la simulazione della legge di r avanza un poco a ogni
-// fotogramma, cosi' l'istogramma cresce sotto gli occhi.
+// il primo disegno; la simulazione della legge di r avanza a fette di pochi
+// millisecondi (chartkit/kitRuns.js), cosi' l'istogramma cresce sotto gli
+// occhi.
 //
 // Ogni testo entra nella pagina con textContent, mai come HTML: nemmeno
 // quello che si scrive nei campi puo' diventare markup.
 import * as hw from '../homework8.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW8_TEXTS, originalAssignment } from '../texts.js';
-import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { chartMaker, choices, fill, refresh, select, slider } from '../../chartkit/kitPage.js';
+import { createRun } from '../../chartkit/kitRuns.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -84,75 +88,32 @@ let facts = null;
 let identity = null;
 let ranks = null;
 let checkRows = null;
-// i risultati delle prove che entrano nel riepilogo e nelle conclusioni
-let samplingRun = null;
+// i risultati delle prove che entrano nel riepilogo e nelle conclusioni: la simulazione della legge di r, l'attacco, le coppie di colonne
+const sampling = createRun();
 let attack = null;
 let topPairs = null;
-// la simulazione della legge di r: il fotogramma in attesa
-const sampling = { frame: 0 };
 
 // ---------------------------------------------------------------------------
 // DOM: un aiutante minimo, i grafici e il loro ridisegno
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => (Array.isArray(list) ? list : [list]).filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
 const subtitle = (label) => h('p', { class: 'table-title' }, h('strong', { text: label }));
 const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad' }, h('strong', { text: label }));
 const formulas = (content) => h('pre', { text: content });
-const caption = (...children) => h('div', { class: 'caption line', 'aria-live': 'polite' }, children);
+const caption = (label, live = 'polite') => h('div', { class: 'caption line', 'aria-live': live }, h('p', null, h('strong', { text: label })));
+/** A new text for a caption, in place: the live region stays the same and announces it. */
+const setCaption = (box, label) => {
+  box.querySelector('strong').textContent = label;
+};
 const strong = (t) => h('p', null, h('strong', { text: t }));
 const note = (t) => h('p', { class: 'note', text: t });
 const tryBox = (id, label, ...children) => h('div', { class: 'try' }, title(id, 2, label), children);
+const charts = (...figures) => h('div', { class: 'charts' }, figures);
 
-// what the reader hid in the legends of the charts that are built again (another dataset, a slider)
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework8.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom on every chart with continuous axes. `keep` is the set of
- * hidden items that outlives the chart.
- */
-function figure(label, draw, chartData, { wide = true, tip = null, items = null, note: noteText = null, link = null, table: tableId = null, keep: hiddenItems = null } = {}) {
-  return kit.createFigure({ label, draw, data: chartData, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note: noteText, link, table: tableId, keep: hiddenItems, wide });
-}
-
-/** Redraws a chart in place, with new data, label and tip, without replacing its canvas. */
-function refreshFigure(fig, label, chartData, tip) {
-  fig.kit.setData(chartData);
-  fig.kit.setTip(tip);
-  fig.kit.setLabel(label);
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  if (!region) return;
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+// i grafici dell'homework (chartkit/kitPage.js): ognuno ha un nome, 'sezione/grafico', con cui trova la sua guida (guides.js) e resta al suo posto quando la sua regione si ridisegna
+const { figure, source, shared } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 /** A table: column headers, then rows of cells, each { text | node, class?, head? }; `id` for a table tied to a chart. */
 function table(className, headers, rows, id = null) {
@@ -173,40 +134,6 @@ function table(className, headers, rows, id = null) {
         )),
       ),
     ),
-  );
-}
-
-/** A choice among a few values: the pressed button is the active one. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => select(key) }));
-  function select(key) {
-    options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-    onChange(key);
-  }
-  return h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-}
-
-/** A slider on indices from 0 to max; label(text) changes its label. */
-function slider(id, label, max, value, onChange) {
-  const labelEl = h('label', { for: id, text: label });
-  const input = h('input', { id, type: 'range', min: 0, max, step: 1, value, 'aria-valuetext': label, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, labelEl, input),
-    input,
-    label(textLabel) {
-      labelEl.textContent = textLabel;
-      input.setAttribute('aria-valuetext', textLabel);
-    },
-  };
-}
-
-/** A choice from a long list (the variables of NSL-KDD, the bytes of the key). */
-function select(id, label, options, value, onChange) {
-  return h(
-    'div',
-    null,
-    h('label', { for: id, text: label }),
-    h('select', { id, onchange: (e) => onChange(e.target.value) }, options.map(([key, name]) => h('option', { value: key, text: name, selected: String(key) === String(value) }))),
   );
 }
 
@@ -270,7 +197,7 @@ function datasetControls() {
     if ('source' in patch) fill(regions.controls, datasetControls());
     changeDataset();
   };
-  const out = [choices(D.sourceLabel, hw.SOURCES.map((s) => [s, N.sources[s]]), c.source, (source) => set({ source }))];
+  const out = [choices('source', D.sourceLabel, hw.SOURCES.map((s) => [s, N.sources[s]]), c.source, (source) => set({ source }))];
   if (c.source === 'simulated') {
     const rho = slider('hw8-sim-rho', D.rhoLabel(hw.RHOS[c.rho]), hw.RHOS.length - 1, c.rho, (v) => {
       rho.label(D.rhoLabel(hw.RHOS[v]));
@@ -285,11 +212,11 @@ function datasetControls() {
     const variables = (other) => hw.NSL_VARIABLES.filter((v) => v !== other).map((v) => [v, v]);
     out.push(
       h('div', { class: 'selects' }, select('hw8-nsl-x', D.xLabel, variables(c.y), c.x, (x) => set({ x, source: 'nslkdd' })), select('hw8-nsl-y', D.yLabel, variables(c.x), c.y, (y) => set({ y, source: 'nslkdd' }))),
-      choices(D.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((k) => [k, N.classes[k]])], c.cls, (cls) => set({ cls })),
-      choices(D.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), c.transform, (transform) => set({ transform })),
+      choices('class', D.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((k) => [k, N.classes[k]])], c.cls, (cls) => set({ cls })),
+      choices('transform', D.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), c.transform, (transform) => set({ transform })),
     );
   } else if (c.source === 'anscombe') {
-    out.push(choices(D.setLabel, [0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]]), c.set, (s) => set({ set: s })));
+    out.push(choices('set', D.setLabel, [0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]]), c.set, (s) => set({ set: s })));
   } else if (c.source === 'yours') out.push(note(D.yoursNote));
   return out;
 }
@@ -330,7 +257,7 @@ function datasetChart() {
   const { points, m, names } = data;
   if (m.r === null) return h('p', { text: D.constant(m.constantX ? names.x : names.y) });
   const chart = view.scatterData(points, m, names, { decimal: F.decimal });
-  return h('div', { class: 'charts' }, figure(D.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.scatter(text), keep: keep('dataset'), note: chart.data.points[0].weights ? D.weightsNote : null }));
+  return charts(figure('dataset/scatter', D.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.scatter(text), note: chart.data.points[0].weights ? D.weightsNote : null }));
 }
 
 // ---------------------------------------------------------------------------
@@ -342,7 +269,7 @@ function pointsSummary() {
   const m = hw.bivariate(state.yours.xs, state.yours.ys);
   const out = [];
   if (state.yours.xs.length > hw.EDITOR_MAX) out.push(note(T.errors.editor(state.yours.xs.length)));
-  out.push(caption(h('p', null, h('strong', { text: m.r === null ? T.errors.constant : T.summary(m) }))));
+  out.push(caption(m.r === null ? T.errors.constant : T.summary(m)));
   return out;
 }
 
@@ -356,37 +283,29 @@ function tryPointsBlock() {
   const T = text.tryPoints;
   const F = text.fmt;
   if (state.draft === null) state.draft = { text: hw.formatPoints(state.yours.xs, state.yours.ys, F.decimal), header: false };
-  const canvas = h('canvas', { class: 'chart editor', tabindex: 0, role: 'application', 'aria-label': T.canvasLabel });
   const labels = { point: T.point, xName: state.yours.names ? state.yours.names.x : 'X', yName: state.yours.names ? state.yours.names.y : 'Y' };
   const shown = state.yours.xs.length <= hw.EDITOR_MAX ? state.yours : { xs: state.yours.xs.slice(0, hw.EDITOR_MAX), ys: state.yours.ys.slice(0, hw.EDITOR_MAX) };
-  let editorChart = null;
   const textarea = h('textarea', { id: 'hw8-points-input', rows: 8, ...PRIVATE_FIELD, 'aria-describedby': 'hw8-points-help' });
   textarea.value = state.draft.text;
   const help = h('p', { id: 'hw8-points-help', class: 'note', 'aria-live': 'polite' });
-  const editor = hw.attachPointsEditor(canvas, {
-    xs: shown.xs,
-    ys: shown.ys,
-    palette: palette(),
-    decimal: F.decimal,
-    labels,
-    onChange: (p) => {
-      state.yours = { ...state.yours, xs: p.xs, ys: p.ys };
-      state.draft = { text: hw.formatPoints(p.xs, p.ys, F.decimal), header: false };
-      textarea.value = state.draft.text;
-      header.checked = false;
-      textarea.removeAttribute('aria-invalid');
-      help.textContent = '';
-      help.className = 'note';
-      pointsChanged();
-    },
-    requestDraw: () => editorChart && editorChart.redraw(),
+  const header = h('input', { type: 'checkbox' });
+  header.checked = state.draft.header;
+  const onChange = (p) => {
+    state.yours = { ...state.yours, xs: p.xs, ys: p.ys };
+    state.draft = { text: hw.formatPoints(p.xs, p.ys, F.decimal), header: false };
+    textarea.value = state.draft.text;
+    header.checked = false;
+    textarea.removeAttribute('aria-invalid');
+    help.textContent = '';
+    help.className = 'note';
+    pointsChanged();
+  };
+  const points = source('tryPoints/points', {
+    label: T.canvasLabel,
+    items: view.legends.scatter(text),
+    make: (canvas, common) => hw.attachPointsEditor(canvas, { ...common, xs: shown.xs, ys: shown.ys, decimal: F.decimal, labels, onChange }),
   });
-  const { stage, chart } = kit.createSourceStage(canvas, editor, { palette: palette(), lib: hw, lang: state.lang, zoom: { drag: false, panKeys: 'shift' } });
-  editorChart = chart;
-  const items = view.legends.scatter(text);
-  const hidden = keep('points');
-  editor.setHidden(kit.partsOf(items, hidden));
-  const legendEl = kit.legend(items, (parts) => editor.setHidden(parts), hidden, palette());
+  const editor = points.source;
   const typed = () => {
     state.draft = { text: textarea.value.slice(0, 2000000), header: header.checked };
     const r = hw.parsePoints(state.draft.text, { header: state.draft.header });
@@ -406,8 +325,7 @@ function tryPointsBlock() {
     pointsChanged();
   };
   textarea.addEventListener('input', typed);
-  const header = h('input', { type: 'checkbox', onchange: typed });
-  header.checked = state.draft.header;
+  header.addEventListener('change', typed);
   const reset = () => {
     state.yours = startPoints();
     state.draft = { text: hw.formatPoints(state.yours.xs, state.yours.ys, F.decimal), header: false };
@@ -430,8 +348,8 @@ function tryPointsBlock() {
     'hw8-try-points',
     text.sections.tryPoints,
     paras(T.intro),
-    stage,
-    legendEl,
+    points.stage,
+    points.legend,
     regions.pointsSummary,
     h('div', { class: 'pairs-input' }, h('label', { for: 'hw8-points-input', text: T.textLabel }), textarea, h('label', { class: 'checkbox' }, header, T.headerLabel), help),
     h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn alt', text: T.reset, onclick: reset }), useButton),
@@ -454,38 +372,34 @@ function covarianceBlock() {
     paras(C.paras),
     formulas(C.formulas),
     h('p', { text: C.after }),
-    h('div', { class: 'charts' }, figure(C.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.quadrants(text), keep: keep('quadrants') })),
+    charts(figure('covariance/quadrants', C.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.quadrants(text) })),
     subtitle(C.tableTitle),
     table(
       'compact num',
       [C.cols.quadrant, C.cols.count, C.cols.sum, C.cols.share],
       QUADRANTS.filter((k) => k !== 'axes' || q.axes.count > 0).map((k) => ({ cells: [{ head: true, text: text.names.quadrants[k] }, { text: F.int(q[k].count) }, { text: F.sig(q[k].sum, 5) }, { text: m.sxy !== 0 ? F.pct(q[k].sum / m.sxy) : F.na }] })),
     ),
-    caption(h('p', null, h('strong', { text: C.result(m, q) }))),
+    caption(C.result(m, q)),
   ];
 }
 
 function geometryBlock() {
   const G = text.geometry;
-  return [paras(G.paras), formulas(G.formulas), caption(h('p', null, h('strong', { text: G.result(data.m) }))), paras(G.after)];
+  return [paras(G.paras), formulas(G.formulas), caption(G.result(data.m)), paras(G.after)];
 }
 
 function limitsBlock() {
   const L = text.limits;
   const F = text.fmt;
   const sets = view.anscombeData(F.decimal);
-  const items = view.legends.anscombe(text);
-  const hidden = keep('anscombe');
-  const figs = sets.map((s, k) => figure(L.chartTitle(k), hw.drawPlane, s.data, { wide: false, tip: view.tips.anscombe(k, text.tips) }));
-  const parts = () => kit.partsOf(items, hidden);
-  figs.forEach((fig) => fig.kit.setHidden(parts()));
+  const figures = sets.map((s, k) => figure(`limits/anscombe${k + 1}`, L.chartTitle(k), hw.drawPlane, s.data, { wide: false, tip: view.tips.anscombe(k, text.tips) }));
   const b = facts.bytes;
   return [
     h('p', { text: L.intro }),
     subtitle(L.anscombeTitle),
     h('p', { text: L.anscombe(facts.anscombe) }),
-    h('div', { class: 'charts' }, figs),
-    kit.legend(items, (p) => figs.forEach((fig) => fig.kit.setHidden(p)), hidden, palette()),
+    charts(figures),
+    shared('limits/anscombe', view.legends.anscombe(text), figures),
     subtitle(L.tableTitle),
     table(
       'compact num',
@@ -509,66 +423,65 @@ function limitsBlock() {
 function samplingBlock() {
   const S = text.sampling;
   const mean = hw.rMean(hw.SAMPLING_DEFAULT.rho, hw.SAMPLING_DEFAULT.n);
-  return [paras(S.paras), formulas(S.formulas), h('p', { text: S.after(mean, hw.SAMPLING_DEFAULT.n, hw.SAMPLING_DEFAULT.rho) }), usable() && caption(h('p', null, h('strong', { text: S.result(data.m) })))];
+  return [paras(S.paras), formulas(S.formulas), h('p', { text: S.after(mean, hw.SAMPLING_DEFAULT.n, hw.SAMPLING_DEFAULT.rho) }), usable() && caption(S.result(data.m))];
+}
+
+const samplingParams = () => ({ n: hw.SAMPLING_SIZES[state.sampling.n], rho: hw.SAMPLING_RHOS[state.sampling.rho], B: hw.SAMPLING_COUNTS[state.sampling.B] });
+
+/** The histogram of the experiment and its caption: it grows while the samples come in, and until the first ones are there the chart of before stays. */
+function updateTrySampling() {
+  const T = text.trySampling;
+  const { n, rho, B } = samplingParams();
+  const { value, progress, last } = sampling;
+  const done = progress ? progress.done : 0;
+  const shown = value || (progress ? { rs: progress.rs, rho, n } : last);
+  if (shown) {
+    const chart = hw.samplingChart(shown, { decimal: text.fmt.decimal });
+    const label = T.chartTitle(n, rho, value ? B : done);
+    const tip = view.tips.sampling(chart, text.tips);
+    const fig = regions.samplingChart.firstChild;
+    if (fig) refresh(fig, label, chart, tip);
+    else regions.samplingChart.append(figure('trySampling/hist', label, hw.drawHistogram, chart, { tip, items: view.legends.sampling(text) }));
+  }
+  regions.samplingStatus.setAttribute('aria-live', value ? 'polite' : 'off');
+  setCaption(regions.samplingStatus, value ? T.result(value, hw.rMean(rho, n)) : T.running(done, B));
+}
+
+/** Starts the experiment of the chosen values, if it is not the one already going on or over. */
+function runSampling() {
+  const { n, rho, B } = samplingParams();
+  sampling.start(`${n}|${rho}|${B}|${state.sampling.replay}`, () => hw.samplingSteps(n, rho, B, hw.DEFAULT_SEED, { slice: reducedMotion() ? B + 1 : view.samplingSlice(n) }), () => {
+    updateTrySampling();
+    if (sampling.value) updateTests();
+  });
+  updateTrySampling();
 }
 
 function trySamplingBlock() {
   const T = text.trySampling;
   const F = text.fmt;
   const s = state.sampling;
-  const chartBox = h('div', { class: 'charts' });
-  const status = h('div', { class: 'caption line', 'aria-live': 'polite' });
-  let fig = null;
-  const params = () => ({ n: hw.SAMPLING_SIZES[s.n], rho: hw.SAMPLING_RHOS[s.rho], B: hw.SAMPLING_COUNTS[s.B] });
-  const draw = (rs, done, final) => {
-    const { n, rho, B } = params();
-    const chart = hw.samplingChart({ rs, rho, n }, { decimal: F.decimal });
-    const label = T.chartTitle(n, rho, final ? B : done);
-    const tip = view.tips.sampling(chart, text.tips);
-    if (fig) refreshFigure(fig, label, chart, tip);
-    else {
-      fig = figure(label, hw.drawHistogram, chart, { tip, items: view.legends.sampling(text), keep: keep('sampling') });
-      chartBox.replaceChildren(fig);
-    }
+  const set = (patch) => {
+    Object.assign(s, patch);
+    runSampling();
   };
-  const run = () => {
-    cancelAnimationFrame(sampling.frame);
-    const { n, rho, B } = params();
-    const mean = hw.rMean(rho, n);
-    const steps = hw.samplingSteps(n, rho, B, hw.DEFAULT_SEED, { slice: reducedMotion() ? B + 1 : view.samplingSlice(n) });
-    const tick = () => {
-      const step = steps.next();
-      if (step.done) {
-        samplingRun = step.value;
-        draw(step.value.rs, B, true);
-        status.replaceChildren(h('p', null, h('strong', { text: T.result(step.value, mean) })));
-        updateTests();
-      } else {
-        draw(step.value.rs, step.value.done, false);
-        status.replaceChildren(h('p', null, h('strong', { text: T.running(step.value.done, B) })));
-        sampling.frame = requestAnimationFrame(tick);
-      }
-    };
-    sampling.frame = requestAnimationFrame(tick);
-  };
-  const nSlider = slider('hw8-sampling-n', T.nLabel(params().n), hw.SAMPLING_SIZES.length - 1, s.n, (v) => {
-    s.n = v;
-    nSlider.label(T.nLabel(params().n));
-    run();
+  const nSlider = slider('hw8-sampling-n', T.nLabel(samplingParams().n), hw.SAMPLING_SIZES.length - 1, s.n, (v) => {
+    nSlider.label(T.nLabel(hw.SAMPLING_SIZES[v]));
+    set({ n: v });
   });
-  const rhoSlider = slider('hw8-sampling-rho', T.rhoLabel(params().rho), hw.SAMPLING_RHOS.length - 1, s.rho, (v) => {
-    s.rho = v;
-    rhoSlider.label(T.rhoLabel(params().rho));
-    run();
+  const rhoSlider = slider('hw8-sampling-rho', T.rhoLabel(samplingParams().rho), hw.SAMPLING_RHOS.length - 1, s.rho, (v) => {
+    rhoSlider.label(T.rhoLabel(hw.SAMPLING_RHOS[v]));
+    set({ rho: v });
   });
   const countBox = h('div');
-  const countChoices = () => choices(T.countLabel(params().B), hw.SAMPLING_COUNTS.map((v, i) => [i, F.int(v)]), s.B, (v) => {
-    s.B = v;
+  const countChoices = () => choices('samples', T.countLabel(samplingParams().B), hw.SAMPLING_COUNTS.map((v, i) => [i, F.int(v)]), s.B, (v) => {
+    set({ B: v });
     countBox.replaceChildren(countChoices());
-    run();
   });
   countBox.append(countChoices());
-  run();
+  regions.samplingChart = charts();
+  regions.samplingStatus = caption('', 'off');
+  runSampling();
   return tryBox(
     'hw8-try-sampling',
     text.sections.trySampling,
@@ -576,9 +489,9 @@ function trySamplingBlock() {
     nSlider.el,
     rhoSlider.el,
     countBox,
-    h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn', text: T.run, onclick: run })),
-    chartBox,
-    status,
+    h('p', { class: 'actions' }, h('button', { type: 'button', class: 'btn', text: T.run, onclick: () => set({ replay: s.replay + 1 }) })),
+    regions.samplingChart,
+    regions.samplingStatus,
   );
 }
 
@@ -670,7 +583,8 @@ function tryLineBlock() {
   const F = text.fmt;
   const { points, m, names } = data;
   if (!state.line) state.line = view.lineStart(m);
-  const lineBox = h('div', { class: 'charts' });
+  const residuals = view.drawsResiduals(points);
+  const lineBox = charts();
   const readout = h('div');
   let lineFig = null;
   let planeFig = null;
@@ -694,20 +608,20 @@ function tryLineBlock() {
     const lineTip = view.tips.scatter(lineChart.groups, m, names, text.tips);
     const planeTip = view.tips.functional(m, line, state.centred, text.tips);
     if (!lineFig) {
-      lineFig = figure(T.lineTitle(names), hw.drawPlane, lineChart.data, { wide: false, tip: lineTip, items: view.legends.line(text), keep: keep('line'), note: points.xs.length > view.RESIDUALS_LIMIT ? T.tooMany : null });
-      planeFig = figure(T.planeTitle(state.centred), hw.drawPlane, plane, { wide: false, tip: planeTip, items: view.legends.functional(text), keep: keep('plane') });
+      lineFig = figure('tryLine/line', T.lineTitle(names), hw.drawPlane, lineChart.data, { wide: false, tip: lineTip, items: view.legends.line(text, { residuals }), note: residuals ? null : T.tooMany });
+      planeFig = figure('tryLine/plane', T.planeTitle(state.centred), hw.drawPlane, plane, { wide: false, tip: planeTip, items: view.legends.functional(text) });
       lineBox.replaceChildren(lineFig, planeFig);
     } else {
-      refreshFigure(lineFig, T.lineTitle(names), lineChart.data, lineTip);
-      refreshFigure(planeFig, T.planeTitle(state.centred), plane, planeTip);
+      refresh(lineFig, T.lineTitle(names), lineChart.data, lineTip);
+      refresh(planeFig, T.planeTitle(state.centred), plane, planeTip);
     }
     const parts = hw.functionalParts(m, line.a, line.b);
     readout.replaceChildren(
       table('compact', [T.cols.term, T.cols.value, T.cols.zero], PARTS.map((k) => ({ class: k === 'total' ? 'is-marked' : null, cells: [{ head: true, text: T.terms[k] }, { text: F.sig(parts[k], 6) }, { text: T.zeros[k] }] }))),
-      caption(h('p', null, h('strong', { text: T.readout(line, parts, m) }))),
+      caption(T.readout(line, parts, m)),
     );
   }
-  const axisChoice = choices(T.axisLabel, [[false, T.axes.a], [true, T.axes.centred]], state.centred, (v) => {
+  const axisChoice = choices('axis', T.axisLabel, [[false, T.axes.a], [true, T.axes.centred]], state.centred, (v) => {
     state.centred = v;
     update();
   });
@@ -745,8 +659,8 @@ function linesBlock() {
     paras(L.paras),
     formulas(L.formulas),
     h('p', { text: L.after }),
-    h('div', { class: 'charts' }, figure(L.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.scatter(text), keep: keep('lines') })),
-    caption(h('p', null, h('strong', { text: L.result(m, names, view.linesAngle(m)) }))),
+    charts(figure('lines/scatter', L.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.scatter(chart.groups, m, names, text.tips), items: view.legends.scatter(text) })),
+    caption(L.result(m, names, view.linesAngle(m))),
   ];
 }
 
@@ -754,16 +668,16 @@ function tryRhoBlock() {
   const T = text.tryRho;
   const F = text.fmt;
   let sample = view.rhoData(state.rho, F.decimal);
-  const fig = figure(T.chartTitle(sample.rho), hw.drawPlane, sample.data, { tip: view.tips.rho(sample.points, text.tips), items: view.legends.rho(text), keep: keep('rho') });
-  const readout = caption(h('p', null, h('strong', { text: T.readout(sample.m, sample.rho, view.linesAngle(sample.m)) })));
+  const fig = figure('tryRho/scatter', T.chartTitle(sample.rho), hw.drawPlane, sample.data, { tip: view.tips.rho(sample.points, text.tips), items: view.legends.rho(text) });
+  const readout = caption(T.readout(sample.m, sample.rho, view.linesAngle(sample.m)));
   const s = slider('hw8-rho', T.rhoLabel(sample.rho), hw.RHOS.length - 1, state.rho, (v) => {
     state.rho = v;
     sample = view.rhoData(v, F.decimal);
     s.label(T.rhoLabel(sample.rho));
-    refreshFigure(fig, T.chartTitle(sample.rho), sample.data, view.tips.rho(sample.points, text.tips));
-    readout.replaceChildren(h('p', null, h('strong', { text: T.readout(sample.m, sample.rho, view.linesAngle(sample.m)) })));
+    refresh(fig, T.chartTitle(sample.rho), sample.data, view.tips.rho(sample.points, text.tips));
+    setCaption(readout, T.readout(sample.m, sample.rho, view.linesAngle(sample.m)));
   });
-  return tryBox('hw8-try-rho', text.sections.tryRho, h('p', { text: T.intro }), s.el, h('div', { class: 'charts' }, fig), readout);
+  return tryBox('hw8-try-rho', text.sections.tryRho, h('p', { text: T.intro }), s.el, charts(fig), readout);
 }
 
 function updateGeometric() {
@@ -789,7 +703,7 @@ function updateGeometric() {
     ),
     !identity && h('p', { class: 'note pending', role: 'status', text: text.ui.computing }),
     subtitle(G.exactTitle),
-    exact.e.ok && caption(h('p', null, h('strong', { text: G.exact(exact.e, exact.ulps) }))),
+    exact.e.ok && caption(G.exact(exact.e, exact.ulps)),
     identity && h('p', { text: G.result(identity) }),
   );
 }
@@ -803,7 +717,7 @@ function explainedBlock() {
     paras(E.paras),
     formulas(E.formulas),
     h('p', { text: E.after }),
-    h('div', { class: 'charts' }, figure(E.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.residuals(chart.groups, names, text.tips), items: view.legends.residuals(text), keep: keep('residuals') })),
+    charts(figure('explained/residuals', E.chartTitle(names), hw.drawPlane, chart.data, { tip: view.tips.residuals(chart.groups, names, text.tips), items: view.legends.residuals(text) })),
     h('p', { text: E.reading }),
     subtitle(E.tableTitle),
     table('compact num', [E.cols.part, E.cols.value, E.cols.share], [['sst', m.syy], ['ssr', m.ssr], ['sse', m.sse]].map(([k, v]) => ({ cells: [{ head: true, text: E.rows[k] }, { text: F.sig(v, 6) }, { text: m.syy > 0 ? F.pct(v / m.syy, 2) : F.na }] }))),
@@ -812,7 +726,7 @@ function explainedBlock() {
 
 function inferenceBlock() {
   const I = text.inference;
-  return [paras(I.paras), formulas(I.formulas), h('p', { text: I.after }), caption(h('p', null, h('strong', { text: I.result(data.m, data.names) })))];
+  return [paras(I.paras), formulas(I.formulas), h('p', { text: I.after }), caption(I.result(data.m, data.names))];
 }
 
 function meanBlock() {
@@ -822,22 +736,22 @@ function meanBlock() {
   const galton = view.galtonData(names, F.decimal);
   const hostsOf = () => hw.regressionToMean(hw.MEAN_DEFAULT.n, hw.MEAN_RHOS[state.mean], hw.MEAN_DEFAULT.top);
   let hosts = hostsOf();
-  const fig = figure(M.hostsTitle(hw.MEAN_RHOS[state.mean]), hw.drawPlane, view.meanData(hosts, F.decimal), { tip: view.tips.mean(hosts, text.tips), items: view.legends.mean(text), keep: keep('mean') });
-  const result = caption(h('p', null, h('strong', { text: M.result(hosts) })));
+  const fig = figure('mean/hosts', M.hostsTitle(hw.MEAN_RHOS[state.mean]), hw.drawPlane, view.meanData(hosts, F.decimal), { tip: view.tips.mean(hosts, text.tips), items: view.legends.mean(text) });
+  const result = caption(M.result(hosts));
   const s = slider('hw8-mean-rho', M.rhoLabel(hw.MEAN_RHOS[state.mean]), hw.MEAN_RHOS.length - 1, state.mean, (v) => {
     state.mean = v;
     hosts = hostsOf();
     s.label(M.rhoLabel(hw.MEAN_RHOS[v]));
-    refreshFigure(fig, M.hostsTitle(hw.MEAN_RHOS[v]), view.meanData(hosts, F.decimal), view.tips.mean(hosts, text.tips));
-    result.replaceChildren(h('p', null, h('strong', { text: M.result(hosts) })));
+    refresh(fig, M.hostsTitle(hw.MEAN_RHOS[v]), view.meanData(hosts, F.decimal), view.tips.mean(hosts, text.tips));
+    setCaption(result, M.result(hosts));
   });
   return [
     h('p', { text: M.galton(facts.galton) }),
-    h('div', { class: 'charts' }, figure(M.galtonTitle, hw.drawPlane, galton.data, { tip: view.tips.galton(galton.groups, galton.m, { x: names.parent, y: names.child }, text.tips), items: view.legends.galton(text), keep: keep('galton') })),
+    charts(figure('mean/galton', M.galtonTitle, hw.drawPlane, galton.data, { tip: view.tips.galton(galton.groups, galton.m, { x: names.parent, y: names.child }, text.tips), items: view.legends.galton(text) })),
     h('p', { text: M.property(facts.galton) }),
     h('p', { text: M.security }),
     s.el,
-    h('div', { class: 'charts' }, fig),
+    charts(fig),
     result,
   ];
 }
@@ -893,7 +807,7 @@ function nslkddBlock() {
     if (p.method === 'pearson' && p.cls === 'all' && p.transform === 'none') topPairs = pairs;
     fill(
       box,
-      h('div', { class: 'charts' }, figure(K.chartTitle(N.methods[p.method], p.cls === 'all' ? N.allClasses : N.classes[p.cls]), hw.drawHeatmap, view.heatmapData(matrix, F.decimal), { tip: view.tips.heatmap(matrix, text.tips), link: view.links.pairs(pairs) })),
+      charts(figure('nslkdd/matrix', K.chartTitle(N.methods[p.method], p.cls === 'all' ? N.allClasses : N.classes[p.cls]), hw.drawHeatmap, view.heatmapData(matrix, F.decimal), { tip: view.tips.heatmap(matrix, text.tips), link: view.links.pairs(pairs) })),
       subtitle(K.pairsTitle),
       table('compact', [K.pairCols.rank, K.pairCols.x, K.pairCols.y, K.pairCols.r], pairs.map((q, k) => ({ cells: [{ head: true, text: String(k + 1) }, { node: h('code', { text: hw.NSL_VARIABLES[q.i] }) }, { node: h('code', { text: hw.NSL_VARIABLES[q.j] }) }, { text: F.num(q.r, 4) }] })), view.LINKED_TABLES.pairs),
       pairs.length >= 2 && h('p', { text: K.after(pairs, hw.NSL_VARIABLES) }),
@@ -908,9 +822,9 @@ function nslkddBlock() {
   update();
   return [
     paras(K.paras),
-    choices(K.methodLabel, ['pearson', 'spearman'].map((v) => [v, N.methods[v]]), p.method, (method) => set({ method })),
-    choices(K.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])], p.cls, (cls) => set({ cls })),
-    choices(K.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), p.transform, (transform) => set({ transform })),
+    choices('method', K.methodLabel, ['pearson', 'spearman'].map((v) => [v, N.methods[v]]), p.method, (method) => set({ method })),
+    choices('matrix-class', K.classLabel, [['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])], p.cls, (cls) => set({ cls })),
+    choices('matrix-transform', K.transformLabel, hw.TRANSFORMS.map((t) => [t, N.transforms[t]]), p.transform, (transform) => set({ transform })),
     box,
   ];
 }
@@ -931,8 +845,8 @@ function tryCpaBlock() {
   const F = text.fmt;
   const p = state.cpa;
   // the two charts are made once and then redrawn in place: the zoom stays while the sliders move
-  const barsBox = h('div', { class: 'charts' });
-  const evolutionBox = h('div', { class: 'charts' });
+  const barsBox = charts();
+  const evolutionBox = charts();
   const result = h('div');
   const after = h('div');
   let barsFig = null;
@@ -949,21 +863,21 @@ function tryCpaBlock() {
     const barsTip = view.tips.bars(attack, text.tips);
     const evolutionTip = view.tips.evolution(rows, text.tips);
     if (!barsFig) {
-      barsFig = figure(barsLabel, hw.drawBars, view.barsData(attack, F.decimal), { tip: barsTip, items: view.legends.bars(text), keep: keep('bars') });
-      evolutionFig = figure(T.evolutionTitle(p.byte), hw.drawLineChart, view.evolutionData(rows, F.decimal), { tip: evolutionTip, items: view.legends.evolution(text), keep: keep('evolution'), link: view.links.evolution });
+      barsFig = figure('tryCpa/bars', barsLabel, hw.drawBars, view.barsData(attack, F.decimal), { tip: barsTip, items: view.legends.bars(text) });
+      evolutionFig = figure('tryCpa/evolution', T.evolutionTitle(p.byte), hw.drawLineChart, view.evolutionData(rows, F.decimal), { tip: evolutionTip, items: view.legends.evolution(text), link: view.links.evolution });
       barsBox.replaceChildren(barsFig);
       evolutionBox.replaceChildren(evolutionFig);
     } else {
-      refreshFigure(barsFig, barsLabel, view.barsData(attack, F.decimal), barsTip);
-      refreshFigure(evolutionFig, T.evolutionTitle(p.byte), view.evolutionData(rows, F.decimal), evolutionTip);
+      refresh(barsFig, barsLabel, view.barsData(attack, F.decimal), barsTip);
+      refresh(evolutionFig, T.evolutionTitle(p.byte), view.evolutionData(rows, F.decimal), evolutionTip);
     }
-    result.replaceChildren(caption(h('p', null, h('strong', { text: T.result(attack, theory) }))), p.target === 'xor' ? h('p', { text: T.xor(attack) }) : '');
+    result.replaceChildren(caption(T.result(attack, theory)), p.target === 'xor' ? h('p', { text: T.xor(attack) }) : '');
     after.replaceChildren(
       h('p', { text: T.needed(theory, view.stableFrom(rows)) }),
       h('details', { class: 'details' }, h('summary', { text: T.evolutionTitle(p.byte) }), table('compact num', ['N', 'right', 'wrong', 'key', 'rank'].map((c) => T.evolutionCols[c]), rows.map((r) => ({ cells: [{ head: true, text: F.int(r.N) }, { text: F.num(r.right, 4) }, { text: F.num(r.wrong, 4) }, { node: h('code', { text: F.hex(r.wrongKey) }) }, { text: F.int(r.rank) }] })), view.LINKED_TABLES.evolution)),
       subtitle(T.keyTitle(count)),
       table('compact num', ['byte', 'found', 'right', 'rank', 'r'].map((c) => T.keyCols[c]), key.bytes.map((b) => ({ class: b.best === b.right ? null : 'is-marked', cells: [{ head: true, text: String(b.j) }, { node: h('code', { text: F.hex(b.best) }) }, { node: h('code', { text: F.hex(b.right) }) }, { text: F.int(b.rank) }, { text: F.num(b.rRight, 4) }] }))),
-      caption(h('p', null, h('strong', { text: T.keyResult(key, hexKey) }))),
+      caption(T.keyResult(key, hexKey)),
     );
     updateTests();
     updateConclusion();
@@ -989,7 +903,7 @@ function tryCpaBlock() {
       p.byte = Number(v);
       update();
     })),
-    choices(T.targetLabel, hw.CPA_TARGETS.map((t) => [t, N.targets[t]]), p.target, (target) => {
+    choices('target', T.targetLabel, hw.CPA_TARGETS.map((t) => [t, N.targets[t]]), p.target, (target) => {
       p.target = target;
       update();
     }),
@@ -1076,7 +990,7 @@ function updateTests() {
     fill(regions.tests, h('p', { text: T.intro }), h('p', { class: 'note pending', role: 'status', text: text.ui.computing }));
     return;
   }
-  const rows = view.testRows({ m: usable() ? data.m : null, sampling: samplingRun, identity, ranks, cpa: attack });
+  const rows = view.testRows({ m: usable() ? data.m : null, sampling: sampling.value, identity, ranks, cpa: attack });
   fill(
     regions.tests,
     h('p', { text: T.intro }),
@@ -1240,7 +1154,6 @@ function renderChrome() {
 
 function render() {
   text = HW8_TEXTS[state.lang];
-  cancelAnimationFrame(sampling.frame);
   renderChrome();
   computeDataset();
   // the reader's points are written again with the decimal separator of the language

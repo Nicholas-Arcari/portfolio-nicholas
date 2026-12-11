@@ -2771,7 +2771,7 @@ const EDITOR_REACH = 12;
  * redraws the two regression lines and calls onChange({ xs, ys }).
  * The axes stay still while the points move; fit() recomputes them.
  * Returns the controls, which are also a source of the chart kit
- * (chartkit/kitSource.js): draw, frame, height, locate.
+ * (chartkit/kitSource.js): kind, data, draw, frame, height, locate.
  */
 export function attachPointsEditor(canvas, options = {}) {
   let xs = Array.from(options.xs || START_POINTS.xs);
@@ -2808,8 +2808,9 @@ export function attachPointsEditor(canvas, options = {}) {
   const step = (lo, hi) => 10 ** (Math.floor(Math.log10(hi - lo)) - 2);
   const round = (v, s) => Number((Math.round(v / s) * s).toPrecision(12));
 
-  const planeData = (view) => {
-    const base = { ...axes, xName: labels.xName, yName: labels.yName, hidden, decimal, points: [{ xs, ys, part: 'points', size: 5.5, alpha: 0.85 }] };
+  // `off`: parts left out besides those the legend hides, when the kit draws one part apart from the others
+  const planeData = (view, off = []) => {
+    const base = { ...axes, xName: labels.xName, yName: labels.yName, hidden: off.length ? [...hidden, ...off] : hidden, decimal, points: [{ xs, ys, part: 'points', size: 5.5, alpha: 0.85 }] };
     const ok = xs.length >= 3 && Math.min(...xs) !== Math.max(...xs) && Math.min(...ys) !== Math.max(...ys);
     if (ok) {
       const m = bivariate(xs, ys);
@@ -2831,12 +2832,12 @@ export function attachPointsEditor(canvas, options = {}) {
       valueY: (Y) => data.y0 + (1 - (Y - L.margin.top) / L.h) * (data.y1 - data.y0),
     };
   };
-  const paint = (target, view, known) => {
+  const paint = (target, view, known, pal = palette, off = [], bare = false) => {
     shown = view;
     if (known) width = known;
     const G = geometry(view, known);
-    drawPlane(target, { ...G.data, width: known || 0 }, palette);
-    if (focused && selected < xs.length) {
+    drawPlane(target, { ...(off.length ? planeData(view, off) : G.data), ...(bare ? { xName: null, yName: null } : {}), width: known || 0 }, pal);
+    if (focused && selected < xs.length && !off.includes('points')) {
       const ctx = target.getContext('2d');
       ctx.save();
       ctx.beginPath();
@@ -3016,7 +3017,9 @@ export function attachPointsEditor(canvas, options = {}) {
     },
     redraw: () => render(),
     // a source of the kit (chartkit/kitSource.js)
-    draw: (target, view, known) => paint(target, view, known),
+    kind: 'plane',
+    data: () => planeData(null),
+    draw: (target, view, known, pal, off, bare) => paint(target, view, known, pal && { ...DEFAULT_PALETTE, ...pal }, off, bare),
     frame: (view, known) => chartFrame(drawPlane, planeData(view), known),
     height: (known) => planeLayout(axes, known).height,
     locate(x, y, view, known) {

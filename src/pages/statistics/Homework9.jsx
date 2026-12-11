@@ -1784,10 +1784,10 @@ const Homework9 = () => {
         {usable && <Problem q={q} names={names} text={text} />}
 
         <Title id="hw9-two" level={1}>{S.two}</Title>
-        {usable && two && <TwoParabolas key={`two|${key}`} points={points} two={two} names={names} text={text} palette={palette} />}
+        {usable && two && <TwoParabolas points={points} two={two} names={names} text={text} palette={palette} />}
 
         <Title id="hw9-determination" level={1}>{S.determination}</Title>
-        {usable && <Determination key={`det|${key}`} points={points} q={q} names={names} facts={facts} text={text} palette={palette} />}
+        {usable && <Determination points={points} q={q} names={names} facts={facts} text={text} palette={palette} />}
 
         <Title id="hw9-equality" level={1}>{S.equality}</Title>
         <Equality chosen={chosenRow} rows={equality} label={label} text={text} />

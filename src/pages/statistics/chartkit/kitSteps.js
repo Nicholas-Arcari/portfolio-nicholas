@@ -12,6 +12,9 @@
 // scrivono mai a mano, e seguono i comandi. Vale anche per le parti da
 // accendere e per i segni. Quello che si legge spesso da un grafico e' in
 // kitRead.js, le guide dei grafici che tornano in kitRecipes.js.
+//
+// Un passo che serve solo qualche volta ha `when: (c) => ...`: si decide
+// quando la guida si apre, e se non serve non si vede.
 import { glue } from './kitGlue.js';
 
 /** A guide: the question the chart answers, and the steps. */
@@ -51,8 +54,9 @@ export const so = (text, more = {}) => tell(text, { so: true, ...more });
 /**
  * A place to find on the chart with the pointer or with a finger: 'max',
  * 'min', 'first', 'last' of a part (its family knows where), or a function
- * (c) => { x, y } or { index }. Once found, what the label of the chart says
- * there goes in the card, followed by `after`; with `quiet` only `after` does.
+ * (c) => { x, y } or { index }, or a list of them when any will do. Once
+ * found, what the label of the chart says there goes in the card, followed
+ * by `after`; with `quiet` only `after` does.
  */
 export const find = (goal, { part = null, text = null, after = null, quiet = false, ...more } = {}) => ({ kind: 'find', goal, part, text, after, quiet, ...more });
 

@@ -151,6 +151,7 @@ export const HOMEWORKS = [
     global: 'Homework8',
     inner: ['nslkdd.js'],
     ui: CHARTKIT,
+    guides: true,
     contents: 'Data and computations: 14 numerical columns of NSL-KDD (KDDTest+), Anscombe\'s quartet and Galton\'s heights, covariance and r with compensated\n * two-pass sums, Welford and the plain sums, the exact check of r^2 = byx bxy with BigInt, Spearman and Kendall (Knight), the exact density of r\n * (Fisher, Hotelling) and Fisher\'s z, the t tests, the least squares functional and its level curves, regression towards the mean,\n * correlation power analysis on simulated AES traces, xoshiro128** and SplitMix64, charts with labels and toggling legends,\n * the points to drag, and command line (node homework8.js [options]).',
     description: 'Homework #8 - Statistics: correlation and regression, the least squares functional, the two regression lines and r as the geometric mean of the regression coefficients.',
   },

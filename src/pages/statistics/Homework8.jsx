@@ -16,20 +16,22 @@
 // hw8/texts.js e la logica di presentazione in hw8/view.js: sono gli stessi
 // file da cui la build ricava il programma scaricabile
 // (build/homework-standalone.js), cosi' la pagina e il download non possono
-// raccontare due cose diverse. I calcoli lenti (le verifiche, le tabelle su
-// tutti i dataset) partono dopo il primo disegno; la simulazione della
-// legge di r avanza un poco a ogni fotogramma.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+// raccontare due cose diverse. Le guide dei grafici sono in hw8/guides.js:
+// un grafico trova la sua dal nome. I calcoli lenti (le verifiche, le
+// tabelle su tutti i dataset) partono dopo il primo disegno; la simulazione
+// della legge di r avanza a fette di pochi millisecondi (chartkit/useRuns.js),
+// e l'istogramma cresce sotto gli occhi.
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { ChartFigure } from './chartkit/ChartFigure';
 import { ChartLegend } from './ChartLegend';
-import { hiddenParts, useHidden } from './legendState';
-import { useChartTools } from './chartkit/ChartTools';
-import { useDeferred } from './chartkit/useRuns';
-import { createSourceChart } from './chartkit/kitSource';
-import { zoomPan } from './chartkit/kitPlugins';
+import { useSharedLegend } from './legendState';
+import { Choices, Select, Slider } from './chartkit/PageControls';
+import { PointsEditor } from './chartkit/PointsEditor';
+import { useDeferred, useSteps } from './chartkit/useRuns';
+import { GUIDES } from './hw8/guides';
 import * as hw from './hw8/homework8';
 import * as view from './hw8/view';
 import { HW8_TEXTS, originalAssignment } from './hw8/texts';
@@ -83,36 +85,9 @@ const Caption = ({ children, live = 'polite' }) => <div className="hw1-caption h
 
 // Un grafico interattivo (chartkit/ChartFigure.jsx): disegnato da homework8.js,
 // con l'etichetta sotto il puntatore, la legenda a pulsanti, la tabella
-// legata (link) e lo zoom su ogni grafico con assi continui.
+// legata (link), lo zoom su ogni grafico con assi continui e la sua guida,
+// trovata dal nome ('sezione/grafico': hw8/guides.js).
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
-
-// Una scelta fra pochi valori: il pulsante premuto e' quello attivo
-const Choices = ({ label, options, value, onChange }) => (
-  <div className="hw3-choices" role="group" aria-label={label}>
-    <span className="hw3-choices-label">{label}</span>
-    {options.map(([key, name]) => (
-      <button key={key} type="button" className="button alt" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>
-    ))}
-  </div>
-);
-
-// Un cursore su indici interi da 0 a max
-const Slider = ({ id, label, valueText, max, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <input id={id} type="range" min={0} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-valuetext={valueText} />
-  </div>
-);
-
-// Una scelta da un elenco lungo (le variabili di NSL-KDD, i byte della chiave)
-const Select = ({ id, label, options, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
-      {options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-    </select>
-  </div>
-);
 
 // --- 0. La consegna -------------------------------------------------------------------------------
 
@@ -144,7 +119,7 @@ const DatasetControls = ({ choice, setChoice, text }) => {
   const variables = hw.NSL_VARIABLES.map((v) => [v, v]);
   return (
     <>
-      <Choices label={D.sourceLabel} options={hw.SOURCES.map((s) => [s, N.sources[s]])} value={choice.source} onChange={(source) => set({ source })} />
+      <Choices name="source" label={D.sourceLabel} options={hw.SOURCES.map((s) => [s, N.sources[s]])} value={choice.source} onChange={(source) => set({ source })} />
       {choice.source === 'simulated' && (
         <>
           <Slider id="hw8-sim-rho" label={D.rhoLabel(hw.RHOS[choice.rho])} valueText={F.num(hw.RHOS[choice.rho], 2)} max={hw.RHOS.length - 1} value={choice.rho} onChange={(rho) => set({ rho })} />
@@ -160,11 +135,11 @@ const DatasetControls = ({ choice, setChoice, text }) => {
             <Select id="hw8-nsl-x" label={D.xLabel} options={variables.filter(([v]) => v !== choice.y)} value={choice.x} onChange={(x) => set({ x })} />
             <Select id="hw8-nsl-y" label={D.yLabel} options={variables.filter(([v]) => v !== choice.x)} value={choice.y} onChange={(y) => set({ y })} />
           </div>
-          <Choices label={D.classLabel} options={[['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])]} value={choice.cls} onChange={(cls) => set({ cls })} />
-          <Choices label={D.transformLabel} options={hw.TRANSFORMS.map((t) => [t, N.transforms[t]])} value={choice.transform} onChange={(transform) => set({ transform })} />
+          <Choices name="class" label={D.classLabel} options={[['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])]} value={choice.cls} onChange={(cls) => set({ cls })} />
+          <Choices name="transform" label={D.transformLabel} options={hw.TRANSFORMS.map((t) => [t, N.transforms[t]])} value={choice.transform} onChange={(transform) => set({ transform })} />
         </>
       )}
-      {choice.source === 'anscombe' && <Choices label={D.setLabel} options={[0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]])} value={choice.set} onChange={(s) => set({ set: s })} />}
+      {choice.source === 'anscombe' && <Choices name="set" label={D.setLabel} options={[0, 1, 2, 3].map((k) => [k, ['I', 'II', 'III', 'IV'][k]])} value={choice.set} onChange={(s) => set({ set: s })} />}
       {choice.source === 'yours' && <p className="hw1-note">{D.yoursNote}</p>}
     </>
   );
@@ -238,7 +213,7 @@ const Dataset = ({ choice, setChoice, points, m, names, label, text, palette }) 
       <DatasetStats m={m} label={label} text={text} />
       {chart ? (
         <div className="hw1-charts">
-          <Figure title={D.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} note={chart.data.points[0].weights ? D.weightsNote : null} />
+          <Figure name="dataset/scatter" title={D.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} note={chart.data.points[0].weights ? D.weightsNote : null} />
         </div>
       ) : (
         <p>{D.constant(m.constantX ? names.x : names.y)}</p>
@@ -250,72 +225,6 @@ const Dataset = ({ choice, setChoice, points, m, names, label, text, palette }) 
 
 // --- Prova: i vostri punti ----------------------------------------------------------------------------
 
-// I punti da trascinare (attachPointsEditor in homework8.js): il canvas resta
-// lo stesso, cambiano i punti, la tavolozza, i decimali e i nomi.
-const PointsEditor = ({ points, onChange, palette, decimal, labels, label, hidden }) => {
-  const ref = useRef(null);
-  const controls = useRef(null);
-  const chartRef = useRef(null);
-  const { attach, tools } = useChartTools();
-  const change = useRef(onChange);
-  useEffect(() => {
-    change.current = onChange;
-  }, [onChange]);
-  useEffect(() => {
-    const canvas = ref.current;
-    let chart = null;
-    const editor = hw.attachPointsEditor(canvas, { xs: points.xs, ys: points.ys, onChange: (p) => change.current(p), palette, decimal, labels, hidden, requestDraw: () => chart && chart.redraw() });
-    controls.current = editor;
-    chart = createSourceChart(canvas, editor, { palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan({ drag: false, panKeys: 'shift' })] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      editor.destroy();
-      controls.current = null;
-      chartRef.current = null;
-    };
-    // the editor is created once; the effects below pass it the new values
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  // points typed or pasted (not those the editor itself sent): the editor takes them and fits its axes
-  useEffect(() => {
-    const c = controls.current;
-    if (!c) return;
-    const now = c.points();
-    const same = now.xs.length === points.xs.length && now.xs.every((v, i) => v === points.xs[i] && now.ys[i] === points.ys[i]);
-    if (!same) c.setPoints(points.xs, points.ys);
-  }, [points]);
-  useEffect(() => {
-    if (controls.current) controls.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
-  useEffect(() => {
-    if (controls.current) controls.current.setDecimal(decimal);
-  }, [decimal]);
-  useEffect(() => {
-    if (controls.current) controls.current.setLabels(labels);
-  }, [labels]);
-  useEffect(() => {
-    if (controls.current) controls.current.setHidden(hidden);
-  }, [hidden]);
-  return (
-    <div className="kit-stage kit-source">
-      <div className="kit-plot">
-        <canvas ref={ref} className="hw1-canvas hw7-editor" tabIndex={0} role="application" aria-label={label} />
-      </div>
-      {tools}
-    </div>
-  );
-};
-
 const TryPoints = ({ yours, setYours, inUse, onUse, text, palette }) => {
   const T = text.tryPoints;
   const F = text.fmt;
@@ -325,9 +234,6 @@ const TryPoints = ({ yours, setYours, inUse, onUse, text, palette }) => {
   const labels = useMemo(() => ({ point: T.point, xName: yours.names ? yours.names.x : 'X', yName: yours.names ? yours.names.y : 'Y' }), [T, yours.names]);
   const editorPoints = useMemo(() => (yours.xs.length <= hw.EDITOR_MAX ? yours : { xs: yours.xs.slice(0, hw.EDITOR_MAX), ys: yours.ys.slice(0, hw.EDITOR_MAX) }), [yours]);
   const legend = useMemo(() => view.legends.scatter(text), [text]);
-  const [off, toggle] = useHidden();
-  const offKey = hiddenParts(legend, off).join(' ');
-  const hidden = useMemo(() => (offKey ? offKey.split(' ') : []), [offKey]);
   // the text follows the points dragged in the chart
   const fromEditor = (p) => {
     setYours((y) => ({ ...y, xs: p.xs, ys: p.ys }));
@@ -352,8 +258,7 @@ const TryPoints = ({ yours, setYours, inUse, onUse, text, palette }) => {
     <div className="hw4-try">
       <Title id="hw8-try-points" level={2}>{text.sections.tryPoints}</Title>
       <Paras list={T.intro} />
-      <PointsEditor points={editorPoints} onChange={fromEditor} palette={palette} decimal={F.decimal} labels={labels} label={T.canvasLabel} hidden={hidden} />
-      <ChartLegend items={legend} palette={palette} hidden={off} onToggle={toggle} />
+      <PointsEditor name="tryPoints/points" lib={hw} points={editorPoints} onChange={fromEditor} palette={palette} decimal={F.decimal} labels={labels} label={T.canvasLabel} legend={legend} />
       {yours.xs.length > hw.EDITOR_MAX && <p className="hw1-note">{errors.editor(yours.xs.length)}</p>}
       <Caption>{m.r === null ? errors.constant : T.summary(m)}</Caption>
       <div className="hw6-pairs">
@@ -390,7 +295,7 @@ const Covariance = ({ points, m, names, text, palette }) => {
       <Formulas>{C.formulas}</Formulas>
       <p>{C.after}</p>
       <div className="hw1-charts">
-        <Figure title={C.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="covariance/quadrants" title={C.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <TableTitle>{C.tableTitle}</TableTitle>
       <div tabIndex={0} className="hw1-scroll">
@@ -438,8 +343,7 @@ const Limits = React.memo(function Limits({ facts, text, palette }) {
   const legend = useMemo(() => view.legends.anscombe(text), [text]);
   const tips = useMemo(() => [0, 1, 2, 3].map((k) => view.tips.anscombe(k, text.tips)), [text]);
   // one legend for the four charts, under them
-  const [hidden, toggle] = useHidden();
-  const off = hiddenParts(legend, hidden);
+  const shared = useSharedLegend(legend);
   return (
     <>
       <p>{L.intro}</p>
@@ -447,10 +351,10 @@ const Limits = React.memo(function Limits({ facts, text, palette }) {
       <p>{L.anscombe(facts.anscombe)}</p>
       <div className="hw1-charts">
         {sets.map((s, k) => (
-          <Figure key={k} title={L.chartTitle(k)} draw={hw.drawPlane} data={s.data} palette={palette} tip={tips[k]} off={off} />
+          <Figure key={k} name={`limits/anscombe${k + 1}`} title={L.chartTitle(k)} draw={hw.drawPlane} data={s.data} palette={palette} tip={tips[k]} {...shared.chart} />
         ))}
       </div>
-      <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={toggle} />
+      <ChartLegend palette={palette} {...shared.legend} />
       <TableTitle>{L.tableTitle}</TableTitle>
       <div tabIndex={0} className="hw1-scroll">
         <table className="hw1-table hw1-compact">
@@ -515,7 +419,7 @@ const Sampling = React.memo(function Sampling({ m, text }) {
   );
 });
 
-const EMPTY = new Float64Array(0);
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const TrySampling = ({ onResult, text, palette }) => {
   const T = text.trySampling;
@@ -525,31 +429,15 @@ const TrySampling = ({ onResult, text, palette }) => {
   const n = hw.SAMPLING_SIZES[params.n];
   const rho = hw.SAMPLING_RHOS[params.rho];
   const B = hw.SAMPLING_COUNTS[params.B];
-  const runKey = `${n}|${rho}|${B}|${replay}`;
-  const [progress, setProgress] = useState({ key: null });
-  // la simulazione riparte da sola quando cambiano n, rho o il numero di campioni, e a ogni
-  // fotogramma fa un pezzo di lavoro: l'istogramma cresce sotto gli occhi
+  // the experiment starts again when n, rho or the number of samples change, and the histogram grows as it goes;
+  // until its first samples are in, the chart of before stays (with the guide open on it)
+  const { value: run, progress, last } = useSteps(() => hw.samplingSteps(n, rho, B, hw.DEFAULT_SEED, { slice: reducedMotion() ? B + 1 : view.samplingSlice(n) }), `${n}|${rho}|${B}|${replay}`);
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const steps = hw.samplingSteps(n, rho, B, hw.DEFAULT_SEED, { slice: reduced ? B + 1 : view.samplingSlice(n) });
-    let frame = 0;
-    const tick = () => {
-      const step = steps.next();
-      if (step.done) {
-        setProgress({ key: runKey, run: step.value });
-        onResult(step.value);
-      } else {
-        setProgress({ key: runKey, partial: { ...step.value, rho, n } });
-        frame = requestAnimationFrame(tick);
-      }
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [n, rho, B, runKey, onResult]);
-  const current = progress.key === runKey ? progress : { partial: { done: 0, rs: EMPTY, rho, n } };
-  const run = current.run || null;
-  const shown = run || (current.partial.rs.length ? current.partial : null);
-  const chart = useMemo(() => (shown ? hw.samplingChart({ rs: shown.rs, rho, n }, { decimal: F.decimal }) : null), [shown, rho, n, F]);
+    if (run) onResult(run);
+  }, [run, onResult]);
+  const done = progress ? progress.done : 0;
+  const shown = useMemo(() => run || (progress ? { rs: progress.rs, rho, n } : last), [run, progress, last, rho, n]);
+  const chart = useMemo(() => (shown ? hw.samplingChart(shown, { decimal: F.decimal }) : null), [shown, F]);
   const mean = useMemo(() => hw.rMean(rho, n), [rho, n]);
   const legend = useMemo(() => view.legends.sampling(text), [text]);
   const tip = useMemo(() => (chart ? view.tips.sampling(chart, text.tips) : null), [chart, text]);
@@ -559,17 +447,17 @@ const TrySampling = ({ onResult, text, palette }) => {
       <p>{T.intro}</p>
       <Slider id="hw8-sampling-n" label={T.nLabel(n)} valueText={F.int(n)} max={hw.SAMPLING_SIZES.length - 1} value={params.n} onChange={(v) => setParams((p) => ({ ...p, n: v }))} />
       <Slider id="hw8-sampling-rho" label={T.rhoLabel(rho)} valueText={F.num(rho, 2)} max={hw.SAMPLING_RHOS.length - 1} value={params.rho} onChange={(v) => setParams((p) => ({ ...p, rho: v }))} />
-      <Choices label={T.countLabel(B)} options={hw.SAMPLING_COUNTS.map((v, i) => [i, F.int(v)])} value={params.B} onChange={(v) => setParams((p) => ({ ...p, B: v }))} />
+      <Choices name="samples" label={T.countLabel(B)} options={hw.SAMPLING_COUNTS.map((v, i) => [i, F.int(v)])} value={params.B} onChange={(v) => setParams((p) => ({ ...p, B: v }))} />
       <p className="hw1-buttons">
         <button type="button" className="button" onClick={() => setReplay((v) => v + 1)}>{T.run}</button>
       </p>
       {chart && (
         <div className="hw1-charts">
-          <Figure title={T.chartTitle(n, rho, run ? B : current.partial.done)} draw={hw.drawHistogram} data={chart} palette={palette} tip={tip} wide legend={legend} />
+          <Figure name="trySampling/hist" title={T.chartTitle(n, rho, run ? B : done)} draw={hw.drawHistogram} data={chart} palette={palette} tip={tip} wide legend={legend} />
         </div>
       )}
       <div className="hw1-caption hw4-line" aria-live={run ? 'polite' : 'off'}>
-        <p><strong>{run ? T.result(run, mean) : T.running(current.partial.done, B)}</strong></p>
+        <p><strong>{run ? T.result(run, mean) : T.running(done, B)}</strong></p>
       </div>
     </div>
   );
@@ -686,7 +574,8 @@ const TryLine = ({ points, m, names, text, palette }) => {
   const parts = hw.functionalParts(m, line.a, line.b);
   const lineChart = useMemo(() => view.lineData(points, m, line, names, F.decimal), [points, m, line, names, F]);
   const plane = useMemo(() => view.functionalData(m, line, { centred, decimal: F.decimal, names: { a: 'a', b: 'b', centred: "a'" } }), [m, line, centred, F]);
-  const lineLegend = useMemo(() => view.legends.line(text), [text]);
+  const residuals = view.drawsResiduals(points);
+  const lineLegend = useMemo(() => view.legends.line(text, { residuals }), [text, residuals]);
   const planeLegend = useMemo(() => view.legends.functional(text), [text]);
   const lineTip = useMemo(() => view.tips.scatter(lineChart.groups, m, names, text.tips), [lineChart, m, names, text]);
   const planeTip = useMemo(() => view.tips.functional(m, line, centred, text.tips), [m, line, centred, text]);
@@ -701,10 +590,10 @@ const TryLine = ({ points, m, names, text, palette }) => {
         <button type="button" className="button alt" onClick={() => setLine(view.lineStart(m))}>{T.restart}</button>
       </p>
       <div className="hw1-charts">
-        <Figure title={T.lineTitle(names)} draw={hw.drawPlane} data={lineChart.data} palette={palette} tip={lineTip} legend={lineLegend} note={points.xs.length > view.RESIDUALS_LIMIT ? T.tooMany : null} />
-        <Figure title={T.planeTitle(centred)} draw={hw.drawPlane} data={plane} palette={palette} tip={planeTip} legend={planeLegend} />
+        <Figure name="tryLine/line" title={T.lineTitle(names)} draw={hw.drawPlane} data={lineChart.data} palette={palette} tip={lineTip} legend={lineLegend} note={residuals ? null : T.tooMany} />
+        <Figure name="tryLine/plane" title={T.planeTitle(centred)} draw={hw.drawPlane} data={plane} palette={palette} tip={planeTip} legend={planeLegend} />
       </div>
-      <Choices label={T.axisLabel} options={[[false, T.axes.a], [true, T.axes.centred]]} value={centred} onChange={setCentred} />
+      <Choices name="axis" label={T.axisLabel} options={[[false, T.axes.a], [true, T.axes.centred]]} value={centred} onChange={setCentred} />
       <div tabIndex={0} className="hw1-scroll">
         <table className="hw1-table hw1-compact">
           <thead><tr><th scope="col">{T.cols.term}</th><th scope="col">{T.cols.value}</th><th scope="col">{T.cols.zero}</th></tr></thead>
@@ -738,7 +627,7 @@ const Lines = ({ points, m, names, text, palette }) => {
       <Formulas>{L.formulas}</Formulas>
       <p>{L.after}</p>
       <div className="hw1-charts">
-        <Figure title={L.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="lines/scatter" title={L.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <Caption>{L.result(m, names, view.linesAngle(m))}</Caption>
     </>
@@ -758,7 +647,7 @@ const TryRho = ({ text, palette }) => {
       <p>{T.intro}</p>
       <Slider id="hw8-rho" label={T.rhoLabel(sample.rho)} valueText={F.num(sample.rho, 2)} max={hw.RHOS.length - 1} value={index} onChange={setIndex} />
       <div className="hw1-charts">
-        <Figure title={T.chartTitle(sample.rho)} draw={hw.drawPlane} data={sample.data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="tryRho/scatter" title={T.chartTitle(sample.rho)} draw={hw.drawPlane} data={sample.data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <Caption>{T.readout(sample.m, sample.rho, view.linesAngle(sample.m))}</Caption>
     </div>
@@ -819,7 +708,7 @@ const Explained = ({ points, m, names, text, palette }) => {
       <Formulas>{E.formulas}</Formulas>
       <p>{E.after}</p>
       <div className="hw1-charts">
-        <Figure title={E.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} />
+        <Figure name="explained/residuals" title={E.chartTitle(names)} draw={hw.drawPlane} data={chart.data} palette={palette} tip={tip} wide legend={legend} />
       </div>
       <p>{E.reading}</p>
       <TableTitle>{E.tableTitle}</TableTitle>
@@ -868,13 +757,13 @@ const Mean = ({ facts, text, palette }) => {
     <>
       <p>{M.galton(facts.galton)}</p>
       <div className="hw1-charts">
-        <Figure title={M.galtonTitle} draw={hw.drawPlane} data={galton.data} palette={palette} tip={galtonTip} wide legend={galtonLegend} />
+        <Figure name="mean/galton" title={M.galtonTitle} draw={hw.drawPlane} data={galton.data} palette={palette} tip={galtonTip} wide legend={galtonLegend} />
       </div>
       <p>{M.property(facts.galton)}</p>
       <p>{M.security}</p>
       <Slider id="hw8-mean-rho" label={M.rhoLabel(rho)} valueText={F.num(rho, 1)} max={hw.MEAN_RHOS.length - 1} value={index} onChange={setIndex} />
       <div className="hw1-charts">
-        <Figure title={M.hostsTitle(rho)} draw={hw.drawPlane} data={hostsData} palette={palette} tip={hostsTip} wide legend={hostsLegend} />
+        <Figure name="mean/hosts" title={M.hostsTitle(rho)} draw={hw.drawPlane} data={hostsData} palette={palette} tip={hostsTip} wide legend={hostsLegend} />
       </div>
       <Caption>{M.result(hosts)}</Caption>
     </>
@@ -900,11 +789,11 @@ const NslKdd = ({ text, palette, onPairs }) => {
   return (
     <>
       <Paras list={K.paras} />
-      <Choices label={K.methodLabel} options={['pearson', 'spearman'].map((v) => [v, N.methods[v]])} value={params.method} onChange={(method) => set({ method })} />
-      <Choices label={K.classLabel} options={[['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])]} value={params.cls} onChange={(cls) => set({ cls })} />
-      <Choices label={K.transformLabel} options={hw.TRANSFORMS.map((t) => [t, N.transforms[t]])} value={params.transform} onChange={(transform) => set({ transform })} />
+      <Choices name="method" label={K.methodLabel} options={['pearson', 'spearman'].map((v) => [v, N.methods[v]])} value={params.method} onChange={(method) => set({ method })} />
+      <Choices name="matrix-class" label={K.classLabel} options={[['all', N.allClasses], ...hw.CLASSES.map((c) => [c, N.classes[c]])]} value={params.cls} onChange={(cls) => set({ cls })} />
+      <Choices name="matrix-transform" label={K.transformLabel} options={hw.TRANSFORMS.map((t) => [t, N.transforms[t]])} value={params.transform} onChange={(transform) => set({ transform })} />
       <div className="hw1-charts">
-        <Figure title={K.chartTitle(N.methods[params.method], params.cls === 'all' ? N.allClasses : N.classes[params.cls])} draw={hw.drawHeatmap} data={data} palette={palette} tip={tip} wide link={link} />
+        <Figure name="nslkdd/matrix" title={K.chartTitle(N.methods[params.method], params.cls === 'all' ? N.allClasses : N.classes[params.cls])} draw={hw.drawHeatmap} data={data} palette={palette} tip={tip} wide link={link} />
       </div>
       <TableTitle>{K.pairsTitle}</TableTitle>
       <div tabIndex={0} className="hw1-scroll">
@@ -977,14 +866,14 @@ const TryCpa = ({ onResult, text, palette }) => {
       <Slider id="hw8-cpa-sigma" label={T.sigmaLabel(sigma)} valueText={F.num(sigma, 1)} max={hw.CPA_NOISES.length - 1} value={params.sigma} onChange={(v) => set({ sigma: v })} />
       <Slider id="hw8-cpa-traces" label={T.tracesLabel(count)} valueText={F.int(count)} max={hw.CPA_SIZES.length - 1} value={params.N} onChange={(v) => set({ N: v })} />
       <Select id="hw8-cpa-byte" label={T.byteLabel} options={Array.from({ length: 16 }, (_, j) => [j, `${j} (${F.hex(hw.FIPS197_KEY[j])})`])} value={params.byte} onChange={(v) => set({ byte: Number(v) })} />
-      <Choices label={T.targetLabel} options={hw.CPA_TARGETS.map((t) => [t, N.targets[t]])} value={params.target} onChange={(target) => set({ target })} />
+      <Choices name="target" label={T.targetLabel} options={hw.CPA_TARGETS.map((t) => [t, N.targets[t]])} value={params.target} onChange={(target) => set({ target })} />
       <div className="hw1-charts">
-        <Figure title={T.barsTitle(count, params.byte, N.targets[params.target])} draw={hw.drawBars} data={bars} palette={palette} tip={barsTip} wide legend={barsLegend} />
+        <Figure name="tryCpa/bars" title={T.barsTitle(count, params.byte, N.targets[params.target])} draw={hw.drawBars} data={bars} palette={palette} tip={barsTip} wide legend={barsLegend} />
       </div>
       <Caption>{T.result(attack, theory)}</Caption>
       {params.target === 'xor' && <p>{T.xor(attack)}</p>}
       <div className="hw1-charts">
-        <Figure title={T.evolutionTitle(params.byte)} draw={hw.drawLineChart} data={evolution} palette={palette} tip={evolutionTip} wide legend={evolutionLegend} link={view.links.evolution} />
+        <Figure name="tryCpa/evolution" title={T.evolutionTitle(params.byte)} draw={hw.drawLineChart} data={evolution} palette={palette} tip={evolutionTip} wide legend={evolutionLegend} link={view.links.evolution} />
       </div>
       <p>{T.needed(theory, view.stableFrom(rows))}</p>
       <details className="hw2-details">
@@ -1216,7 +1105,7 @@ const Homework8 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-8" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-8" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* 1. La correlazione */}
@@ -1231,7 +1120,7 @@ const Homework8 = () => {
         {usable && (
           <>
             <Title id="hw8-covariance" level={1}>{S.covariance}</Title>
-            <Covariance key={`covariance|${key}`} points={points} m={m} names={names} text={text} palette={palette} />
+            <Covariance points={points} m={m} names={names} text={text} palette={palette} />
 
             <Title id="hw8-geometry" level={1}>{S.geometry}</Title>
             <Geometry m={m} text={text} />
@@ -1265,14 +1154,14 @@ const Homework8 = () => {
         {usable && <TryLine key={`line|${key}`} points={points} m={m} names={names} text={text} palette={palette} />}
 
         <Title id="hw8-lines" level={1}>{S.lines}</Title>
-        {usable && <Lines key={`lines|${key}`} points={points} m={m} names={names} text={text} palette={palette} />}
+        {usable && <Lines points={points} m={m} names={names} text={text} palette={palette} />}
         <TryRho text={text} palette={palette} />
 
         <Title id="hw8-geometric" level={1}>{S.geometric}</Title>
         {usable && <Geometric chosen={chosen} exact={exact} identity={identity} text={text} />}
 
         <Title id="hw8-explained" level={1}>{S.explained}</Title>
-        {usable && <Explained key={`explained|${key}`} points={points} m={m} names={names} text={text} palette={palette} />}
+        {usable && <Explained points={points} m={m} names={names} text={text} palette={palette} />}
 
         <Title id="hw8-inference" level={1}>{S.inference}</Title>
         {usable && <Inference m={m} names={names} text={text} />}

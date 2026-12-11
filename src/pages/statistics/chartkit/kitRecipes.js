@@ -3,7 +3,7 @@
 // un grafico di quella specie si spiega sempre con le stesse parole; chi
 // scrive la guida ci mette la domanda, che cosa sono i dati e la risposta. Una
 // ricetta restituisce una guida come quelle scritte a mano (kitSteps.js).
-import { lastInside, layerOf, sizeOf } from './kitRead.js';
+import { lastInside, layerOf, pointOf, sizeOf, topOf, typicalHeight } from './kitRead.js';
 import { find, guide, light, look, so } from './kitSteps.js';
 
 const on = (v, c) => (typeof v === 'function' ? v(c) : v);
@@ -81,3 +81,50 @@ export const quantiles = ({ ask, what, x = ['quanto doveva essere', 'what it sho
     }),
     so(answer),
   );
+
+// ---------------------------------------------------------------------------
+// Le nuvole di punti, con le rette e le curve che ci passano in mezzo
+// ---------------------------------------------------------------------------
+
+/** What a point of a cloud is. */
+export const PAIRS = ['Ogni punto è una coppia di misure: una in orizzontale, l\'altra in verticale.', 'Each point is a pair of measures: one across, the other upwards.'];
+/** The same, when equal points are drawn once. */
+export const pairs = (c) => (layerOf(c, 'points', 'points').weights ? join(PAIRS, ['I punti più grandi ne contano tanti uguali.', 'The larger points stand for many equal ones.'])(c) : PAIRS);
+/** The axes of a cloud whose measures have names of their own on the chart. */
+export const TWO_MEASURES = { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] };
+
+/**
+ * The two ways to guess one measure from the other, as two lines or two
+ * curves of one cloud ('yx' and 'xy'). `what`: what they are, a line or a
+ * curve; `steps`: more steps before the answer.
+ */
+export const bothWays = ({ ask, what, steps = [], answer }) =>
+  guide(
+    ask,
+    look(pairs, TWO_MEASURES),
+    light('yx', [`Questa ${what[0]} è fatta per indovinare l'altezza sapendo dove si è in orizzontale: rende piccoli gli errori in verticale.`, `This ${what[1]} is made to guess the height from the place across: it keeps the vertical errors small.`]),
+    light('xy', ['Questa fa il contrario: conosce l\'altezza e indovina il posto in orizzontale. Rende piccoli gli errori di lato.', 'This one does the opposite: it knows the height and guesses the place across. It keeps the sideways errors small.']),
+    ...steps,
+    so(answer),
+  );
+
+/** What is left after a prediction, point by point, around zero; `steps`: what to look at in it. */
+export const leftOver = ({ ask, steps }) =>
+  guide(
+    ask,
+    look(['Ogni punto dice di quanto la previsione ha sbagliato. Sopra lo zero il valore vero era più alto, sotto più basso.', 'Each point says by how much the prediction was off. Above zero the true value was higher, below it lower.'], { x: TWO_MEASURES.x, y: ['di quanto si è sbagliato', 'how far off it was'] }),
+    ...steps,
+    so(['Se il modello è buono resta una nuvola senza forma. Se si vede ancora un disegno, una curva o un ventaglio, il modello non ha capito qualcosa.', 'If the model is good, a shapeless cloud is left. If a pattern still shows, a curve or a fan, the model has missed something.']),
+  );
+
+/** The point of a cloud of errors that is furthest from zero, to find, and how it compares with a typical one. */
+export const worstError = (part = 'points') => {
+  const cloud = (c) => layerOf(c, part, 'points');
+  const worst = (c) => pointOf(cloud(c), topOf(cloud(c), (x, y) => Math.abs(y)));
+  return find(worst, {
+    part,
+    quiet: true,
+    text: ['Trovate l\'errore più grande, il punto più lontano dallo zero: passateci sopra, o toccatelo.', 'Find the largest error, the point furthest from zero: move over it, or tap it.'],
+    after: (c) => [`Qui si sbaglia di ${c.F.sig(Math.abs(worst(c).y), 3)}, ${c.F.fold(Math.abs(worst(c).y) / typicalHeight(cloud(c)))} volte il solito.`, `Here it is off by ${c.F.sig(Math.abs(worst(c).y), 3)}, ${c.F.fold(Math.abs(worst(c).y) / typicalHeight(cloud(c)))} times as much as usual.`],
+  });
+};

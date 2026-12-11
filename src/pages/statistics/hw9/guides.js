@@ -8,8 +8,8 @@
 // 'sezione/grafico', lo stesso nella pagina e nel programma.
 import * as hw from './homework9.js';
 import * as view from './view.js';
-import { explainedBy, heightAt, highest, last, layerOf, middleOf, sizeOf, valueAt, valuesOf } from '../chartkit/kitRead.js';
-import { HIGHEST_BAR, POWERS, TALLER, THE_TIME, join, quantiles, staircase } from '../chartkit/kitRecipes.js';
+import { explainedBy, heightAt, highest, last, layerOf, linkOf, middleOf, sizeOf, typicalHeight, valueAt, valuesOf } from '../chartkit/kitRead.js';
+import { HIGHEST_BAR, POWERS, TALLER, THE_TIME, TWO_MEASURES, bothWays, join, leftOver, pairs, quantiles, staircase } from '../chartkit/kitRecipes.js';
 import { find, guide, light, look, move, pick, sketch, so, tell, watch } from '../chartkit/kitSteps.js';
 
 // ---------------------------------------------------------------------------
@@ -389,22 +389,15 @@ const rLaw = guide(
   so(['Sì, e succede spesso quando i dati sono pochi. Prima di credere a un legame, guardate quante coppie ci sono.', 'Yes, and it often happens when the data are few. Before believing in a link, look at how many pairs there are.']),
 );
 
-const trianglesOf = (c) => {
-  const cloud = layerOf(c, 'points', 'points');
-  return view.trianglesFacts(Array.from(cloud.xs), Array.from(cloud.ys), c.params.mode);
-};
-const linkOf = (c) => {
-  const t = trianglesOf(c);
-  return t && !t.constant ? t.r : NaN;
-};
+const inARow = (c) => linkOf(layerOf(c, 'points', 'points'));
 const triangles = guide(
   ['Quanto sono lontani i punti dallo stare in fila?', 'How far are the points from lying in a row?'],
   look(['Ogni tre punti fanno un triangolo. Se i tre punti sono in fila, il triangolo è schiacciato e non occupa spazio.', 'Every three points make a triangle. If the three are in a row, the triangle is flat and takes no room.'], { x: ['x', 'x'], y: ['y', 'y'] }),
   light('largest', ['Questo è il più grande di tutti: c\'entra quasi sempre il punto più fuori posto.', 'This is the largest of all: the point most out of place almost always has a part in it.']),
-  move(null, (p, c) => Math.abs(linkOf(c)) >= 0.9, ['Trascinate i punti più lontani verso la fila degli altri, finché r supera 0,9 (o scende sotto -0,9).', 'Drag the points that lie furthest towards the row of the others, until r goes above 0.9 (or below -0.9).'], {
+  move(null, (p, c) => Math.abs(inARow(c)) >= 0.9, ['Trascinate i punti più lontani verso la fila degli altri, finché r supera 0,9 (o scende sotto -0,9).', 'Drag the points that lie furthest towards the row of the others, until r goes above 0.9 (or below -0.9).'], {
     after: ['I triangoli si sono schiacciati, e il colore è quasi sparito.', 'The triangles have flattened, and the colour has almost gone.'],
   }),
-  so((c) => [`Lo dice la somma dei triangoli: se è zero i punti sono in fila e r vale 1 o -1. Adesso r è ${c.F.num(linkOf(c), 2)}.`, `The sum of the triangles tells: if it is zero the points are in a row and r is 1 or -1. Now r is ${c.F.num(linkOf(c), 2)}.`]),
+  so((c) => [`Lo dice la somma dei triangoli: se è zero i punti sono in fila e r vale 1 o -1. Adesso r è ${c.F.num(inARow(c), 2)}.`, `The sum of the triangles tells: if it is zero the points are in a row and r is 1 or -1. Now r is ${c.F.num(inARow(c), 2)}.`]),
 );
 
 const means = guide(
@@ -486,7 +479,6 @@ const evasion = guide(
 // 2. La regressione con una parabola
 // ---------------------------------------------------------------------------
 
-const ROW = ['Ogni punto è una coppia di misure: una in orizzontale, l\'altra in verticale.', 'Each point is a pair of measures: one across, the other upwards.'];
 /** How much the line and the parabola of a chart explain. */
 const line = (c) => explainedBy(layerOf(c, 'points', 'points'), layerOf(c, 'line', 'lines'));
 const parabola = (c) => (layerOf(c, 'parabola', 'curves') ? explainedBy(layerOf(c, 'points', 'points'), layerOf(c, 'parabola', 'curves')) : line(c));
@@ -496,7 +488,7 @@ const EXPLAINED = (c) => [`La retta spiega ${c.F.hundred(line(c))} parti su 100 
 
 const scatter = guide(
   ['Una curva racconta i dati meglio di una retta?', 'Does a curve tell the data better than a line?'],
-  look(ROW, { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
+  look(pairs, TWO_MEASURES),
   light('line', THE_LINE),
   light('parabola', THE_CURVE),
   so((c) => join(EXPLAINED, parabola(c) - line(c) < 0.02 ? ['Piegarsi, qui, non serve quasi a niente.', 'Here bending is hardly any use.'] : parabola(c) - line(c) < 0.15 ? ['Piegarsi, qui, aiuta un po\'.', 'Here bending helps a little.'] : ['Piegarsi, qui, cambia tutto.', 'Here bending changes everything.'])(c)),
@@ -504,39 +496,32 @@ const scatter = guide(
 
 const tryParabola = guide(
   ['Quanto conta un punto solo?', 'How much does a single point matter?'],
-  look(['Questi punti sono vostri: si trascinano, e con un clic nel vuoto se ne aggiunge uno. La retta e la parabola li inseguono.', 'These points are yours: drag them, or click an empty place to add one. The line and the parabola chase them.'], { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
+  look(['Questi punti sono vostri: si trascinano, e con un clic nel vuoto se ne aggiunge uno. La retta e la parabola li inseguono.', 'These points are yours: drag them, or click an empty place to add one. The line and the parabola chase them.'], TWO_MEASURES),
   move(null, (p, c) => parabola(c) < 0.9, (c) => [`Adesso la parabola passa quasi per tutti i punti. Rovinatela: trascinate un punto finché spiega meno di ${c.F.int(90)} parti su 100.`, `Now the parabola goes through almost every point. Spoil it: drag a point until it accounts for less than ${c.F.int(90)} parts out of 100.`], {
     after: EXPLAINED,
   }),
   so(['Molto, se sta lontano dagli altri: gli errori si contano al quadrato, e uno grande pesa più di tanti piccoli.', 'A lot, if it lies far from the others: errors are counted squared, and one large error weighs more than many small ones.']),
 );
 
-const two = guide(
-  ['Prevedere y da x è lo stesso che prevedere x da y?', 'Is predicting y from x the same as x from y?'],
-  look(ROW, { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
-  light('yx', ['Questa curva è fatta per indovinare l\'altezza sapendo dove si è in orizzontale: rende piccoli gli errori in verticale.', 'This curve is made to guess the height from the place across: it keeps the vertical errors small.']),
-  light('xy', ['Questa fa il contrario: conosce l\'altezza e indovina il posto in orizzontale. Rende piccoli gli errori di lato.', 'This one does the opposite: it knows the height and guesses the place across. It keeps the sideways errors small.']),
-  so(['No: sono due domande diverse, e hanno due risposte diverse. Coinciderebbero solo se i punti stessero tutti sulla stessa curva.', 'No: they are two different questions, with two different answers. They would agree only if the points all lay on the same curve.']),
-);
+const two = bothWays({
+  ask: ['Prevedere y da x è lo stesso che prevedere x da y?', 'Is predicting y from x the same as x from y?'],
+  what: ['curva', 'curve'],
+  answer: ['No: sono due domande diverse, e hanno due risposte diverse. Coinciderebbero solo se i punti stessero tutti sulla stessa curva.', 'No: they are two different questions, with two different answers. They would agree only if the points all lay on the same curve.'],
+});
 
-/** How spread out the errors of a model are: the size of a typical one. */
-const typical = (c, part) => {
-  const cloud = layerOf(c, part, 'points');
-  const w = (i) => (cloud.weights ? cloud.weights[i] : 1);
-  return Math.sqrt(Array.from(cloud.ys).reduce((s, y, i) => s + w(i) * y * y, 0) / sizeOf(cloud));
-};
-const residuals = guide(
-  ['Che cosa resta dopo aver fatto la previsione?', 'What is left after the prediction?'],
-  look(['Ogni punto dice di quanto la previsione ha sbagliato. Sopra lo zero il valore vero era più alto, sotto più basso.', 'Each point says by how much the prediction was off. Above zero the true value was higher, below it lower.'], { x: ['la prima misura', 'the first measure'], y: ['di quanto si è sbagliato', 'how far off it was'] }),
-  light('line', (c) => [`Gli errori della retta: in genere sbaglia di ${c.F.sig(typical(c, 'line'), 2)}.`, `The errors of the line: it is typically off by ${c.F.sig(typical(c, 'line'), 2)}.`]),
-  light('parabola', (c) => [`Gli errori della parabola: in genere ${c.F.sig(typical(c, 'parabola'), 2)}. Mai più di quelli della retta, perché può fare tutto quello che fa lei.`, `The errors of the parabola: typically ${c.F.sig(typical(c, 'parabola'), 2)}. Never more than those of the line, because it can do all that the line does.`]),
-  so(['Se il modello è buono resta una nuvola senza forma. Se si vede ancora un disegno, una curva o un ventaglio, il modello non ha capito qualcosa.', 'If the model is good, a shapeless cloud is left. If a pattern still shows, a curve or a fan, the model has missed something.']),
-);
+const typical = (c, part) => c.F.sig(typicalHeight(layerOf(c, part, 'points')), 2);
+const residuals = leftOver({
+  ask: ['Che cosa resta dopo aver fatto la previsione?', 'What is left after the prediction?'],
+  steps: [
+    light('line', (c) => [`Gli errori della retta: in genere sbaglia di ${typical(c, 'line')}.`, `The errors of the line: it is typically off by ${typical(c, 'line')}.`]),
+    light('parabola', (c) => [`Gli errori della parabola: in genere ${typical(c, 'parabola')}. Mai più di quelli della retta, perché può fare tutto quello che fa lei.`, `The errors of the parabola: typically ${typical(c, 'parabola')}. Never more than those of the line, because it can do all that the line does.`]),
+  ],
+});
 
 const bend = (p) => hw.CURVATURES[p['eq-c']];
 const equality = guide(
   ['Quando la curva non serve a niente?', 'When is the curve of no use?'],
-  look((c) => [`${c.F.int(sizeOf(layerOf(c, 'points', 'points')))} punti inventati, che seguono una curva e poi si sparpagliano un po'. Quanto la curva è piegata lo decidete voi.`, `${c.F.int(sizeOf(layerOf(c, 'points', 'points')))} made-up points, which follow a curve and then scatter a little. How bent the curve is, you decide.`], { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
+  look((c) => [`${c.F.int(sizeOf(layerOf(c, 'points', 'points')))} punti inventati, che seguono una curva e poi si sparpagliano un po'. Quanto la curva è piegata lo decidete voi.`, `${c.F.int(sizeOf(layerOf(c, 'points', 'points')))} made-up points, which follow a curve and then scatter a little. How bent the curve is, you decide.`], TWO_MEASURES),
   move('eq-c', (p) => Math.abs(bend(p)) < 1e-9, ['Raddrizzate la curva: portate la curvatura a zero.', 'Straighten the curve: bring the curvature to zero.'], { after: EXPLAINED }),
   move('eq-c', (p) => Math.abs(bend(p)) >= 1.5, (c) => [`Ora piegatela forte: almeno ${c.F.plain(1.5)}, oppure ${c.F.plain(-1.5)}.`, `Now bend it hard: at least ${c.F.plain(1.5)}, or ${c.F.plain(-1.5)}.`], { after: EXPLAINED }),
   so(['Quando i dati non si piegano: allora la parabola si raddrizza e diventa la retta. Non può fare peggio, ma solo un po\' meglio per caso.', 'When the data do not bend: then the parabola straightens and becomes the line. It cannot do worse, only a little better by chance.']),
@@ -578,7 +563,7 @@ const degrees = guide(
 
 const degreesFit = guide(
   ['Che cosa fa una curva troppo libera?', 'What does a curve with too much freedom do?'],
-  look(ROW, { x: ['la prima misura', 'the first measure'], y: ['la seconda', 'the second'] }),
+  look(pairs, TWO_MEASURES),
   watch(['Premete Avvia: a ogni passo la curva può fare una piega in più.', 'Press Play: at every step the curve may bend once more.'], {
     after: ['Si agita sempre di più, soprattutto ai bordi, dove di punti ce ne sono pochi.', 'It wriggles more and more, above all at the edges, where there are few points.'],
   }),

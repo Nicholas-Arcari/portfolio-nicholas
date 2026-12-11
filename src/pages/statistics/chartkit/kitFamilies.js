@@ -30,9 +30,9 @@ export function special(points, goal) {
   return pick ? { x, y } : null;
 }
 
-// the same for a list of bars or cells, by their place in the list
+// the same for a list of bars or cells, by their place in the list; the values may be a typed array
 const specialIndex = (values, goal) => {
-  const at = special(values.map((v, i) => [i, v]).filter(([, v]) => finite(v)), goal);
+  const at = special(Array.from(values, (v, i) => [i, v]).filter(([, v]) => finite(v)), goal);
   return at && { index: at.x };
 };
 
@@ -56,9 +56,9 @@ const LINES = family({
 const BARS = family({
   parts: (d) => ['bars', ...(d.expected === null || d.expected === undefined ? [] : ['expected']), ...(d.highlight === undefined || d.highlight === null ? [] : ['highlight'])],
   trace(d, part = 'bars') {
-    if (part === 'bars') return d.values.map((v, i) => [i + 0.5, v]);
+    if (part === 'bars') return Array.from(d.values, (v, i) => [i + 0.5, v]);
     if (part !== 'expected' || d.expected === null || d.expected === undefined) return null;
-    return d.values.map((v, i) => [i + 0.5, Array.isArray(d.expected) ? d.expected[i] : d.expected]);
+    return Array.from(d.values, (v, i) => [i + 0.5, typeof d.expected === 'number' ? d.expected : d.expected[i]]);
   },
   place: (d, goal) => specialIndex(d.values, goal),
   enter: 'grow',
@@ -99,7 +99,7 @@ const GUESSES = family({
   enter: 'grow',
 });
 
-const ROWS = family({ parts: (d) => (d.rows[0] ? d.rows[0].values.map((v, j) => `seg:${j}`) : []) });
+const ROWS = family({ parts: (d) => (d.rows[0] ? Array.from(d.rows[0].values, (v, j) => `seg:${j}`) : []) });
 const GROUPS = family({
   parts: (d) => d.series.map((s, i) => `series:${i}`),
   enter: 'grow',

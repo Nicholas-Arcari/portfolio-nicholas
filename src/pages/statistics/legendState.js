@@ -29,5 +29,17 @@ export function useHiddenParts(items) {
   return [hidden, toggle, parts];
 }
 
+/**
+ * One legend for a group of charts. Returns `chart`, the props of each chart
+ * of the group ({ off, lit }: what is hidden, what is lit), `legend`, those
+ * of the ChartLegend under them, and `off`, the hidden parts, for a table
+ * that follows the same legend.
+ */
+export function useSharedLegend(items) {
+  const [hidden, toggle, off] = useHiddenParts(items);
+  const [lit, setLit] = useState(null);
+  return { off, chart: { off, lit }, legend: { items, hidden, onToggle: toggle, onPoint: setLit } };
+}
+
 /** Whether a part is on screen: not covered by a hidden item. */
 export const partShown = (items, hidden, part) => !hiddenParts(items, hidden).includes(part);

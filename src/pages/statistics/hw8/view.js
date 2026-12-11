@@ -112,6 +112,7 @@ export function datasetLabel(choice, text) {
 
 /** Above this many points the residuals are not drawn: they would cover everything. */
 export const RESIDUALS_LIMIT = 2500;
+export const drawsResiduals = (points) => points.xs.length <= RESIDUALS_LIMIT;
 
 const residualSegments = (xs, ys, a, b) => {
   const list = new Float64Array(4 * xs.length);
@@ -140,7 +141,7 @@ export function scatterData(points, m, names, { both = true, lines = true, resid
   if (quadrants) data.quadrants = { x: m.meanX, y: m.meanY, part: 'quadrants' };
   if (lines && m.byx !== null) data.lines.push({ a: m.ayx, b: m.byx, along: 'x', color: 1, part: 'yx' });
   if (both && m.bxy !== null) data.lines.push({ a: m.axy, b: m.bxy, along: 'y', color: 2, dashed: true, part: 'xy' });
-  if (residuals && m.byx !== null && points.xs.length <= RESIDUALS_LIMIT) data.segments = [{ list: residualSegments(points.xs, points.ys, m.ayx, m.byx), part: 'residuals' }];
+  if (residuals && m.byx !== null && drawsResiduals(points)) data.segments = [{ list: residualSegments(points.xs, points.ys, m.ayx, m.byx), part: 'residuals' }];
   return { data, groups };
 }
 
@@ -196,7 +197,7 @@ export function lineData(points, m, line, names, decimal = '.') {
     { a: line.a, b: line.b, along: 'x', color: 'highlight', part: 'line' },
     { a: m.ayx, b: m.byx, along: 'x', color: 1, dashed: true, width: 1.5, part: 'best' },
   ];
-  if (points.xs.length <= RESIDUALS_LIMIT) data.segments = [{ list: residualSegments(points.xs, points.ys, line.a, line.b), part: 'residuals', color: 'highlight', alpha: 0.55 }];
+  if (drawsResiduals(points)) data.segments = [{ list: residualSegments(points.xs, points.ys, line.a, line.b), part: 'residuals', color: 'highlight', alpha: 0.55 }];
   data.markers = [];
   return { data, groups };
 }
@@ -388,12 +389,14 @@ export const legends = {
     { label: text.legends.fisher, color: 3, dashed: true, parts: ['fisher'] },
     { label: text.legends.rho, paletteKey: 'reference', dashed: true, parts: ['marker'] },
   ],
-  line: (text) => [
-    { label: text.legends.points, color: 0, box: true, parts: ['points'] },
-    { label: text.legends.yourLine, paletteKey: 'highlight', parts: ['line'] },
-    { label: text.legends.yourResiduals, paletteKey: 'highlight', box: true, parts: ['residuals'] },
-    { label: text.legends.best, color: 1, dashed: true, parts: ['best'] },
-  ],
+  // the residuals last: where there are too many to draw them, the other items keep their places
+  line: (text, { residuals = true } = {}) =>
+    [
+      { label: text.legends.points, color: 0, box: true, parts: ['points'] },
+      { label: text.legends.yourLine, paletteKey: 'highlight', parts: ['line'] },
+      { label: text.legends.best, color: 1, dashed: true, parts: ['best'] },
+      residuals && { label: text.legends.yourResiduals, paletteKey: 'highlight', box: true, parts: ['residuals'] },
+    ].filter(Boolean),
   functional: (text) => [
     { label: text.legends.levels, color: 6, parts: ['levels'] },
     { label: text.legends.currentLevel, paletteKey: 'highlight', dashed: true, parts: ['current'] },
