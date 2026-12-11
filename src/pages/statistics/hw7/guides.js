@@ -81,14 +81,14 @@ const paths = guide(
   light(BAND_LINES, (c) => {
     const [lo, hi] = zone(c);
     return [
-      `Le due linee tratteggiate chiudono la zona buona: il valore vero, ${c.F.hundred((lo + hi) / 2)} su 100, con uno sbaglio di ${c.F.hundred((hi - lo) / 2)} al massimo.`,
-      `The two dashed lines bound the good zone: the true value, ${c.F.hundred((lo + hi) / 2)} out of 100, give or take ${c.F.hundred((hi - lo) / 2)}.`,
+      `La linea rossa in mezzo è il valore vero, ${c.F.hundred((lo + hi) / 2)} su 100. Le due accanto chiudono la zona buona: uno sbaglio di ${c.F.hundred((hi - lo) / 2)} al massimo.`,
+      `The red line in the middle is the true value, ${c.F.hundred((lo + hi) / 2)} out of 100. The two next to it bound the good zone: an error of ${c.F.hundred((hi - lo) / 2)} at most.`,
     ];
   }),
   watch(['Premete Avvia: come si muovono le linee all\'inizio, e come dopo?', 'Press Play: how do the lines move at the start, and how later?'], {
     after: (c) => [`All'inizio saltano: su ${c.F.int(10)} connessioni un solo falso allarme pesa tantissimo. Su ${c.F.int(10000)} non si nota nemmeno.`, `At the start they jump: out of ${c.F.int(10)} connections a single false alarm weighs a lot. Out of ${c.F.int(10000)} nobody would notice it.`],
   }),
-  move('epsilon', (p) => p.epsilon <= 0.005, ['Adesso pretendete di più: trascinate una delle linee tratteggiate verso il centro, finché la zona buona è la più stretta possibile.', 'Now ask for more: drag one of the dashed lines towards the middle, until the good zone is as narrow as it gets.'], {
+  move('epsilon', (p) => p.epsilon <= 0.005, ['Adesso pretendete di più: trascinate verso il centro una delle due linee rosse esterne, finché la zona buona è la più stretta possibile.', 'Now ask for more: drag one of the two outer red lines towards the middle, until the good zone is as narrow as it gets.'], {
     handle: 'up',
     after: ['Le linee ci entrano lo stesso, solo più tardi.', 'The lines get in all the same, only later.'],
   }),
@@ -628,7 +628,7 @@ const thresholds = (c) => [2, 1].map((k) => `series:${c.data.series.length - k}`
 const wald = guide(
   ['Quante password sbagliate prima di bloccare?', 'How many wrong passwords before blocking?'],
   look(['Ogni linea è un indirizzo che prova a entrare: sale a ogni password sbagliata, scende a ogni accesso riuscito.', 'Each line is an address trying to log in: it goes up at every wrong password, down at every successful login.'], { x: ATTEMPTS, y: SUSPICION }),
-  light(thresholds, ['Sopra la linea tratteggiata alta l\'indirizzo si blocca, sotto quella bassa si lascia passare. In mezzo si aspetta il prossimo tentativo.', 'Above the high dashed line the address is blocked, below the low one it is let through. In between, one waits for the next attempt.']),
+  light(thresholds, ['Sopra la linea alta l\'indirizzo si blocca, sotto quella bassa si lascia passare. In mezzo si aspetta il prossimo tentativo.', 'Above the high line the address is blocked, below the low one it is let through. In between, one waits for the next attempt.']),
   watch(['Premete Avvia e seguite i due indirizzi: un utente vero e un attaccante.', 'Press Play and follow the two addresses: a real user and an attacker.'], {
     after: (c) => {
       const [user, attacker] = [ended(c, 0), ended(c, 1)];
@@ -673,7 +673,7 @@ const campaign = guide(
         : [`Dopo ${c.F.int(last(c.data.x))} giorni dicono quasi la stessa cosa: ${a} e ${b} su 100. E i dubbi si sono ristretti.`, `After ${c.F.int(last(c.data.x))} days they say almost the same thing: ${a} and ${b} out of 100. And the doubts have narrowed.`];
     },
   }),
-  move('rate', (p) => p.rate >= 0.25, (c) => [`Ora fate cliccare molte più persone: trascinate la linea tratteggiata ad almeno il ${c.F.hundred(0.25)}%.`, `Now let many more people click: drag the dashed line to at least ${c.F.hundred(0.25)}%.`], {
+  move('rate', (p) => p.rate >= 0.25, (c) => [`Ora fate cliccare molte più persone: trascinate la linea orizzontale ad almeno il ${c.F.hundred(0.25)}%.`, `Now let many more people click: drag the horizontal line to at least ${c.F.hundred(0.25)}%.`], {
     handle: 'rate',
     after: ['Cambia idea anche chi era partito con un\'opinione: i dati parlano più forte.', 'Even the one who started with an opinion changes their mind: the data speak louder.'],
   }),
@@ -780,13 +780,13 @@ const logOdds = guide(
 const wrongIdea = hw.PRIORS.wrong;
 const means = guide(
   ['Un\'idea sbagliata si corregge da sola?', 'Does a wrong idea correct itself?'],
-  look(['Due analisti stimano quanti cliccano, con sempre più e-mail. Le linee sono le loro stime, le fasce i loro dubbi, la tratteggiata è il valore vero.', 'Two analysts estimate how many click, with more and more e-mails. The lines are their estimates, the bands their doubts, the dashed one is the true value.'], { x: ['quante e-mail', 'how many e-mails'], y: CLICKERS }),
+  look(['Due analisti stimano quanti cliccano, con sempre più e-mail. Le linee sono le loro stime, le fasce i loro dubbi, quella orizzontale è il valore vero.', 'Two analysts estimate how many click, with more and more e-mails. The lines are their estimates, the bands their doubts, the horizontal one is the true value.'], { x: ['quante e-mail', 'how many e-mails'], y: CLICKERS }),
   light('series:0', ['Questo è partito senza nessuna idea: all\'inizio è incerto, ma gira già intorno al valore vero.', 'This one started with no idea: uncertain at first, but already around the true value.']),
   sketch('series:1', (c) => [`L'altro è partito convinto che fossero ${c.F.hundred(wrongIdea[0] / (wrongIdea[0] + wrongIdea[1]))} su 100. Disegnate dove va la sua stima, con sempre più e-mail.`, `The other started sure that they were ${c.F.hundred(wrongIdea[0] / (wrongIdea[0] + wrongIdea[1]))} out of 100. Draw where that estimate goes, with more and more e-mails.`], {
     given: 0.12,
     after: (c) => [`Ci mette tanto: con ${c.F.int(100)} e-mail dice ancora ${c.F.hundred(valueAt(c, 1, 100))} su 100. Ma alla fine arriva dove è arrivato l'altro.`, `It takes a long time: with ${c.F.int(100)} e-mails it still says ${c.F.hundred(valueAt(c, 1, 100))} out of 100. But in the end it gets where the other one got.`],
   }),
-  move('rate', moved('rate'), ['Trascinate la linea tratteggiata: cambiate il valore vero.', 'Drag the dashed line: change the true value.'], {
+  move('rate', moved('rate'), ['Trascinate la linea orizzontale: cambiate il valore vero.', 'Drag the horizontal line: change the true value.'], {
     handle: 'rate',
     after: ['Lo inseguono tutti e due: chi era partito senza idee ci arriva prima.', 'Both chase it: the one who started with no idea gets there first.'],
   }),

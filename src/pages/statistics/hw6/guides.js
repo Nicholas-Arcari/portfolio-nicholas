@@ -159,7 +159,7 @@ const dependence = guide(
   }),
   light('series:1', (c) => {
     const often = c.F.often(10 ** limitOf(c));
-    return [`La linea tratteggiata è il limite scelto. Sotto, il caso ci arriverebbe meno di ${often}: allora si dice che il legame c'è.`, `The dashed line is the chosen limit. Below it, chance would get there less than ${often}: then one says that the link is there.`];
+    return [`La linea orizzontale è il limite scelto. Sotto, il caso ci arriverebbe meno di ${often}: allora si dice che il legame c'è.`, `The horizontal line is the chosen limit. Below it, chance would get there less than ${often}: then one says that the link is there.`];
   }),
   sketch('series:0', ['Continuatela voi: aumentando i dati, la linea sale, scende o resta dov\'è?', 'Go on with it yourself: with more data, does the line go up, go down or stay where it is?'], {
     given: 0.25,
