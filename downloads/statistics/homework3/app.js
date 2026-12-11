@@ -2735,9 +2735,10 @@ const so = (text, more = {}) => tell(text, { so: true, ...more });
 /**
  * A place to find on the chart with the pointer or with a finger: 'max',
  * 'min', 'first', 'last' of a part (its family knows where), or a function
- * (c) => { x, y } or { index }, or a list of them when any will do. Once
- * found, what the label of the chart says there goes in the card, followed
- * by `after`; with `quiet` only `after` does.
+ * (c) => { x, y } or { index }, or a list of them when any will do, the best
+ * one first. Once found, what the label of the chart says there goes in the
+ * card, followed by `after`; with `quiet` only `after` does. The words of
+ * `after` know which place was found: c.found.
  */
 const find = (goal, { part = null, text = null, after = null, quiet = false, ...more } = {}) => ({ kind: 'find', goal, part, text, after, quiet, ...more });
 
@@ -2914,6 +2915,12 @@ const TALLER = ['Più è alta, più sono.', 'The taller, the more there are.'];
 const HIGHEST_BAR = ['Trovate la barra più alta: passateci sopra, o toccatela.', 'Find the tallest bar: move over it, or tap it.'];
 /** A logarithmic scale from the bottom up. */
 const POWERS = ['Ogni riga della griglia vale 10 volte quella sotto.', 'Every line of the grid is worth 10 times the one below.'];
+/** The same, when a line may be worth more than 10 times the one below: it looks at the grid of the chart. */
+const gridOf = (c) => {
+  const [low, next] = c.data.yTicks;
+  const times = c.F.int(next / low);
+  return [`Ogni riga della griglia vale ${times} volte quella sotto.`, `Every line of the grid is worth ${times} times the one below.`];
+};
 /** A time axis. */
 const THE_TIME = ['il tempo che passa', 'time goes by'];
 
@@ -3024,7 +3031,7 @@ const worstError = (part = 'points') => {
   });
 };
 
-return { join, TALLER, HIGHEST_BAR, POWERS, THE_TIME, byChance, largestGap, staircase, quantiles, PAIRS, pairs, TWO_MEASURES, bothWays, leftOver, worstError };
+return { join, TALLER, HIGHEST_BAR, POWERS, gridOf, THE_TIME, byChance, largestGap, staircase, quantiles, PAIRS, pairs, TWO_MEASURES, bothWays, leftOver, worstError };
 })();
 
 var kitControls$ = (function () {
@@ -3398,6 +3405,12 @@ const placesOf = (step, stage) => listOf(typeof step.goal === 'function' ? step.
 
 const centre = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
 
+// the place that the reader has found; the first one if the chart has other data since then
+const placeFound = (step, m, stage) => {
+  const places = placesOf(step, stage);
+  return (m.done && (places[m.at] || places[0])) || null;
+};
+
 // whether the thing under the pointer is the one to find, or so close to it that a hand cannot tell them apart
 function reached(hit, place, chart) {
   if (place.index !== undefined) {
@@ -3427,6 +3440,7 @@ const canPlay = (player) => !!player && player.state().frames > 1;
  *   enter(step, m, stage)    prepares the chart; may return the function that puts it back
  *   check(step, m, stage)    whether the thing asked for has happened, looked at every now and then
  *   view(step, m, stage)     what the card shows besides the words: { text, note, after, answers, control, actions, kind }
+ *   found(step, m, stage)    the place the reader has found: the words of the step that come after may speak of it (c.found)
  *   act(id, value, step, m, stage)   the reader pressed something
  */
 const KINDS = {
@@ -3458,8 +3472,9 @@ const KINDS = {
       m.said = said && said.text;
       stage.done();
     },
+    found: placeFound,
     marks(step, m, stage) {
-      const place = m.done && placesOf(step, stage)[m.at];
+      const place = placeFound(step, m, stage);
       if (!place) return [];
       if (place.index === undefined) return [{ type: 'point', x: place.x, y: place.y }];
       const said = stage.chart.read(place);
@@ -3654,7 +3669,8 @@ function attachGuide(host, { chart, marks, pencil, handles = null, player = null
     const s = step();
     const m = memory[index];
     const more = kind().view ? kind().view(s, m, stage) : {};
-    const after = m.done ? [more.after, say(s.after)].filter(Boolean).join(' ') : null;
+    const found = kind().found ? kind().found(s, m, stage) : null;
+    const after = m.done ? [more.after, inWords(s.after, { ...context(), found })].filter(Boolean).join(' ') : null;
     card.update({
       question: say(now.ask),
       finished,
@@ -4089,7 +4105,7 @@ const sizes = typeof ResizeObserver === 'function'
  *   guide (kitSteps.js: the question the chart answers and its steps)
  * Returns the <figure>, with figure.kit = { options, chart, setData, setTip,
  * setLabel, setNote, setLegend, relabel, setHidden, setAnimation, setHandles,
- * setGuide, setPending, take, destroy }.
+ * setGuide, setPending, setShown, take, destroy }.
  */
 function createFigure(options) {
   const { label, draw, palette, lib, schedule = null, lang = 'en', note = null, link = null, wide = true } = options;
@@ -4254,6 +4270,10 @@ function createFigure(options) {
       figure.classList.toggle('is-pending', !!on);
       canvas.setAttribute('aria-busy', on ? 'true' : 'false');
     },
+    /** Whether the figure is there at all: a simulation that cannot be run has nothing to draw. */
+    setShown(on) {
+      figure.hidden = !on;
+    },
     /** Becomes another figure of the same chart, just made and not on the page: its data, its words, its lines to drag. That one is released, and whoever holds it reaches this one. */
     take(other) {
       const next = other.kit.options;
@@ -4384,8 +4404,9 @@ var kitPage$ = (function () {
 // Un comando porta il suo nome in data-control: la guida di un grafico
 // (kitGuide.js) lo trova da li' e lo mostra anche nella sua scheda.
 const { controlName } = kitControls$;
-const { createFigure, createSourceStage, legend, partsOf, releaseFigures } = kitDom$;
+const { createFigure, createSourceStage, hideParts, legend, partsOf, releaseFigures } = kitDom$;
 const { el } = kitEl$;
+const { reveal: revealChart } = kitReveal$;
 
 // ---------------------------------------------------------------------------
 // I comandi
@@ -4454,11 +4475,12 @@ const OWN_GESTURES = Object.freeze({ drag: false, panKeys: 'shift' });
  * of the first drawings, `guides` the guides by the name of their chart,
  * lang() and palette() the language and the colours now. What a legend hides
  * is remembered by the name of its chart: keep(name) is that set. Returns
- *   figure(name, label, draw, data, options)   a chart (kitDom.js, createFigure)
+ *   figure(name, label, draw, data, options)   a chart (kitDom.js, createFigure); with `reveal`, milliseconds a point, its player draws it point by point
  *   source(name, { make, label, kind, items, attrs, zoom })   a canvas that draws itself, with its legend under it:
  *     make(canvas, { palette, hidden, requestDraw }) gives the source (kitSource.js). Returns { source, chart, stage, legend };
  *     the stage, when its region goes away, releases the source too
  *   shared(name, items, figures, onHide)   one legend for a group of charts: what it hides and lights, it does in all of them
+ *   tie(name, items, table)   the options { items, onHide } of a chart whose legend hides the parts of a table too: those it hides already, at once
  */
 function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const kept = new Map();
@@ -4469,7 +4491,12 @@ function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
   const common = (name) => ({ name, guide: guides[name] || null, lib, schedule, lang: lang(), palette: palette() });
   return {
     keep,
-    figure: (name, label, draw, data, options = {}) => createFigure({ ...common(name), label, draw, data, keep: keep(name), ...options }),
+    figure: (name, label, draw, data, options = {}) => createFigure({ ...common(name), label, draw, data, keep: keep(name), animation: options.reveal ? revealChart(data, options.reveal) : null, ...options }),
+    tie(name, items, table) {
+      const hide = (parts) => hideParts(table, parts);
+      hide(partsOf(items, keep(name)));
+      return { items, onHide: hide };
+    },
     source(name, { make, label, kind = '', items = null, attrs = EDITOR, zoom = OWN_GESTURES }) {
       const canvas = el('canvas', { class: kind ? `chart editor ${kind}` : 'chart editor', 'aria-label': label, ...attrs });
       const hidden = keep(name);
@@ -4506,11 +4533,13 @@ function chartMaker({ lib, schedule, guides = {}, lang, palette }) {
 // Il contenuto di una regione
 // ---------------------------------------------------------------------------
 
-/** A chart on the page with other data, words and label under the pointer. */
+/** A chart on the page with other data, words and label under the pointer; one that draws itself point by point does it with the new data. */
 function refresh(figure, label, data, tip) {
+  const { reveal } = figure.kit.options;
   figure.kit.setData(data);
   figure.kit.setTip(tip);
   figure.kit.setLabel(label);
+  if (reveal) figure.kit.setAnimation(revealChart(data, reveal));
 }
 
 const isFigure = (node) => node.nodeType === Node.ELEMENT_NODE && node.matches('figure.kit-figure');
