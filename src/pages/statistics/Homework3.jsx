@@ -8,20 +8,22 @@
 // attaccanti, i test, il contesto storico e le conclusioni.
 //
 // Qui c'e' solo la pagina React. La simulazione, la statistica, i grafici e
-// l'animazione stanno in hw3/homework3.js, i testi in hw3/texts.js e la
-// logica di presentazione in hw3/view.js: sono gli stessi file da cui la
-// build ricava il programma scaricabile (build/homework-standalone.js), cosi'
-// la pagina e il download non possono raccontare due cose diverse.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+// l'animazione stanno in hw3/homework3.js, i testi in hw3/texts.js, le guide
+// dei grafici in hw3/guides.js (un grafico trova la sua dal nome) e la logica
+// di presentazione in hw3/view.js: sono gli stessi file da cui la build
+// ricava il programma scaricabile (build/homework-standalone.js), cosi' la
+// pagina e il download non possono raccontare due cose diverse.
+import React, { useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
 import HomeworkShell from './HomeworkShell';
 import { ChartLegend } from './ChartLegend';
-import { hiddenParts, useHidden } from './legendState';
+import { useHiddenParts, useSharedLegend } from './legendState';
 import { ChartFigure } from './chartkit/ChartFigure';
-import { useChartTools } from './chartkit/ChartTools';
-import { createSourceChart } from './chartkit/kitSource';
-import { zoomPan } from './chartkit/kitPlugins';
+import { Choices, Slider } from './chartkit/PageControls';
+import { SourceCanvas } from './chartkit/SourceCanvas';
+import { usePlayer } from './chartkit/usePlayer';
+import { GUIDES } from './hw3/guides';
 import * as hw from './hw3/homework3';
 import * as view from './hw3/view';
 import { HW3_TEXTS, originalAssignment } from './hw3/texts';
@@ -76,62 +78,10 @@ const Formulas = ({ title = null, children }) => (
 
 // Un grafico interattivo (chartkit/ChartFigure.jsx): disegnato da homework3.js,
 // con l'etichetta sotto il puntatore, la legenda a pulsanti, la tabella
-// legata (link) e lo zoom su ogni grafico; con `off` la legenda e' fuori
-// dal grafico (un gruppo di grafici con una legenda sola); `animation`
-// aggiunge il lettore.
+// legata (link), lo zoom su ogni grafico e la sua guida, trovata dal nome
+// ('sezione/grafico': hw3/guides.js); i grafici dei due modelli affiancati
+// hanno una legenda sola (useSharedLegend); `animation` aggiunge il lettore.
 const Figure = (props) => <ChartFigure lib={hw} schedule={view.scheduleFrameJob} {...props} />;
-
-// Una scelta fra pochi valori: il pulsante premuto e' quello attivo
-const Choices = ({ label, options, value, onChange }) => (
-  <div className="hw3-choices" role="group" aria-label={label}>
-    <span className="hw3-choices-label">{label}</span>
-    {options.map(([key, name]) => (
-      <button key={key} type="button" className="button alt" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>
-    ))}
-  </div>
-);
-
-// Il cursore sui punti di osservazione (n = 1, 2, 5, ...)
-const Slider = ({ id, label, valueText, max, value, onChange }) => (
-  <div className="hw3-slider">
-    <label htmlFor={id}>{label}</label>
-    <input id={id} type="range" min={0} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-valuetext={valueText} />
-  </div>
-);
-
-/**
- * Plays an index from its current value to `last`, one step every `delay`
- * milliseconds: [index, playing, toggle, choose]. Until somebody moves it the
- * index is `fallback` (the results may arrive after the first render);
- * `choose` moves it by hand and stops playing.
- */
-function usePlayer(last, fallback, delay = 1100) {
-  const [chosen, setChosen] = useState(null);
-  const [playing, setPlaying] = useState(false);
-  const index = Math.min(chosen === null ? fallback : chosen, last);
-  const active = playing && index < last;
-  useEffect(() => {
-    if (!active) return undefined;
-    const timer = setTimeout(() => {
-      setChosen(index + 1);
-      if (index + 1 >= last) setPlaying(false);
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [active, index, last, delay]);
-  const toggle = () => {
-    if (active) {
-      setPlaying(false);
-      return;
-    }
-    if (index >= last) setChosen(0);
-    setPlaying(true);
-  };
-  const choose = (value) => {
-    setPlaying(false);
-    setChosen(value);
-  };
-  return [index, active, toggle, choose];
-}
 
 // Un test d'ipotesi: l'ipotesi nulla, i numeri, l'esito e come leggerlo
 const TestRow = ({ label, test, text, expected = null }) => {
@@ -273,109 +223,65 @@ const Field = ({ id, label, value, onChange, maxLength, inputMode, error, hint, 
 
 // L'animazione: il disegno e la simulazione passo per passo sono di
 // homework3.js, qui i controlli. Si ricrea quando cambiano i parametri o il
-// modello; grandezza, velocita', colori e lingua le arrivano senza ricrearla.
+// modello; grandezza, velocita', colori, lingua e parti nascoste le arrivano
+// senza ricrearla, e la tela e' un grafico del kit (SourceCanvas.jsx).
 const Trajectories = ({ params, text, palette }) => {
   const T = text.trajectories;
-  const canvasRef = useRef(null);
-  const animRef = useRef(null);
+  const anim = useRef(null);
   const [model, setModel] = useState('rademacher');
   const [quantity, setQuantity] = useState('sum');
-  const [speed, setSpeed] = useState(1);
+  const [speedAt, setSpeedAt] = useState(1);
+  const speed = view.ANIMATION.speeds[speedAt];
   const [status, setStatus] = useState(null);
-  // la legenda sotto l'animazione: le parti nascoste si ridisegnano dal primo sistema
-  const [hidden, toggleHidden] = useHidden();
   const legend = useMemo(() => view.legends.trajectories(text), [text]);
-  const off = hiddenParts(legend, hidden).join(' ');
-  const settingsRef = useRef({ quantity, speed: view.ANIMATION.speeds[speed], palette, decimal: text.fmt.decimal, describe: view.tips.trajectory(text), hidden: [] });
-  // the canvas is a chart of the kit (chartkit/kitSource.js): zoom and panning while the attackers go on
-  const chartRef = useRef(null);
-  const { attach, tools } = useChartTools();
-
-  useEffect(() => {
-    settingsRef.current = { quantity, speed: view.ANIMATION.speeds[speed], palette, decimal: text.fmt.decimal, describe: view.tips.trajectory(text), hidden: off ? off.split(' ') : [] };
-  }, [quantity, speed, palette, text, off]);
-  useEffect(() => {
-    if (animRef.current) animRef.current.setHidden(off ? off.split(' ') : []);
-  }, [off]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const settings = settingsRef.current;
-    let chart = null;
-    const anim = hw.createTrajectoryAnimation(canvas, { ...view.animationOptions(params, model), ...settings, onUpdate: setStatus , requestDraw: () => chart && chart.redraw() });
-    animRef.current = anim;
-    chart = createSourceChart(canvas, anim, { palette: settings.palette, pointerLabel: hw.attachPointerLabel, plugins: [zoomPan()] });
-    chartRef.current = chart;
-    const detachTools = attach(chart);
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[entries.length - 1].contentRect.width);
-      if (width > 0) chart.resize(width);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      detachTools();
-      chart.destroy();
-      anim.destroy();
-      animRef.current = null;
-      chartRef.current = null;
-    };
-  }, [params, model, attach]);
-
-  useEffect(() => {
-    if (animRef.current) animRef.current.setQuantity(quantity);
-    // another quantity has another range of values: the view goes back to the whole chart
-    if (chartRef.current) chartRef.current.resetView();
-  }, [quantity]);
-  useEffect(() => {
-    if (animRef.current) animRef.current.setSpeed(view.ANIMATION.speeds[speed]);
-  }, [speed]);
-  useEffect(() => {
-    if (animRef.current) animRef.current.setPalette(palette);
-    if (chartRef.current) chartRef.current.setPalette(palette);
-  }, [palette]);
-  useEffect(() => {
-    if (!animRef.current) return;
-    animRef.current.setDescribe(view.tips.trajectory(text));
-    animRef.current.setDecimal(text.fmt.decimal);
-  }, [text]);
-
-  const sizes = view.animationOptions(params, model);
+  const [hidden, toggleHidden, off] = useHiddenParts(legend);
+  const describe = useMemo(() => view.tips.trajectory(text), [text]);
+  const { decimal } = text.fmt;
+  const options = view.animationOptions(params, model);
   const playing = Boolean(status && status.playing);
   let playLabel = T.play;
   if (playing) playLabel = T.pause;
   else if (status && status.k > 0 && !status.done) playLabel = T.resume;
   return (
     <>
-      <Paras list={T.intro(sizes.shown, sizes.sample)} />
+      <Paras list={T.intro(options.shown, options.sample)} />
       <div className="hw3-anim-controls">
-        <Choices label={T.modelLabel} options={modelOptions(text)} value={model} onChange={setModel} />
-        <Choices label={T.quantityLabel} options={hw.QUANTITIES.map((q) => [q, text.trajectoryNames[q]])} value={quantity} onChange={setQuantity} />
+        <Choices name="paths-model" label={T.modelLabel} options={modelOptions(text)} value={model} onChange={setModel} />
+        <Choices name="paths-quantity" label={T.quantityLabel} options={hw.QUANTITIES.map((q) => [q, text.trajectoryNames[q]])} value={quantity} onChange={setQuantity} />
         <div className="hw1-controls hw3-anim-buttons">
           <label>
             {T.speedLabel}
-            <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+            <select value={speedAt} onChange={(e) => setSpeedAt(Number(e.target.value))}>
               {T.speeds.map((name, i) => <option key={name} value={i}>{name}</option>)}
             </select>
           </label>
           <span className="hw1-buttons">
-            <button type="button" className="button" onClick={() => (playing ? animRef.current.pause() : animRef.current.play())}>{playLabel}</button>
-            <button type="button" className="button alt" onClick={() => animRef.current.step()}>{T.step}</button>
-            <button type="button" className="button alt" onClick={() => animRef.current.reset()}>{T.reset}</button>
-            <button type="button" className="button alt" onClick={() => animRef.current.toEnd()}>{T.end}</button>
+            <button type="button" className="button" data-control="paths-play" onClick={() => (playing ? anim.current.pause() : anim.current.play())}>{playLabel}</button>
+            <button type="button" className="button alt" onClick={() => anim.current.step()}>{T.step}</button>
+            <button type="button" className="button alt" onClick={() => anim.current.reset()}>{T.reset}</button>
+            <button type="button" className="button alt" onClick={() => anim.current.toEnd()}>{T.end}</button>
           </span>
         </div>
       </div>
-      {/* posizionato: ci stanno dentro l'evidenziazione e l'etichetta sotto il puntatore */}
       <div className="hw1-figure">
-        <div className="kit-stage kit-source">
-          <div className="kit-plot">
-            <canvas ref={canvasRef} className="hw1-canvas hw3-anim" role="img" aria-label={text.sections.trajectories} />
-          </div>
-          {tools}
-        </div>
+        <SourceCanvas
+          key={`${view.paramsKey(params)}|${model}`}
+          name="trajectories/paths"
+          lib={hw}
+          create={(canvas, requestDraw) => hw.createTrajectoryAnimation(canvas, { ...options, quantity, speed, palette, decimal, describe, hidden: off, onUpdate: setStatus, requestDraw })}
+          sourceRef={anim}
+          follow={{ setQuantity: quantity, setSpeed: speed, setDescribe: describe, setDecimal: decimal, setHidden: off }}
+          scale={quantity}
+          palette={palette}
+          label={text.sections.trajectories}
+          className="hw1-canvas hw3-anim"
+          zoom={{}}
+          attrs={{ role: 'img' }}
+          legend={legend}
+          hidden={hidden}
+          onToggle={toggleHidden}
+        />
       </div>
-      <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={toggleHidden} />
       <p className="hw1-caption" aria-live={playing ? 'off' : 'polite'}>{status ? T.caption(status, text.trajectoryNames[status.quantity]) : ''}</p>
       <Paras list={T.after} />
     </>
@@ -430,9 +336,7 @@ const Sweep = React.memo(function Sweep({ s, job, text, palette }) {
   const last = s ? s.models.bernoulli.points.length - 1 : 0;
   const [g, playing, toggle, choose] = usePlayer(last, last);
   // una legenda sola per i due istogrammi
-  const [hidden, toggleHidden] = useHidden();
-  const legend = useMemo(() => view.legends.sweep(text), [text]);
-  const off = hiddenParts(legend, hidden);
+  const shared = useSharedLegend(useMemo(() => view.legends.sweep(text), [text]));
   const charts = useMemo(() => {
     if (!s) return null;
     return hw.MODELS.map((model) => {
@@ -447,27 +351,28 @@ const Sweep = React.memo(function Sweep({ s, job, text, palette }) {
     <>
       <Paras list={W.intro} />
       <div className="hw3-sweep-controls">
-        <Choices label={W.quantityLabel} options={hw.QUANTITIES.map((q) => [q, text.quantityNames[q]])} value={quantity} onChange={setQuantity} />
+        <Choices name="sweep-quantity" label={W.quantityLabel} options={hw.QUANTITIES.map((q) => [q, text.quantityNames[q]])} value={quantity} onChange={setQuantity} />
         <div className="hw3-slider-row">
           <Slider id="hw3-sweep-n" label={W.nLabel(n)} valueText={W.nLabel(n)} max={last} value={g} onChange={choose} />
-          <button type="button" className="button alt" onClick={toggle}>{playing ? W.pause : W.play}</button>
+          <button type="button" className="button alt" data-control="sweep-play" onClick={toggle}>{playing ? W.pause : W.play}</button>
         </div>
       </div>
       <div className="hw1-charts">
         {charts.map((c) => (
           <Figure
             key={c.model}
+            name={`sweep/${c.model}`}
             title={W.chart(text.modelNames[c.model], text.quantityNames[quantity], n, s.params.m)}
             draw={hw.drawHistogram}
             data={c.data}
             palette={palette}
             tip={c.tip}
-            off={off}
+            {...shared.chart}
             note={W.stats(text.modelNames[c.model], c.stats, quantity)}
           />
         ))}
       </div>
-      <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={toggleHidden} />
+      <ChartLegend {...shared.legend} palette={palette} />
       <Paras list={W.after} />
     </>
   );
@@ -570,11 +475,9 @@ const Convergence = React.memo(function Convergence({ s, job, epsilon, setEpsilo
     [rows, F, text],
   );
   // una legenda per i due grafici; la frazione simulata e quella esatta sono anche le colonne della tabella
-  const [hidden, toggleHidden] = useHidden();
-  const legend = useMemo(() => view.legends.lln(text), [text]);
-  const off = hiddenParts(legend, hidden);
-  const simulated = !hidden.has(0);
-  const exact = !hidden.has(1);
+  const shared = useSharedLegend(useMemo(() => view.legends.lln(text), [text]));
+  const simulated = !shared.off.includes('series:0');
+  const exact = !shared.off.includes('series:1');
   const span = (simulated ? 1 : 0) + (exact ? 1 : 0);
   if (!s) return <Pending text={text} result={job} />;
   const percent = Math.round(epsilon * 100);
@@ -585,15 +488,15 @@ const Convergence = React.memo(function Convergence({ s, job, epsilon, setEpsilo
       <div className="hw3-slider-row">
         <div className="hw3-slider">
           <label htmlFor="hw3-epsilon">{C.epsilonLabel(epsilon)}</label>
-          <input id="hw3-epsilon" type="range" min={Math.round(lo * 100)} max={Math.round(hi * 100)} step={1} value={percent} onChange={(e) => setEpsilon(Number(e.target.value) / 100)} aria-valuetext={C.epsilonLabel(epsilon)} />
+          <input id="hw3-epsilon" data-control="epsilon" type="range" min={Math.round(lo * 100)} max={Math.round(hi * 100)} step={1} value={percent} onChange={(e) => setEpsilon(Number(e.target.value) / 100)} aria-valuetext={C.epsilonLabel(epsilon)} />
         </div>
       </div>
       <div className="hw1-charts">
         {charts.map((c) => (
-          <Figure key={c.model} title={C.chart(text.modelNames[c.model], epsilon)} draw={hw.drawLineChart} data={c.data} palette={palette} tip={c.tip} link={view.links.lln} off={off} animation={c.animation} />
+          <Figure key={c.model} name={`convergence/${c.model}`} title={C.chart(text.modelNames[c.model], epsilon)} draw={hw.drawLineChart} data={c.data} palette={palette} tip={c.tip} link={view.links.lln} {...shared.chart} animation={c.animation} />
         ))}
       </div>
-      <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={toggleHidden} />
+      <ChartLegend {...shared.legend} palette={palette} />
       <p className="hw1-table-title"><strong>{C.tableTitle(epsilon)}</strong></p>
       <div tabIndex={0} className="hw1-scroll">
         <table id={view.LINKED_TABLES.lln} className="hw1-table hw1-compact hw3-lln">
@@ -657,28 +560,26 @@ const Variance = React.memo(function Variance({ s, job, text, palette }) {
     [s, F, text],
   );
   // una legenda per i due grafici: le tre grandezze sono anche le righe della tabella, i valori esatti la colonna della teoria
-  const [hidden, toggleHidden] = useHidden();
-  const legend = useMemo(() => view.legends.variance(text), [text]);
-  const off = hiddenParts(legend, hidden);
+  const shared = useSharedLegend(useMemo(() => view.legends.variance(text), [text]));
   if (!s) return <Pending text={text} result={job} />;
   const fits = view.varianceFits(s);
-  const theory = !hidden.has(3);
+  const theory = !shared.off.includes('theory');
   return (
     <>
       <p>{V.intro}</p>
       <div className="hw1-charts">
         {charts.map((c) => (
-          <Figure key={c.model} title={V.chart(text.modelNames[c.model])} draw={hw.drawLineChart} data={c.data} palette={palette} tip={c.tip} off={off} animation={c.animation} />
+          <Figure key={c.model} name={`variance/${c.model}`} title={V.chart(text.modelNames[c.model])} draw={hw.drawLineChart} data={c.data} palette={palette} tip={c.tip} {...shared.chart} animation={c.animation} />
         ))}
       </div>
-      <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={toggleHidden} />
+      <ChartLegend {...shared.legend} palette={palette} />
       <p className="hw1-table-title"><strong>{V.fitTitle}</strong></p>
       <table className="hw1-table hw1-discussion-table hw3-fits">
         <thead>
           <tr><th>{V.fitCols.quantity}</th><th>{V.fitCols.bernoulli}</th><th>{V.fitCols.rademacher}</th>{theory && <th>{V.fitCols.theory}</th>}</tr>
         </thead>
         <tbody>
-          {hw.QUANTITIES.filter((_, i) => !hidden.has(i)).map((q) => (
+          {hw.QUANTITIES.filter((_, i) => !shared.off.includes(`series:${2 * i}`)).map((q) => (
             <tr key={q}>
               <th>{text.quantityNames[q]}</th>
               <td data-label={V.fitCols.bernoulli}>{F.num(fits.bernoulli[q], 4)} ± {F.num(fits.bernoulli.error, 4)}</td>
@@ -717,14 +618,15 @@ const Normal = React.memo(function Normal({ s, job, text, palette }) {
     <>
       <p>{N.intro}</p>
       <div className="hw3-sweep-controls">
-        <Choices label={N.modelLabel} options={['rademacher', 'bernoulli'].map((m) => [m, N.models[m]])} value={model} onChange={setModel} />
+        <Choices name="clt-model" label={N.modelLabel} options={['rademacher', 'bernoulli'].map((m) => [m, N.models[m]])} value={model} onChange={setModel} />
         <div className="hw3-slider-row">
           <Slider id="hw3-clt-n" label={N.nLabel(n)} valueText={N.nLabel(n)} max={last} value={g} onChange={choose} />
-          <button type="button" className="button alt" onClick={toggle}>{playing ? text.sweep.pause : text.sweep.play}</button>
+          <button type="button" className="button alt" data-control="clt-play" onClick={toggle}>{playing ? text.sweep.pause : text.sweep.play}</button>
         </div>
       </div>
       <div className="hw1-charts">
         <Figure
+          name="normal/histogram"
           title={N.histChart(label, n)}
           draw={hw.drawHistogram}
           data={charts.hist}
@@ -732,7 +634,7 @@ const Normal = React.memo(function Normal({ s, job, text, palette }) {
           tip={charts.histTip}
           legend={view.legends.clt(text)}
         />
-        <Figure title={N.qqChart(label, n)} draw={hw.drawQQ} data={charts.qq} palette={palette} tip={charts.qqTip} legend={view.legends.qq(text)} />
+        <Figure name="normal/quantiles" title={N.qqChart(label, n)} draw={hw.drawQQ} data={charts.qq} palette={palette} tip={charts.qqTip} legend={view.legends.qq(text)} />
       </div>
       <p className="hw3-stats">{N.stats(charts.shape)}</p>
       <Paras list={N.after} />
@@ -755,19 +657,17 @@ const Speed = React.memo(function Speed({ s, job, text, palette }) {
     [s, F, text],
   );
   // una legenda per i due grafici
-  const [hidden, toggleHidden] = useHidden();
-  const legend = useMemo(() => view.legends.speed(text), [text]);
-  const off = hiddenParts(legend, hidden);
+  const shared = useSharedLegend(useMemo(() => view.legends.speed(text), [text]));
   if (!s) return <Pending text={text} result={job} />;
   return (
     <>
       <p>{P.intro}</p>
       <div className="hw1-charts">
         {charts.map((c) => (
-          <Figure key={c.model} title={P.chart(text.modelNames[c.model])} draw={hw.drawLineChart} data={c.data} palette={palette} tip={c.tip} off={off} animation={c.animation} />
+          <Figure key={c.model} name={`speed/${c.model}`} title={P.chart(text.modelNames[c.model])} draw={hw.drawLineChart} data={c.data} palette={palette} tip={c.tip} {...shared.chart} animation={c.animation} />
         ))}
       </div>
-      <ChartLegend items={legend} palette={palette} hidden={hidden} onToggle={toggleHidden} />
+      <ChartLegend {...shared.legend} palette={palette} />
       <Paras list={P.after(s)} />
     </>
   );
@@ -819,6 +719,7 @@ const Size = React.memo(function Size({ s, job, text, palette }) {
       <Paras list={Z.paras(s)} />
       <Figure
         wide
+        name="size/ahead"
         title={Z.arcsineChart(W.even, s.params.m)}
         draw={hw.drawHistogram}
         data={chart}
@@ -856,6 +757,7 @@ const Attackers = React.memo(function Attackers({ s, job, text, palette }) {
       <p>{A.intro}</p>
       <div className="hw1-charts">
         <Figure
+          name="attackers/best"
           title={A.bestChart(n)}
           draw={hw.drawLineChart}
           data={charts.best}
@@ -865,6 +767,7 @@ const Attackers = React.memo(function Attackers({ s, job, text, palette }) {
           animation={charts.bestAnimation}
         />
         <Figure
+          name="attackers/found"
           title={A.probabilityChart(n)}
           draw={hw.drawLineChart}
           data={charts.probability}
@@ -890,6 +793,7 @@ const Aggregate = React.memo(function Aggregate({ s, job, text, palette }) {
       <Paras list={G.paras(s)} />
       <Figure
         wide
+        name="aggregate/systems"
         title={G.systemsChart(s.params.n, s.params.m)}
         draw={hw.drawHistogram}
         data={chart}
@@ -1037,7 +941,7 @@ const Homework3 = () => {
   );
 
   return (
-    <HomeworkShell slug="homework-3" sidebar={sidebar} toc={toc}>
+    <HomeworkShell slug="homework-3" sidebar={sidebar} toc={toc} guides={GUIDES}>
       <Assignment text={text} />
 
       {/* 1. TASK: il modello */}

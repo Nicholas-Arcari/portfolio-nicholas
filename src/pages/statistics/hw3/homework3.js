@@ -26,6 +26,7 @@
  *   7. Animation of the trajectories (browser, <canvas>)
  *   8. Checks, printed report and command line
  */
+import { createPathsAnimation } from '../shared/pathsAnimation.js';
 
 // ---------------------------------------------------------------------------
 // 0. Parameters and input validation
@@ -1125,6 +1126,12 @@ export function niceTicks(lo, hi, count = 5) {
   return ticks;
 }
 
+/** A label under the x axis, centred on its tick but kept inside the canvas: the last tick of a chart often lies on its right edge. */
+function xTickLabel(ctx, label, x, y, width) {
+  const half = ctx.measureText(label).width / 2;
+  ctx.fillText(label, Math.min(Math.max(x, half + 1), width - half - 1), y);
+}
+
 const LINE_ASPECT = 0.56;
 const LINE_MARGIN = { left: 44, right: 12, top: 10, bottom: 24 };
 const HIST_ASPECT = 0.56;
@@ -1188,7 +1195,7 @@ export function drawLineChart(canvas, { x, series, logX = false, logY = false, x
     ctx.moveTo(px(v), margin.top);
     ctx.lineTo(px(v), margin.top + h);
     ctx.stroke();
-    ctx.fillText(axisLabel(v, decimal), px(v), margin.top + h + 15);
+    xTickLabel(ctx, axisLabel(v, decimal), px(v), margin.top + h + 15, width);
   }
   ctx.strokeRect(margin.left, margin.top, w, h);
   ctx.save();
@@ -1278,7 +1285,7 @@ export function drawHistogram(canvas, { x0, x1, bars, expected = null, curve = n
     ctx.moveTo(px(v), margin.top);
     ctx.lineTo(px(v), margin.top + h);
     ctx.stroke();
-    ctx.fillText(axisLabel(v, decimal), px(v), margin.top + h + 15);
+    xTickLabel(ctx, axisLabel(v, decimal), px(v), margin.top + h + 15, width);
   }
   ctx.textAlign = 'right';
   for (const v of yTicks || niceTicks(0, top / 1.08, 3)) {
@@ -1360,7 +1367,7 @@ export function drawQQ(canvas, { points, lo, hi, ticks = [], xLo = null, xHi = n
       ctx.lineTo(margin.left + w, py(v));
       ctx.stroke();
       ctx.textAlign = 'center';
-      ctx.fillText(axisLabel(v, decimal), px(v), margin.top + h + 15);
+      xTickLabel(ctx, axisLabel(v, decimal), px(v), margin.top + h + 15, width);
       ctx.textAlign = 'right';
       ctx.fillText(axisLabel(v, decimal), margin.left - 4, py(v) + 4);
     }
@@ -1372,7 +1379,7 @@ export function drawQQ(canvas, { points, lo, hi, ticks = [], xLo = null, xHi = n
       ctx.moveTo(px(v), margin.top);
       ctx.lineTo(px(v), margin.top + h);
       ctx.stroke();
-      ctx.fillText(axisLabel(v, decimal), px(v), margin.top + h + 15);
+      xTickLabel(ctx, axisLabel(v, decimal), px(v), margin.top + h + 15, width);
     }
     ctx.textAlign = 'right';
     for (const v of yTicks ?? ticks) {
@@ -1773,12 +1780,6 @@ export function attachPointerLabel(canvas, locate, link = null) {
 // 7. Animation of the trajectories (browser, <canvas>)
 // ---------------------------------------------------------------------------
 
-const ANIM_ASPECT = 0.6;
-const ANIM_MARGIN = { left: 46, right: 10, top: 10, bottom: 24 };
-const ANIM_PANEL = 0.2; // share of the plot taken by the histogram on the right
-const ANIM_BINS = 36;
-const ANIM_SECONDS = 15; // a run, at speed 1
-
 /** The value of a quantity for a score S after k systems. */
 export const quantityValue = (quantity, S, k) => (quantity === 'sum' ? S : quantity === 'mean' ? S / k : S / Math.sqrt(k));
 
@@ -1793,24 +1794,18 @@ export const iteratedLogarithm = (k) => (k >= 3 ? Math.sqrt(2 * k * Math.log(Mat
  * attackers with the normal law of the same mean and standard deviation.
  * The quantity can be S_k, S_k/k or S_k/sqrt(k). The attackers are those of
  * the simulation (same seed, same streams). It opens on the last step;
- * play() starts again from the first system. Returns the controls.
+ * play() starts again from the first system. Returns the controls
+ * (shared/pathsAnimation.js, which also says the other options).
  */
 export function createTrajectoryAnimation(canvas, options) {
-  const { model, p = DEFAULT_P, n = DEFAULT_N, seed = DEFAULT_SEED, onUpdate = () => {} } = options;
+  const { model, p = DEFAULT_P, n = DEFAULT_N, seed = DEFAULT_SEED } = options;
   const mom = modelMoments(model, p);
   const { threshold, low } = stepRule(model, p);
-  const A = Math.max(1, Math.min(options.sample || 500, options.m || Infinity));
-  const D = Math.min(options.shown || 50, A);
-  let quantity = QUANTITIES.includes(options.quantity) ? options.quantity : 'sum';
-  let speed = options.speed || 1;
-  let decimal = options.decimal || '.';
-  let palette = { ...DEFAULT_PALETTE, ...(options.palette || {}) };
-  // the parts hidden from the legend: 'others' (with the bars of the histogram), 'first' (attacker 1),
-  // 'band' (the mean, the band and the normal law of the histogram), 'envelope'
-  let hidden = options.hidden || [];
+  const sample = Math.max(1, Math.min(options.sample || 500, options.m || Infinity));
+  const shown = Math.min(options.shown || 50, sample);
 
   // the drawn trajectories, whole, and the extremes of every quantity over all attackers and steps (fixed axes)
-  const paths = Array.from({ length: D }, () => new Int32Array(n + 1));
+  const paths = Array.from({ length: shown }, () => new Int32Array(n + 1));
   const inverse = new Float64Array(n + 1);
   const inverseRoot = new Float64Array(n + 1);
   for (let k = 1; k <= n; k++) {
@@ -1818,15 +1813,15 @@ export function createTrajectoryAnimation(canvas, options) {
     inverseRoot[k] = 1 / Math.sqrt(k);
   }
   const extremes = { sum: [0, 0], mean: [Infinity, -Infinity], normalized: [Infinity, -Infinity] };
-  const current = new Int32Array(A);
-  for (let j = 0; j < A; j++) {
+  const current = new Int32Array(sample);
+  for (let j = 0; j < sample; j++) {
     const next = attackerGenerator(seed, model, j);
     let S = 0;
-    let lo = [0, Infinity, Infinity];
-    let hi = [0, -Infinity, -Infinity];
+    const lo = [0, Infinity, Infinity];
+    const hi = [0, -Infinity, -Infinity];
     for (let k = 1; k <= n; k++) {
       S += next() < threshold ? 1 : low;
-      if (j < D) paths[j][k] = S;
+      if (j < shown) paths[j][k] = S;
       if (S < lo[0]) lo[0] = S;
       if (S > hi[0]) hi[0] = S;
       const a = S * inverse[k];
@@ -1841,8 +1836,6 @@ export function createTrajectoryAnimation(canvas, options) {
       extremes[q][0] = Math.min(extremes[q][0], lo[i]);
       extremes[q][1] = Math.max(extremes[q][1], hi[i]);
     });
-    lo = null;
-    hi = null;
   }
   const ranges = {};
   for (const q of QUANTITIES) {
@@ -1853,419 +1846,29 @@ export function createTrajectoryAnimation(canvas, options) {
     ranges[q] = [a - pad, b + pad];
   }
 
-  let k = n;
+  const value = (q, S, k) => (q === 'sum' ? S : q === 'mean' ? S * inverse[k] : S * inverseRoot[k]);
   let generators = null;
-  let playing = false;
-  let frame = 0;
-  let last = 0;
-  let carry = 0;
-  let layer = null;
-  let drawnK = -1;
-  let geometry = null;
-  let geometryKey = '';
-
-  const value = (S, step) => (quantity === 'sum' ? S : quantity === 'mean' ? S * inverse[step] : S * inverseRoot[step]);
-
-  // where everything lies at this width, and what it shows: all the steps and the fixed range of the quantity,
-  // or a zoomed view ({ x: [first, last step], y: [lo, hi] }) of the chart of the trajectories
-  const layout = (view, width) => {
-    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    const height = Math.round(width * ANIM_ASPECT);
-    const m = ANIM_MARGIN;
-    const inner = width - m.left - m.right;
-    const plotW = Math.round(inner * (1 - ANIM_PANEL)) - 8;
-    const panelX = m.left + plotW + 8;
-    const panelW = width - m.right - panelX;
-    const h = height - m.top - m.bottom;
-    const [x0, x1] = view && view.x ? view.x : [0, n];
-    const [y0, y1] = view && view.y ? view.y : ranges[quantity];
-    return {
-      dpr,
-      width,
-      height,
-      plotW,
-      panelX,
-      panelW,
-      h,
-      zoomed: !!(view && (view.x || view.y)),
-      x0,
-      x1,
-      px: (step) => m.left + (plotW * (step - x0)) / (x1 - x0),
-      py: (v) => m.top + h * (1 - (v - y0) / (y1 - y0)),
-      y0,
-      y1,
-    };
-  };
-
-  const strokePaths = (from, to) => {
-    const G = geometry;
-    const ctx = layer.getContext('2d');
-    ctx.setTransform(G.dpr, 0, 0, G.dpr, 0, 0);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(ANIM_MARGIN.left, ANIM_MARGIN.top, G.plotW, G.h);
-    ctx.clip();
-    const first = quantity === 'sum' ? Math.max(0, from) : Math.max(1, from);
-    const lo = G.zoomed ? Math.max(first, Math.floor(G.x0)) : first;
-    const hi = G.zoomed ? Math.min(to, Math.ceil(G.x1)) : to;
-    if (hi <= lo) {
-      ctx.restore();
-      return;
-    }
-    const stride = G.zoomed ? Math.max(1, Math.floor((G.x1 - G.x0) / (2 * G.plotW))) : Math.max(1, Math.floor((to - first) / (2 * G.plotW)));
-    for (let j = D - 1; j >= 0; j--) {
-      if (hidden.includes(j === 0 ? 'first' : 'others')) continue;
-      const path = paths[j];
-      ctx.strokeStyle = j === 0 ? palette.highlight : palette.series[0];
-      ctx.globalAlpha = j === 0 ? 1 : 0.32;
-      ctx.lineWidth = j === 0 ? 2 : 1;
-      ctx.beginPath();
-      ctx.moveTo(G.px(lo), G.py(value(path[lo], lo)));
-      for (let s = lo + stride; s < hi; s += stride) ctx.lineTo(G.px(s), G.py(value(path[s], s)));
-      ctx.lineTo(G.px(hi), G.py(value(path[hi], hi)));
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-
-  // the band mean +- 2 sd and the envelope of the iterated logarithm, over all n
-  const band = (sign, width) => {
-    const out = [];
-    const steps = Math.min(n, 400);
-    for (let i = 0; i <= steps; i++) {
-      const step = Math.max(1, Math.round((i * n) / steps));
-      const q = quantityMoments(mom, step, quantity);
-      out.push([step, q.mean + sign * width * q.sd]);
-    }
-    return out;
-  };
-  const envelope = (sign) => {
-    const out = [];
-    const steps = Math.min(n, 400);
-    for (let i = 0; i <= steps; i++) {
-      const step = Math.max(3, Math.round((i * n) / steps));
-      const c = quantityScale(quantity, step);
-      out.push([step, (step * mom.mu + sign * mom.sigma * iteratedLogarithm(step)) * c]);
-    }
-    return out;
-  };
-
-  const status = () => {
-    let sum = 0;
-    let sum2 = 0;
-    let best = -Infinity;
-    for (let j = 0; j < A; j++) {
-      const v = k ? value(current[j], k) : 0;
-      sum += v;
-      sum2 += v * v;
-      if (v > best) best = v;
-    }
-    const mean = sum / A;
-    const theory = k ? quantityMoments(mom, k, quantity) : { mean: 0, sd: 0 };
-    let outside = 0;
-    if (k) for (let j = 0; j < A; j++) if (Math.abs(value(current[j], k) - theory.mean) > 2 * theory.sd) outside++;
-    return {
-      k,
-      n,
-      playing,
-      done: k >= n,
-      quantity,
-      sample: A,
-      shown: D,
-      mean,
-      sd: A > 1 ? Math.sqrt(Math.max(0, (sum2 - A * mean * mean) / (A - 1))) : 0,
-      theoryMean: theory.mean,
-      theorySd: theory.sd,
-      outside: k ? outside / A : 0,
-      best,
-      first: k ? value(paths[0][k], k) : 0,
-    };
-  };
-
-  const paint = (target, view, width) => {
-    const key = JSON.stringify([width, view, quantity]);
-    if (!geometry || geometryKey !== key) {
-      geometry = layout(view, width);
-      geometryKey = key;
-      drawnK = -1;
-    }
-    const G = geometry;
-    if (target.width !== Math.round(G.width * G.dpr) || target.height !== Math.round(G.height * G.dpr)) {
-      target.width = Math.round(G.width * G.dpr);
-      target.height = Math.round(G.height * G.dpr);
-    }
-    target.style.height = `${G.height}px`;
-    if (!layer || layer.width !== target.width || layer.height !== target.height) {
-      layer = layer || document.createElement('canvas');
-      layer.width = target.width;
-      layer.height = target.height;
-      drawnK = -1;
-    }
-    if (drawnK > k || drawnK < 0) {
-      layer.getContext('2d').clearRect(0, 0, layer.width, layer.height);
-      drawnK = quantity === 'sum' ? 0 : 1;
-    }
-    if (k > drawnK) {
-      strokePaths(drawnK, k);
-      drawnK = k;
-    }
-
-    const ctx = target.getContext('2d');
-    ctx.setTransform(G.dpr, 0, 0, G.dpr, 0, 0);
-    const m = ANIM_MARGIN;
-    ctx.fillStyle = palette.background;
-    ctx.fillRect(0, 0, G.width, G.height);
-    ctx.font = '11px sans-serif';
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = palette.grid;
-    ctx.fillStyle = palette.text;
-    ctx.textAlign = 'right';
-    for (const v of niceTicks(G.y0, G.y1, 5)) {
-      ctx.beginPath();
-      ctx.moveTo(m.left, G.py(v));
-      ctx.lineTo(m.left + G.plotW, G.py(v));
-      ctx.stroke();
-      ctx.fillText(axisLabel(v, decimal), m.left - 4, G.py(v) + 4);
-    }
-    ctx.textAlign = 'center';
-    for (const v of G.zoomed ? niceTicks(G.x0, G.x1, 4).filter((s) => s >= G.x0 && s <= G.x1) : [0, Math.round(n / 2), n]) ctx.fillText(axisLabel(v, decimal), G.px(v), m.top + G.h + 15);
-    ctx.strokeRect(m.left, m.top, G.plotW, G.h);
-    ctx.strokeRect(G.panelX, m.top, G.panelW, G.h);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(m.left, m.top, G.plotW, G.h);
-    ctx.clip();
-    const showBand = !hidden.includes('band');
-    if (showBand) {
-      const upper = band(1, 2);
-      const lower = band(-1, 2);
-      ctx.globalAlpha = 0.12;
-      ctx.fillStyle = palette.series[2];
-      ctx.beginPath();
-      upper.forEach(([s, v], i) => (i ? ctx.lineTo(G.px(s), G.py(v)) : ctx.moveTo(G.px(s), G.py(v))));
-      for (let i = lower.length - 1; i >= 0; i--) ctx.lineTo(G.px(lower[i][0]), G.py(lower[i][1]));
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    ctx.drawImage(layer, 0, 0, layer.width, layer.height, 0, 0, G.width, G.height);
-    if (showBand) {
-      ctx.strokeStyle = palette.series[2];
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      band(0, 0).forEach(([s, v], i) => (i ? ctx.lineTo(G.px(s), G.py(v)) : ctx.moveTo(G.px(s), G.py(v))));
-      ctx.stroke();
-    }
-    if (!hidden.includes('envelope')) {
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([2, 3]);
-      ctx.strokeStyle = palette.series[3];
-      for (const sign of [1, -1]) {
-        ctx.beginPath();
-        envelope(sign).forEach(([s, v], i) => (i ? ctx.lineTo(G.px(s), G.py(v)) : ctx.moveTo(G.px(s), G.py(v))));
-        ctx.stroke();
-      }
-    }
-    ctx.setLineDash([]);
-    if (k < n) {
-      ctx.strokeStyle = palette.text;
-      ctx.globalAlpha = 0.5;
-      ctx.beginPath();
-      ctx.moveTo(G.px(k), m.top);
-      ctx.lineTo(G.px(k), m.top + G.h);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-    ctx.restore();
-
-    // the histogram of the current values, with the normal law of the same mean and standard deviation
-    if (k > 0) {
-      const binH = (G.y1 - G.y0) / ANIM_BINS;
-      const counts = new Array(ANIM_BINS).fill(0);
-      for (let j = 0; j < A; j++) {
-        const b = Math.floor((value(current[j], k) - G.y0) / binH);
-        if (b >= 0 && b < ANIM_BINS) counts[b]++;
-      }
-      const theory = quantityMoments(mom, k, quantity);
-      const expected = counts.map((_, b) => A * (normalCdf((G.y0 + (b + 1) * binH - theory.mean) / theory.sd) - normalCdf((G.y0 + b * binH - theory.mean) / theory.sd)));
-      const top = Math.max(1, ...counts, ...expected);
-      histogram = { binH, counts, expected };
-      ctx.fillStyle = palette.series[0];
-      ctx.globalAlpha = 0.85;
-      counts.forEach((c, b) => {
-        if (!c || hidden.includes('others')) return;
-        const yTop = G.py(G.y0 + (b + 1) * binH);
-        const yBottom = G.py(G.y0 + b * binH);
-        ctx.fillRect(G.panelX + 1, yTop + 0.5, ((G.panelW - 2) * c) / top, Math.max(0.8, yBottom - yTop - 1));
-      });
-      ctx.globalAlpha = 1;
-      if (showBand) {
-        ctx.strokeStyle = palette.series[2];
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        expected.forEach((e, b) => {
-          const X = G.panelX + 1 + ((G.panelW - 2) * e) / top;
-          const Y = G.py(G.y0 + (b + 0.5) * binH);
-          if (b) ctx.lineTo(X, Y);
-          else ctx.moveTo(X, Y);
-        });
-        ctx.stroke();
-      }
-    }
-  };
-
-  // the drawing: by the chart of the kit that hosts the canvas (requestDraw: zoom and panning), or here, everything
-  const requestDraw = options.requestDraw || (() => paint(canvas, null, canvas.clientWidth || 640));
-  const render = () => {
-    requestDraw();
-    onUpdate(status());
-    // the label under a still pointer follows the frames
-    if (detachLabel) detachLabel.refresh();
-  };
-
-  // what is under the pointer: a bar of the histogram, or a system of the trajectories
-  let histogram = null;
-  let describe = options.describe || null;
-  const locate = (x, y) => {
-    const G = geometry;
-    const m = ANIM_MARGIN;
-    if (!G || !describe || y < m.top || y > m.top + G.h) return null;
-    if (x >= G.panelX && x <= G.panelX + G.panelW) {
-      if (!histogram || k === 0) return null;
-      const v = G.y0 + ((m.top + G.h - y) / G.h) * (G.y1 - G.y0);
-      const b = Math.floor((v - G.y0) / histogram.binH);
-      if (b < 0 || b >= histogram.counts.length) return null;
-      const from = G.y0 + b * histogram.binH;
-      const yTop = G.py(from + histogram.binH);
-      const text = describe({ kind: 'bin', quantity, k, from, to: from + histogram.binH, count: histogram.counts[b], expected: histogram.expected[b], sample: A, show: { bars: !hidden.includes('others'), normal: !hidden.includes('band') } });
-      return text ? { rect: { x: G.panelX, y: yTop, width: G.panelW, height: G.py(from) - yTop }, text } : null;
-    }
-    if (x < m.left || x > m.left + G.plotW) return null;
-    const step = Math.max(G.zoomed ? Math.max(1, Math.ceil(G.x0)) : 1, Math.min(G.zoomed ? Math.min(k, Math.floor(G.x1)) : k, Math.round(G.x0 + ((x - m.left) / G.plotW) * (G.x1 - G.x0))));
-    // a step not reached yet (a zoomed view beyond the animation) has nothing to tell
-    if (step > k) return null;
-    if (k === 0) return null;
-    const theory = quantityMoments(mom, step, quantity);
-    const text = describe({ kind: 'step', quantity, step, first: value(paths[0][step], step), mean: theory.mean, sd: theory.sd, show: { first: !hidden.includes('first'), band: !hidden.includes('band') } });
-    return text ? { rect: { x: G.px(step) - 3, y: m.top, width: 6, height: G.h }, text } : null;
-  };
-  const detachLabel = typeof document !== 'undefined' && canvas.parentElement && !options.requestDraw ? attachPointerLabel(canvas, locate) : null;
-
-  const advance = (target) => {
-    if (!generators) generators = Array.from({ length: A }, (_, j) => attackerGenerator(seed, model, j));
-    while (k < target) {
-      k++;
-      for (let j = 0; j < A; j++) current[j] += generators[j]() < threshold ? 1 : low;
-    }
-  };
-
-  const rate = () => Math.max(2, n / ANIM_SECONDS) * speed;
-
-  const tick = (time) => {
-    if (!playing) return;
-    const dt = Math.min(0.1, Math.max(0, (time - last) / 1000));
-    last = time;
-    carry += dt * rate();
-    const steps = Math.floor(carry);
-    carry -= steps;
-    if (steps > 0) advance(Math.min(n, k + steps));
-    if (k >= n) playing = false;
-    render();
-    if (playing) frame = requestAnimationFrame(tick);
-  };
-
-  const controls = {
-    play() {
-      if (playing) return;
-      if (k >= n) controls.reset();
-      playing = true;
-      last = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      carry = 0;
-      render();
-      frame = requestAnimationFrame(tick);
+  const walks = {
+    n,
+    sample,
+    shown,
+    quantities: QUANTITIES,
+    first: (q) => (q === 'sum' ? 0 : 1),
+    path: (q, j) => (k) => value(q, paths[j][k], k),
+    now: (q, j, k) => value(q, current[j], k),
+    theory: (q, k) => quantityMoments(mom, k, q),
+    envelope: (q, k) => mom.sigma * iteratedLogarithm(k) * quantityScale(q, k),
+    range: (q) => ranges[q],
+    advance(from, to) {
+      if (!generators) generators = Array.from({ length: sample }, (_, j) => attackerGenerator(seed, model, j));
+      for (let k = from; k < to; k++) for (let j = 0; j < sample; j++) current[j] += generators[j]() < threshold ? 1 : low;
     },
-    pause() {
-      playing = false;
-      cancelAnimationFrame(frame);
-      render();
-    },
-    step() {
-      playing = false;
-      cancelAnimationFrame(frame);
-      if (k >= n) {
-        k = 0;
-        current.fill(0);
-        generators = null;
-      }
-      advance(k + 1);
-      render();
-    },
-    reset() {
-      playing = false;
-      cancelAnimationFrame(frame);
-      k = 0;
+    restart() {
       current.fill(0);
       generators = null;
-      drawnK = -1;
-      render();
-    },
-    toEnd() {
-      playing = false;
-      cancelAnimationFrame(frame);
-      advance(n);
-      render();
-    },
-    setQuantity(q) {
-      if (!QUANTITIES.includes(q) || q === quantity) return;
-      quantity = q;
-      geometry = null;
-      render();
-    },
-    setSpeed(s) {
-      speed = s > 0 ? s : 1;
-    },
-    // the legend under the animation: the hidden parts are drawn again from the first system
-    setHidden(parts) {
-      hidden = parts;
-      drawnK = -1;
-      render();
-    },
-    setPalette(next) {
-      palette = { ...DEFAULT_PALETTE, ...next };
-      drawnK = -1;
-      render();
-    },
-    setDecimal(d) {
-      decimal = d;
-      render();
-    },
-    setDescribe(fn) {
-      describe = fn;
-    },
-    redraw() {
-      geometry = null;
-      render();
-    },
-    status,
-    // a source of the kit (chartkit/kitSource.js): the frame on screen in a view, and what is under the pointer
-    draw: (target, view, width) => paint(target, view, width),
-    frame(view, width) {
-      const G = layout(view, width);
-      return { plot: { x: ANIM_MARGIN.left, y: ANIM_MARGIN.top, w: G.plotW, h: G.h }, x: { min: G.x0, max: G.x1, log: false }, y: { min: G.y0, max: G.y1, log: false }, zoom: 'xy' };
-    },
-    height: (width) => Math.round(width * ANIM_ASPECT),
-    locate: (x, y) => locate(x, y),
-    destroy() {
-      playing = false;
-      cancelAnimationFrame(frame);
-      layer = null;
-      if (detachLabel) detachLabel();
     },
   };
-  render();
-  return controls;
+  return createPathsAnimation(canvas, walks, { ticks: niceTicks, label: axisLabel, cdf: normalCdf, pointerLabel: attachPointerLabel, palette: DEFAULT_PALETTE }, options);
 }
 
 // ---------------------------------------------------------------------------

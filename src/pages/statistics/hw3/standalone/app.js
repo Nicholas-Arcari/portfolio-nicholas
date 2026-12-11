@@ -2,9 +2,11 @@
 // L'interfaccia del programma scaricabile, in JavaScript puro: niente React,
 // niente dipendenze. Disegna le stesse sezioni della pagina del sito con gli
 // stessi testi (texts.js), la stessa logica di presentazione (view.js) e gli
-// stessi calcoli (homework3.js). La build (build/homework-standalone.js) lo
-// unisce a view.js e texts.js in un unico app.js, uno script classico che si
-// apre anche da file:// con un doppio clic su index.html.
+// stessi calcoli (homework3.js); i pezzi di pagina e chi costruisce i grafici
+// sono quelli del kit (chartkit/kitPage.js). La build
+// (build/homework-standalone.js) lo unisce a view.js, guides.js e texts.js in
+// un unico app.js, uno script classico che si apre anche da file:// con un
+// doppio clic su index.html.
 //
 // Da file:// i worker non partono: la simulazione gira qui, a fette di pochi
 // millisecondi, e la pagina resta reattiva mentre i numeri arrivano; intanto
@@ -14,8 +16,10 @@
 // quello che si scrive nei campi puo' diventare markup.
 import * as hw from '../homework3.js';
 import * as view from '../view.js';
+import { GUIDES } from '../guides.js';
 import { HW3_TEXTS, originalAssignment } from '../texts.js';
-import * as kit from '../../chartkit/kitDom.js';
+import { el as h } from '../../chartkit/kitEl.js';
+import { chartMaker, choices, fill, indexPlayer, refresh, slider } from '../../chartkit/kitPage.js';
 
 const HEADINGS = ['h2', 'h3', 'h4'];
 const LANGUAGES = ['it', 'en'];
@@ -64,43 +68,24 @@ const state = {
   params: { ...view.DEFAULT_PARAMS },
   target: { ...view.DEFAULT_PARAMS },
   epsilon: hw.DEFAULT_EPSILON,
-  sweep: { quantity: 'mean', g: null, playing: false },
-  normal: { model: 'rademacher', g: null, playing: false },
+  sweep: { quantity: 'mean' },
+  normal: { model: 'rademacher' },
   anim: { model: 'rademacher', quantity: 'sum', speed: 1 },
 };
 let text = HW3_TEXTS[state.lang];
 const regions = {};
 const controls = { fields: {} };
-const timers = { compute: null, sweep: null, normal: null };
+let settling = null; // the fields have just changed: the simulation waits for them to stop
 
 // I risultati gia' calcolati (gli ultimi), quelli mostrati e la simulazione in corso
 const results = new Map();
 const computation = { shown: null, error: null, running: null };
-let animation = null;
-// the chart of the kit that hosts the canvas of the animation (zoom and panning)
-let animationChart = null;
+// the animation of the trajectories, { source, chart, stage, legend } of the kit
+let paths = null;
 
 // ---------------------------------------------------------------------------
-// DOM: un aiutante minimo, i grafici e il loro ridisegno
+// I pezzi di pagina e i grafici
 // ---------------------------------------------------------------------------
-
-/** h('p', { class: 'note', text: '...' }, child, ...): text always via textContent. */
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else if (key === 'style') Object.assign(el.style, value);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 const paras = (list) => list.filter(Boolean).map((t) => h('p', { text: t }));
 const title = (id, level, label) => h(HEADINGS[level], { id, tabindex: -1, class: 'anchor', text: label });
@@ -109,118 +94,8 @@ const pending = () => (computation.error ? h('p', { class: 'note', text: text.ui
 const check = (ok, label) => h('p', { class: ok ? 'check is-ok' : 'check is-bad' }, h('strong', { text: label }));
 const formulas = (content, label = null) => [label && subtitle(label), h('pre', { text: content })];
 
-// what the reader hid in the legends, by chart: a region filled anew (a step, a result) keeps it
-const kept = {};
-const keep = (name) => {
-  if (!kept[name]) kept[name] = new Set();
-  return kept[name];
-};
-
-/** The parts of the drawing covered by the hidden items of a legend. */
-const partsOf = (items, hidden) => items.flatMap((item, i) => (hidden.has(i) ? item.parts || [] : []));
-
-/**
- * The legend of a chart, or of a group of charts: { label, color? |
- * paletteKey?, dashed?, box?, parts }. Every item is a button: pressed (as
- * the page opens) its parts are on screen, released they are hidden;
- * onChange(parts) receives the hidden parts after every press. `hidden`,
- * the set of the hidden items, outlives the legend when its chart is built
- * again.
- */
-function legend(items, onChange = null, hidden = new Set()) {
-  const pal = palette();
-  return h(
-    'ul',
-    { class: 'series-legend' },
-    items.map((item, i) => {
-      const color = item.paletteKey ? pal[item.paletteKey] : pal.series[(item.color ?? i) % pal.series.length];
-      let swatch = null;
-      if (item.box) swatch = 'is-box';
-      else if (item.dashed) swatch = 'is-dashed';
-      const button = h(
-        'button',
-        {
-          type: 'button',
-          'aria-pressed': String(!hidden.has(i)),
-          class: hidden.has(i) ? 'is-off' : null,
-          onclick: () => {
-            if (hidden.has(i)) hidden.delete(i);
-            else hidden.add(i);
-            button.setAttribute('aria-pressed', String(!hidden.has(i)));
-            button.classList.toggle('is-off', hidden.has(i));
-            if (onChange) onChange(partsOf(items, hidden));
-          },
-        },
-        h('span', { class: swatch, 'aria-hidden': 'true', style: { borderColor: color, backgroundColor: item.box ? color : 'transparent' } }),
-        item.label,
-      );
-      return h('li', null, button);
-    }),
-  );
-}
-
-/** Hides the cells and rows of a table that belong to hidden parts (data-part), and shows the others. */
-function hideParts(tableEl, parts) {
-  for (const el of tableEl.querySelectorAll('[data-part]')) el.hidden = parts.includes(el.dataset.part);
-}
-
-/** Hides parts of a chart (the legend of a group of charts calls it on each of them). */
-function setHidden(fig, parts) {
-  fig.kit.setHidden(parts);
-}
-
-/**
- * A chart (chartkit/kitDom.js): drawn by homework3.js, with its legend
- * (`items`), its label under the pointer, the table tied to it (`link`)
- * and zoom. onHide(parts) runs when the reader hides or shows a part, for
- * the table tied to the chart, and `keep` (a set, keep(name)) remembers
- * the hidden items when the chart is built again. The charts of a group
- * share one legend (groupLegend) and have no `items`. `reveal`
- * (milliseconds a point) draws the simulation point by point, as n grows.
- */
-function figure(caption, draw, data, { wide = false, tip = null, items = null, note = null, link = null, onHide = null, keep: kept = null, reveal = 0 } = {}) {
-  return kit.createFigure({ label: caption, draw, data, palette: palette(), lib: hw, schedule: view.scheduleFrameJob, lang: state.lang, tip, items, note, link, onHide, keep: kept, wide, animation: reveal ? view.reveal(data, reveal) : null });
-}
-
-/** Redraws a chart in place, with new data, labels and note, without replacing its canvas; the hidden parts and the zoom stay. */
-function refreshFigure(fig, caption, data, tip, note = null) {
-  fig.kit.setData(data);
-  fig.kit.setTip(tip);
-  fig.kit.setLabel(caption);
-  fig.kit.setNote(note);
-}
-
-/** Whether the figures kept for a region can be changed in place: built for the same result and language, and still on the page. */
-const sameFigures = (kept, data) => !!kept.fig && kept.data === data && kept.lang === state.lang && kept.fig.isConnected;
-
-// the histograms of 2.1 and 5.1, kept while the slider or the player moves n (their zoom too)
-const sweepView = { fig: null, figs: [], data: null, lang: null };
-const normalView = { fig: null, qq: null, stats: null, data: null, lang: null };
-
-/**
- * One legend for a group of charts (the two models side by side): every
- * press hides or shows the same parts in all of them, and onHide(parts)
- * updates the table they share. The charts start with what `name` keeps.
- */
-function groupLegend(name, items, figs, onHide = null) {
-  const hidden = keep(name);
-  const parts = partsOf(items, hidden);
-  for (const fig of figs) setHidden(fig, parts);
-  return legend(
-    items,
-    (next) => {
-      for (const fig of figs) setHidden(fig, next);
-      if (onHide) onHide(next);
-    },
-    hidden,
-  );
-}
-
-/** Replaces the content of a region, releasing the charts it contained and their labels. */
-function fill(region, ...nodes) {
-  kit.releaseFigures(region);
-  region.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-}
+// the charts of the program, each with its guide and with what its legend hides, remembered by its name ('section/figure', as on the page)
+const { figure, shared, source, tie } = chartMaker({ lib: hw, schedule: view.scheduleFrameJob, guides: GUIDES, lang: () => state.lang, palette });
 
 /** A table: column headers, then rows of cells, each { text | node, class?, head? } (head: a row header, th); `id` for a table tied to a chart (view.LINKED_TABLES); `columns` gives the part of a chart each column belongs to, and a row can have its own `part`: hideParts() hides them with their curve. */
 function table(className, headers, rows, id = null, columns = []) {
@@ -265,33 +140,28 @@ function tests(group, s) {
   );
 }
 
-/** A choice among a few values (model, quantity): the pressed button is the active one. */
-function choices(label, options, value, onChange) {
-  const buttons = options.map(([key, name]) => h('button', { type: 'button', class: 'btn alt', 'aria-pressed': String(key === value), text: name, onclick: () => select(key) }));
-  function select(key) {
-    options.forEach(([k], i) => buttons[i].setAttribute('aria-pressed', String(k === key)));
-    onChange(key);
-  }
-  return h('div', { class: 'choices', role: 'group', 'aria-label': label }, h('span', { class: 'choices-label', text: label }), buttons);
-}
-
-/** A slider on the indices of the checkpoints; set() moves it when the results or the language change. */
-function slider(id, onChange) {
-  const label = h('label', { for: id });
-  const input = h('input', { id, type: 'range', min: 0, max: 0, step: 1, value: 0, oninput: (e) => onChange(Number(e.target.value)) });
-  return {
-    el: h('div', { class: 'slider' }, label, input),
-    set(max, value, labelText) {
-      input.max = String(max);
-      input.value = String(value);
-      input.disabled = max === 0 && !computation.shown;
-      label.textContent = labelText;
-      input.setAttribute('aria-valuetext', labelText);
-    },
-  };
-}
+/** A slider whose range and words come with the results: nothing to move until then. */
+const emptySlider = (id, onChange) => slider(id, '', 0, 0, onChange);
 
 const modelOptions = () => hw.MODELS.map((m) => [m, text.modelNames[m]]);
+
+// ---------------------------------------------------------------------------
+// I due n che si possono far scorrere: quelli delle sezioni 2.1 e 5.1
+// ---------------------------------------------------------------------------
+
+const lastIndex = () => (computation.shown ? computation.shown.models.bernoulli.points.length - 1 : 0);
+
+const players = {
+  sweep: indexPlayer({ last: lastIndex, update: () => updateSweep() }),
+  // si parte da n = 100: abbastanza grande per la campana, abbastanza piccolo per vedere i gradini
+  normal: indexPlayer({ last: lastIndex, fallback: () => (computation.shown ? view.pointIndex(computation.shown.models.rademacher, 100) : 0), update: () => updateNormal() }),
+};
+
+// the charts of those two sections, changed in place while n runs (their zoom and their legends stay)
+const sweepView = { figs: null, results: null, page: null };
+const normalView = { figs: null, stats: null, results: null, page: null };
+/** Whether the charts of a region can be changed in place: made for the same results, since the last drawing of the page. */
+const sameFigures = (kept, results) => !!kept.figs && kept.results === results && kept.page === regions.page;
 
 // ---------------------------------------------------------------------------
 // 0. La consegna
@@ -438,8 +308,8 @@ function updateInputs() {
   if (next !== state.params) {
     state.params = next;
     updateModels();
-    clearTimeout(timers.compute);
-    timers.compute = setTimeout(() => {
+    clearTimeout(settling);
+    settling = setTimeout(() => {
       state.target = { ...state.params };
       startComputation();
       createAnimation();
@@ -470,58 +340,35 @@ function updateStatus() {
 function trajectoriesBlock() {
   const T = text.trajectories;
   regions.trajectoriesIntro = h('div');
-  const button = (label, action) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => animation && animation[action]() });
-  controls.play = h('button', {
-    type: 'button',
-    class: 'btn',
-    text: T.play,
-    onclick: () => {
-      if (!animation) return;
-      if (animation.status().playing) animation.pause();
-      else animation.play();
-    },
-  });
+  regions.trajectories = h('div');
+  const button = (label, action) => h('button', { type: 'button', class: 'btn alt', text: label, onclick: () => paths && paths.source[action]() });
+  controls.play = h('button', { type: 'button', class: 'btn', 'data-control': 'paths-play', text: T.play, onclick: () => paths && paths.source[paths.source.status().playing ? 'pause' : 'play']() });
   const speed = h(
     'select',
     {
       onchange: (e) => {
         state.anim.speed = Number(e.target.value);
-        if (animation) animation.setSpeed(view.ANIMATION.speeds[state.anim.speed]);
+        if (paths) paths.source.setSpeed(view.ANIMATION.speeds[state.anim.speed]);
       },
     },
     T.speeds.map((name, i) => h('option', { value: i, text: name, selected: i === state.anim.speed })),
   );
-  controls.canvas = h('canvas', { class: 'anim', role: 'img', 'aria-label': text.sections.trajectories });
-  // the canvas in a box of the kit, as a chart of the animation of the moment (none until the simulation arrives): zoom and panning while it goes on
-  const { stage, chart } = kit.createSourceStage(
-    controls.canvas,
-    {
-      draw: (...a) => animation && animation.draw(...a),
-      frame: (...a) => (animation ? animation.frame(...a) : null),
-      height: (width) => Math.round(width * 0.6),
-      locate: (...a) => (animation ? animation.locate(...a) : null),
-    },
-    { palette: palette(), lib: hw, lang: state.lang },
-  );
-  animationChart = chart;
   controls.caption = h('p', { class: 'caption', 'aria-live': 'polite' });
   return [
     regions.trajectoriesIntro,
-    choices(T.modelLabel, modelOptions(), state.anim.model, (model) => {
+    choices('paths-model', T.modelLabel, modelOptions(), state.anim.model, (model) => {
       state.anim.model = model;
       createAnimation();
     }),
-    choices(T.quantityLabel, hw.QUANTITIES.map((q) => [q, text.trajectoryNames[q]]), state.anim.quantity, (quantity) => {
+    choices('paths-quantity', T.quantityLabel, hw.QUANTITIES.map((q) => [q, text.trajectoryNames[q]]), state.anim.quantity, (quantity) => {
       state.anim.quantity = quantity;
-      if (animation) animation.setQuantity(quantity);
+      if (!paths) return;
+      paths.source.setQuantity(quantity);
       // another quantity has another range of values: the view goes back to the whole chart
-      if (animationChart) animationChart.resetView();
+      paths.chart.resetView();
     }),
     h('div', { class: 'controls' }, h('label', null, T.speedLabel, speed), h('span', { class: 'buttons' }, controls.play, button(T.step, 'step'), button(T.reset, 'reset'), button(T.end, 'toEnd'))),
-    // posizionato: ci stanno dentro l'evidenziazione e l'etichetta sotto il puntatore
-    h('div', { class: 'figure' }, stage),
-    // la legenda sotto l'animazione: le parti nascoste si ridisegnano dal primo sistema
-    legend(view.legends.trajectories(text), (parts) => animation && animation.setHidden(parts), keep('trajectories')),
+    regions.trajectories,
     controls.caption,
     paras(T.after),
   ];
@@ -537,30 +384,20 @@ function updateCaption(st) {
   controls.play.textContent = label;
 }
 
-/** The animation of the attackers of the last simulation started, for the chosen model. */
+/** The animation of the attackers of the last simulation started, for the chosen model: other attackers, another canvas. */
 function createAnimation() {
-  if (animation) animation.destroy();
-  animation = null;
-  const canvas = controls.canvas;
-  if (!canvas || !canvas.isConnected) return;
+  if (!regions.trajectories.isConnected) return;
   const options = view.animationOptions(state.target, state.anim.model);
   fill(regions.trajectoriesIntro, paras(text.trajectories.intro(options.shown, options.sample)));
-  animation = hw.createTrajectoryAnimation(canvas, {
-    ...options,
-    quantity: state.anim.quantity,
-    speed: view.ANIMATION.speeds[state.anim.speed],
-    palette: palette(),
-    decimal: text.fmt.decimal,
-    describe: view.tips.trajectory(text),
-    hidden: partsOf(view.legends.trajectories(text), keep('trajectories')),
-    onUpdate: updateCaption,
-    requestDraw: () => animationChart && animationChart.redraw(),
+  paths = source('trajectories/paths', {
+    label: text.sections.trajectories,
+    kind: 'anim',
+    items: view.legends.trajectories(text),
+    attrs: { role: 'img' },
+    zoom: {},
+    make: (canvas, common) => hw.createTrajectoryAnimation(canvas, { ...options, ...common, quantity: state.anim.quantity, speed: view.ANIMATION.speeds[state.anim.speed], decimal: text.fmt.decimal, describe: view.tips.trajectory(text), onUpdate: updateCaption }),
   });
-  // new attackers: the whole chart again
-  if (animationChart) {
-    animationChart.resetView();
-    animationChart.redraw();
-  }
+  fill(regions.trajectories, h('div', { class: 'figure' }, paths.stage), paths.legend);
 }
 
 // --- 1.5 Verifiche -----------------------------------------------------------------
@@ -610,12 +447,8 @@ function distributionsSection() {
   regions.sweep = h('div');
   regions.moments = h('div');
   regions.choice = h('div');
-  controls.sweepSlider = slider('hw3-sweep-n', (g) => {
-    stopPlayer('sweep');
-    state.sweep.g = g;
-    updateSweep();
-  });
-  controls.sweepPlay = h('button', { type: 'button', class: 'btn alt', text: W.play, onclick: () => togglePlayer('sweep', updateSweep) });
+  controls.sweepSlider = emptySlider('hw3-sweep-n', players.sweep.choose);
+  controls.sweepPlay = h('button', { type: 'button', class: 'btn alt', 'data-control': 'sweep-play', text: W.play, onclick: players.sweep.toggle });
   return h(
     'section',
     { class: 'section' },
@@ -623,20 +456,12 @@ function distributionsSection() {
     paras(text.distributions.intro),
     title('hw3-sweep', 1, S.sweep),
     paras(W.intro),
-    choices(W.quantityLabel, hw.QUANTITIES.map((q) => [q, text.quantityNames[q]]), state.sweep.quantity, (quantity) => {
+    choices('sweep-quantity', W.quantityLabel, hw.QUANTITIES.map((q) => [q, text.quantityNames[q]]), state.sweep.quantity, (quantity) => {
       state.sweep.quantity = quantity;
       updateSweep();
     }),
     h('div', { class: 'slider-row' }, controls.sweepSlider.el, controls.sweepPlay),
     regions.sweep,
-    // una legenda sola per i due istogrammi, che si ridisegnano a ogni n
-    legend(
-      view.legends.sweep(text),
-      (parts) => {
-        for (const fig of regions.sweep.querySelectorAll('figure')) setHidden(fig, parts);
-      },
-      keep('sweep'),
-    ),
     paras(W.after),
     title('hw3-moments', 1, S.moments),
     regions.moments,
@@ -645,74 +470,36 @@ function distributionsSection() {
   );
 }
 
-/** The index shown by a player (sweep or normal): the chosen one, or its default, within the checkpoints. */
-function playerIndex(name, last) {
-  const fallback = name === 'normal' && computation.shown ? view.pointIndex(computation.shown.models.rademacher, 100) : last;
-  const g = state[name].g === null ? fallback : state[name].g;
-  return Math.min(g, last);
-}
-
-const lastIndex = () => (computation.shown ? computation.shown.models.bernoulli.points.length - 1 : 0);
-
-function stopPlayer(name) {
-  state[name].playing = false;
-  clearTimeout(timers[name]);
-}
-
-function togglePlayer(name, update) {
-  if (state[name].playing) {
-    stopPlayer(name);
-    update();
-    return;
-  }
-  const last = lastIndex();
-  if (playerIndex(name, last) >= last) state[name].g = 0;
-  state[name].playing = true;
-  update();
-  const tick = () => {
-    timers[name] = setTimeout(() => {
-      if (!state[name].playing) return;
-      const end = lastIndex();
-      const g = Math.min(playerIndex(name, end) + 1, end);
-      state[name].g = g;
-      if (g >= end) state[name].playing = false;
-      update();
-      if (state[name].playing) tick();
-    }, 1100);
-  };
-  tick();
-}
-
 function updateSweep() {
   const W = text.sweep;
   const s = computation.shown;
-  controls.sweepPlay.textContent = state.sweep.playing ? W.pause : W.play;
+  controls.sweepPlay.textContent = players.sweep.playing() ? W.pause : W.play;
+  controls.sweepSlider.input.disabled = !s;
   if (!s) {
     controls.sweepSlider.set(0, 0, W.nLabel(0));
     fill(regions.sweep, pending());
     return;
   }
-  const last = lastIndex();
-  const g = playerIndex('sweep', last);
-  const q = state.sweep.quantity;
-  const n = s.models.bernoulli.points[g].n;
-  controls.sweepSlider.set(last, g, W.nLabel(n));
-  const shown = hw.MODELS.map((model) => {
-    const M = s.models[model];
-    const data = view.sweepChart(M, g, q, text.fmt.decimal);
-    return { caption: W.chart(text.modelNames[model], text.quantityNames[q], n, s.params.m), data, tip: view.tips.histogram(data, text.tips), note: W.stats(text.modelNames[model], view.quantityStats(M, g, q), q) };
+  const g = players.sweep.index();
+  const { quantity } = state.sweep;
+  const { n } = s.models.bernoulli.points[g];
+  controls.sweepSlider.set(lastIndex(), g, W.nLabel(n));
+  const charts = hw.MODELS.map((model) => {
+    const data = view.sweepChart(s.models[model], g, quantity, text.fmt.decimal);
+    return { model, label: W.chart(text.modelNames[model], text.quantityNames[quantity], n, s.params.m), data, tip: view.tips.histogram(data, text.tips), note: W.stats(text.modelNames[model], view.quantityStats(s.models[model], g, quantity), quantity) };
   });
+  // another n or another quantity: the same figures, changed in place
   if (sameFigures(sweepView, s)) {
-    shown.forEach((c, i) => refreshFigure(sweepView.figs[i], c.caption, c.data, c.tip, c.note));
+    charts.forEach((c, i) => {
+      refresh(sweepView.figs[i], c.label, c.data, c.tip);
+      sweepView.figs[i].kit.setNote(c.note);
+    });
     return;
   }
-  const figs = shown.map((c) => {
-    const fig = figure(c.caption, hw.drawHistogram, c.data, { tip: c.tip, note: c.note });
-    setHidden(fig, partsOf(view.legends.sweep(text), keep('sweep')));
-    return fig;
-  });
-  Object.assign(sweepView, { fig: figs[0], figs, data: s, lang: state.lang });
-  fill(regions.sweep, h('div', { class: 'charts' }, figs));
+  const figs = charts.map((c) => figure(`sweep/${c.model}`, c.label, hw.drawHistogram, c.data, { wide: false, tip: c.tip, note: c.note }));
+  Object.assign(sweepView, { figs, results: s, page: regions.page });
+  // una legenda sola per i due istogrammi
+  fill(regions.sweep, h('div', { class: 'charts' }, figs), shared('sweep', view.legends.sweep(text), figs));
 }
 
 function updateMoments() {
@@ -784,6 +571,7 @@ function llnSection() {
   const label = h('label', { for: 'hw3-epsilon', text: C.epsilonLabel(state.epsilon) });
   const input = h('input', {
     id: 'hw3-epsilon',
+    'data-control': 'epsilon',
     type: 'range',
     min: Math.round(lo * 100),
     max: Math.round(hi * 100),
@@ -830,7 +618,7 @@ function updateConvergence() {
   const B = text.modelNames.bernoulli;
   const R = text.modelNames.rademacher;
   // una legenda per i due grafici; la frazione simulata e quella esatta sono anche le colonne della tabella
-  const figs = hw.MODELS.map((model) => figure(C.chart(text.modelNames[model], eps), hw.drawLineChart, view.llnChart(rows[model], F.decimal), { reveal: 180, tip: view.tips.lln(rows[model], text.tips), link: view.links.lln }));
+  const figs = hw.MODELS.map((model) => figure(`convergence/${model}`, C.chart(text.modelNames[model], eps), hw.drawLineChart, view.llnChart(rows[model], F.decimal), { wide: false, reveal: 180, tip: view.tips.lln(rows[model], text.tips), link: view.links.lln }));
   const frequencies = table(
     'compact lln',
     [C.cols.n, `${B}: ${C.cols.simulated}`, `${B}: ${C.cols.exact}`, `${R}: ${C.cols.simulated}`, `${R}: ${C.cols.exact}`],
@@ -838,11 +626,11 @@ function updateConvergence() {
     view.LINKED_TABLES.lln,
     [null, 'series:0', 'series:1', 'series:0', 'series:1'],
   );
-  hideParts(frequencies, partsOf(view.legends.lln(text), keep('lln')));
+  const legend = tie('convergence', view.legends.lln(text), frequencies);
   fill(
     regions.convergence,
     h('div', { class: 'charts' }, figs),
-    groupLegend('lln', view.legends.lln(text), figs, (parts) => hideParts(frequencies, parts)),
+    shared('convergence', legend.items, figs, legend.onHide),
     subtitle(C.tableTitle(eps)),
     h('div', { class: 'scroll' }, frequencies),
     paras(C.after(s, eps)),
@@ -874,7 +662,7 @@ function updateVariance() {
   }
   const fits = view.varianceFits(s);
   // una legenda per i due grafici: le tre grandezze sono anche le righe della tabella, i valori esatti la colonna della teoria
-  const figs = hw.MODELS.map((model) => figure(V.chart(text.modelNames[model]), hw.drawLineChart, view.varianceChart(s.models[model], F.decimal), { reveal: 180, tip: view.tips.variance(s.models[model], text.tips) }));
+  const figs = hw.MODELS.map((model) => figure(`variance/${model}`, V.chart(text.modelNames[model]), hw.drawLineChart, view.varianceChart(s.models[model], F.decimal), { wide: false, reveal: 180, tip: view.tips.variance(s.models[model], text.tips) }));
   const slopes = table(
     'discussion fits',
     [V.fitCols.quantity, V.fitCols.bernoulli, V.fitCols.rademacher, V.fitCols.theory],
@@ -890,12 +678,12 @@ function updateVariance() {
     null,
     [null, null, null, 'theory'],
   );
-  hideParts(slopes, partsOf(view.legends.variance(text), keep('variance')));
+  const legend = tie('variance', view.legends.variance(text), slopes);
   fill(
     regions.variance,
     h('p', { text: V.intro }),
     h('div', { class: 'charts' }, figs),
-    groupLegend('variance', view.legends.variance(text), figs, (parts) => hideParts(slopes, parts)),
+    shared('variance', legend.items, figs, legend.onHide),
     subtitle(V.fitTitle),
     slopes,
     paras(V.after(s)),
@@ -912,12 +700,8 @@ function cltSection() {
   regions.normal = h('div');
   regions.speed = h('div');
   regions.drift = h('div');
-  controls.normalSlider = slider('hw3-clt-n', (g) => {
-    stopPlayer('normal');
-    state.normal.g = g;
-    updateNormal();
-  });
-  controls.normalPlay = h('button', { type: 'button', class: 'btn alt', text: text.sweep.play, onclick: () => togglePlayer('normal', updateNormal) });
+  controls.normalSlider = emptySlider('hw3-clt-n', players.normal.choose);
+  controls.normalPlay = h('button', { type: 'button', class: 'btn alt', 'data-control': 'clt-play', text: text.sweep.play, onclick: players.normal.toggle });
   return h(
     'section',
     { class: 'section' },
@@ -925,7 +709,7 @@ function cltSection() {
     paras(text.clt.intro),
     title('hw3-normal', 1, S.normal),
     h('p', { text: N.intro }),
-    choices(N.modelLabel, ['rademacher', 'bernoulli'].map((m) => [m, N.models[m]]), state.normal.model, (model) => {
+    choices('clt-model', N.modelLabel, ['rademacher', 'bernoulli'].map((m) => [m, N.models[m]]), state.normal.model, (model) => {
       state.normal.model = model;
       updateNormal();
     }),
@@ -942,31 +726,36 @@ function updateNormal() {
   const N = text.normal;
   const F = text.fmt;
   const s = computation.shown;
-  controls.normalPlay.textContent = state.normal.playing ? text.sweep.pause : text.sweep.play;
+  controls.normalPlay.textContent = players.normal.playing() ? text.sweep.pause : text.sweep.play;
+  controls.normalSlider.input.disabled = !s;
   if (!s) {
     controls.normalSlider.set(0, 0, N.nLabel(0));
     fill(regions.normal, pending());
     return;
   }
   const M = s.models[state.normal.model];
-  const last = lastIndex();
-  const g = playerIndex('normal', last);
-  const n = M.points[g].n;
+  const g = players.normal.index();
+  const { n } = M.points[g];
   const label = N.models[state.normal.model];
-  controls.normalSlider.set(last, g, N.nLabel(n));
+  controls.normalSlider.set(lastIndex(), g, N.nLabel(n));
   const hist = view.cltHistogram(M, g, F.decimal);
   const qq = view.qqData(M, g, F.decimal);
+  const shape = N.stats(view.shapeAt(M, g));
+  // another n or another model: the same figures, changed in place
   if (sameFigures(normalView, s)) {
-    refreshFigure(normalView.fig, N.histChart(label, n), hist, view.tips.histogram(hist, text.tips));
-    refreshFigure(normalView.qq, N.qqChart(label, n), qq, view.tips.qq(qq, text.tips));
-    normalView.stats.textContent = N.stats(view.shapeAt(M, g));
+    const [bell, quantiles] = normalView.figs;
+    refresh(bell, N.histChart(label, n), hist, view.tips.histogram(hist, text.tips));
+    refresh(quantiles, N.qqChart(label, n), qq, view.tips.qq(qq, text.tips));
+    normalView.stats.textContent = shape;
     return;
   }
-  const histFig = figure(N.histChart(label, n), hw.drawHistogram, hist, { tip: view.tips.histogram(hist, text.tips), items: view.legends.clt(text), keep: keep('clt') });
-  const qqFig = figure(N.qqChart(label, n), hw.drawQQ, qq, { tip: view.tips.qq(qq, text.tips), items: view.legends.qq(text), keep: keep('qq') });
-  const stats = h('p', { class: 'stats', text: N.stats(view.shapeAt(M, g)) });
-  Object.assign(normalView, { fig: histFig, qq: qqFig, stats, data: s, lang: state.lang });
-  fill(regions.normal, h('div', { class: 'charts' }, histFig, qqFig), stats, paras(N.after), tests('clt', s));
+  const figs = [
+    figure('normal/histogram', N.histChart(label, n), hw.drawHistogram, hist, { wide: false, tip: view.tips.histogram(hist, text.tips), items: view.legends.clt(text) }),
+    figure('normal/quantiles', N.qqChart(label, n), hw.drawQQ, qq, { wide: false, tip: view.tips.qq(qq, text.tips), items: view.legends.qq(text) }),
+  ];
+  const stats = h('p', { class: 'stats', text: shape });
+  Object.assign(normalView, { figs, stats, results: s, page: regions.page });
+  fill(regions.normal, h('div', { class: 'charts' }, figs), stats, paras(N.after), tests('clt', s));
 }
 
 function updateSpeed() {
@@ -978,12 +767,12 @@ function updateSpeed() {
     return;
   }
   // una legenda per i due grafici
-  const figs = ['rademacher', 'bernoulli'].map((model) => figure(P.chart(text.modelNames[model]), hw.drawLineChart, view.distanceChart(s.models[model], s.params.m, F.decimal), { reveal: 50, tip: view.tips.distance(s.models[model], text.tips) }));
+  const figs = ['rademacher', 'bernoulli'].map((model) => figure(`speed/${model}`, P.chart(text.modelNames[model]), hw.drawLineChart, view.distanceChart(s.models[model], s.params.m, F.decimal), { wide: false, reveal: 50, tip: view.tips.distance(s.models[model], text.tips) }));
   fill(
     regions.speed,
     h('p', { text: P.intro }),
     h('div', { class: 'charts' }, figs),
-    groupLegend('speed', view.legends.speed(text), figs),
+    shared('speed', view.legends.speed(text), figs),
     paras(P.after(s)),
   );
 }
@@ -1050,7 +839,7 @@ function updateSize() {
   fill(
     regions.size,
     paras(Z.paras(s)),
-    figure(Z.arcsineChart(W.even, s.params.m), hw.drawHistogram, data, { wide: true, tip: view.tips.arcsine(data, text.tips), items: view.legends.arcsine(text), keep: keep('arcsine') }),
+    figure('size/ahead', Z.arcsineChart(W.even, s.params.m), hw.drawHistogram, data, { tip: view.tips.arcsine(data, text.tips), items: view.legends.arcsine(text) }),
     paras(Z.after),
     tests('walk', s),
   );
@@ -1072,8 +861,8 @@ function updateAttackers() {
     h(
       'div',
       { class: 'charts' },
-      figure(A.bestChart(n), hw.drawLineChart, view.bestChart(G, F.decimal), { reveal: 240, tip: view.tips.best(G, text.tips), items: view.legends.best(text), keep: keep('best') }),
-      figure(A.probabilityChart(n), hw.drawLineChart, view.probabilityChart(G, F.decimal), { reveal: 240, tip: view.tips.probability(G, text.tips), items: view.legends.probability(text), keep: keep('probability') }),
+      figure('attackers/best', A.bestChart(n), hw.drawLineChart, view.bestChart(G, F.decimal), { wide: false, reveal: 240, tip: view.tips.best(G, text.tips), items: view.legends.best(text) }),
+      figure('attackers/found', A.probabilityChart(n), hw.drawLineChart, view.probabilityChart(G, F.decimal), { wide: false, reveal: 240, tip: view.tips.probability(G, text.tips), items: view.legends.probability(text) }),
     ),
     paras(A.after(s)),
   );
@@ -1090,7 +879,7 @@ function updateAggregate() {
   fill(
     regions.aggregate,
     paras(G.paras(s)),
-    figure(G.systemsChart(s.params.n, s.params.m), hw.drawHistogram, data, { wide: true, tip: view.tips.histogram(data, text.tips), items: view.legends.systems(text), keep: keep('systems') }),
+    figure('aggregate/systems', G.systemsChart(s.params.n, s.params.m), hw.drawHistogram, data, { tip: view.tips.histogram(data, text.tips), items: view.legends.systems(text) }),
     paras(G.after),
   );
 }
@@ -1320,6 +1109,7 @@ function renderChrome() {
 
 function render() {
   text = HW3_TEXTS[state.lang];
+  regions.page = (regions.page || 0) + 1;
   renderChrome();
   const app = document.getElementById('app');
   fill(app, assignmentSection(), modelSection(), distributionsSection(), llnSection(), varianceSection(), cltSection(), interpretationSection(), testsSection(), historySection(), conclusionSection(), toTopButton());

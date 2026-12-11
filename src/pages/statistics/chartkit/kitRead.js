@@ -19,6 +19,13 @@ export const valueAt = (c, i, x) => valuesOf(c, i)[c.data.x.indexOf(x)];
 export const placeAt = (c, x) => c.data.x.reduce((best, v, i) => (Math.abs(v - x) < Math.abs(c.data.x[best] - x) ? i : best), 0);
 /** The first place from which a condition on the value of the line i holds, or -1. */
 export const firstWhere = (c, i, holds) => valuesOf(c, i).findIndex((v) => finite(v) && holds(v));
+/** The first place from which on a condition on the value of the line i always holds, or -1. */
+export function alwaysFrom(c, i, holds) {
+  const values = valuesOf(c, i);
+  let from = values.length;
+  while (from > 0 && finite(values[from - 1]) && holds(values[from - 1])) from--;
+  return from < values.length ? from : -1;
+}
 /** How many times a path passes from one side to the other of a height. */
 export const crossings = (list, y) => list.reduce((n, v, i) => n + (i > 0 && (v > y) !== (list[i - 1] > y) ? 1 : 0), 0);
 

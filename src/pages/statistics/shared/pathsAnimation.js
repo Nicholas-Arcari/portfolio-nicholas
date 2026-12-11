@@ -1,7 +1,7 @@
 // src/pages/statistics/shared/pathsAnimation.js
 // Tanti percorsi che si disegnano da soli, un passo dopo l'altro, e accanto
 // l'istogramma di dove sono adesso: l'animazione delle simulazioni con molti
-// soggetti (gli hacker dell'Homework #4). Che cosa si
+// soggetti (gli attaccanti dell'Homework #3, gli hacker del #4). Che cosa si
 // muove lo dice `model`: qui ci sono solo il tempo, il disegno e quello che
 // sta sotto il puntatore, uguali per ogni homework. Finisce dentro la
 // libreria dell'homework (`inner` in build/homework-standalone.js), che le

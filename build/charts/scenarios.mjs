@@ -22,6 +22,7 @@ const diff = (a, b) => {
   return `"${a.slice(from, i + 28)}" -> "${b.slice(from, i + 28)}"`;
 };
 const PLAY = '^(play|avvia|resume|riprendi)';
+const PAUSE = '^(pause|pausa)';
 
 // il grafico di una prova: per titolo (label) o per posizione nella sua sezione
 const chartOf = (step) => (step.label ? { label: step.label } : { section: step.section, k: step.chart || 0 });
@@ -216,6 +217,8 @@ const SOURCES = {
       const after = await ctx.call('words', s.section);
       const still = (await ctx.call('state', 'source')).zoomed;
       ctx.ok(`${s.title}: l'animazione va avanti, ingrandita`, after !== before && still, `${pressed ? '' : 'nessun pulsante Play; '}${diff(before, after)}; ingrandito ${still}`);
+      // ferma a meta', se non e' gia' finita: le prove che vengono dopo guardano un disegno che non si muove
+      await ctx.call('press', s.section, PAUSE);
       await hintAndReset(ctx, s.title, 'source');
       if (s.box) {
         const b = await ctx.call('place', 'source');

@@ -50,7 +50,7 @@ export const KIT_LABELS = Object.freeze({
       give: 'Mostrala e basta',
       again: 'Ridisegna',
       gap: (gap) =>
-        `In media il vostro disegno dista dalla curva vera il ${percent(gap)}% dell'altezza del grafico: ${verdict([[0.05, 'quasi identico.'], [0.12, 'ci siete andati molto vicino.'], [0.25, 'l\'idea è quella, la misura no.'], [2, 'la curva vera fa tutt\'altro, ed è proprio quello che il grafico vuole mostrare.']], gap)}`,
+        `Distanza media fra il vostro disegno e la curva vera: ${percent(gap)}% dell'altezza del grafico. ${verdict([[0.05, 'Quasi identico.'], [0.12, 'Ci siete andati molto vicino.'], [0.25, 'L\'idea è quella, la misura no.'], [2, 'La curva vera fa tutt\'altro, ed è proprio quello che il grafico vuole mostrare.']], gap)}`,
     }),
   }),
   en: Object.freeze({

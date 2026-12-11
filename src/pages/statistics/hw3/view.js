@@ -155,7 +155,7 @@ export function latticeHistogram({ counts, pmf = null, valueOf, spacing, range, 
         if (pmf) prob += pmf[k];
       }
       const width = to - from;
-      bars.push({ from, to, value: count / total / width, share: count / total, prob });
+      bars.push({ from, to, count, value: count / total / width, share: count / total, prob });
       expected.push(prob / width);
     }
     k0 = k1;
@@ -201,13 +201,16 @@ export function sweepRange(M, quantity, g) {
   return [lo, hi];
 }
 
-/** The histogram of a quantity at checkpoint g, on the axis of section 2. */
+/** The n of the last checkpoint of a model. */
+const lastN = (M) => M.points[M.points.length - 1].n;
+
+/** The histogram of a quantity at checkpoint g, on the axis of section 2; its quantity, its n and the largest one are for the guides. */
 export function sweepChart(M, g, quantity, decimal = '.') {
   const point = M.points[g];
   const d = displayOf(point, M.mom, quantity);
   const range = sweepRange(M, quantity, g);
   const h = latticeHistogram({ counts: point.counts, pmf: point.pmf, valueOf: d.valueOf, spacing: d.spacing, range });
-  return { ...h, curve: normalCurve(d.mean, d.sd, h.width, range), normal: { mean: d.mean, sd: d.sd }, xTicks: hw.niceTicks(range[0], range[1], 5), decimal };
+  return { ...h, curve: normalCurve(d.mean, d.sd, h.width, range), normal: { mean: d.mean, sd: d.sd }, xTicks: hw.niceTicks(range[0], range[1], 5), decimal, quantity, n: point.n, most: lastN(M), law: M.mom };
 }
 
 /** Mean and standard deviation of a quantity at checkpoint g, simulated and exact. */
@@ -263,6 +266,8 @@ export function exceedance(M, g, epsilon) {
   const rate = beyond / pt.sample.m;
   return {
     n: pt.n,
+    mu: M.mom.mu,
+    epsilon,
     beyond,
     rate,
     interval: hw.wilsonInterval(rate, pt.sample.m),
@@ -281,8 +286,11 @@ export const llnRows = (s, epsilon) => ({
   rademacher: s.models.rademacher.points.map((_, g) => exceedance(s.models.rademacher, g, epsilon)),
 });
 
+/** The four lines of section 3.1; the true mean and the tolerance are for the guides. */
 export function llnChart(rows, decimal = '.') {
   return {
+    mu: rows[0].mu,
+    epsilon: rows[0].epsilon,
     x: rows.map((r) => r.n),
     logX: true,
     yMin: 0,
@@ -319,7 +327,7 @@ export function llnFacts(rows) {
 
 const decade = (v, up) => 10 ** (up ? Math.ceil(Math.log10(v)) : Math.floor(Math.log10(v)));
 
-/** The variances of S_n, S_n/n and S_n/sqrt(n) on logarithmic axes: simulated (dots) and exact (dashed). */
+/** The variances of S_n, S_n/n and S_n/sqrt(n) on logarithmic axes: simulated (dots) and exact (dashed); the law of one increment is for the guides. */
 export function varianceChart(M, decimal = '.') {
   const x = M.points.map((pt) => pt.n);
   const series = [];
@@ -340,7 +348,7 @@ export function varianceChart(M, decimal = '.') {
   const yMax = decade(hi, true);
   const yTicks = [];
   for (let v = yMin; v <= yMax * 1.0001; v *= 100) yTicks.push(v);
-  return { x, logX: true, logY: true, yMin, yMax, yTicks, xTicks: powerTicks(x[x.length - 1]), decimal, series };
+  return { x, logX: true, logY: true, yMin, yMax, yTicks, xTicks: powerTicks(x[x.length - 1]), decimal, series, law: M.mom };
 }
 
 /** The slopes of log Var against log n, for the three quantities of each model: the same fit, moved by -2 and -1. */
@@ -360,13 +368,13 @@ export const VARIANCE_SLOPES = Object.freeze({ sum: 1, mean: -1, normalized: 0 }
 // Il teorema del limite centrale
 // ---------------------------------------------------------------------------
 
-/** The histogram of the standardized S_n at checkpoint g, against N(0, 1). */
+/** The histogram of the standardized S_n at checkpoint g, against N(0, 1); n, the largest one and the exact distance from the bell are for the guides. */
 export function cltHistogram(M, g, decimal = '.') {
   const pt = M.points[g];
   const d = displayOf(pt, M.mom, 'standardized');
   const range = [-4.2, 4.2];
   const h = latticeHistogram({ counts: pt.counts, pmf: pt.pmf, valueOf: d.valueOf, spacing: d.spacing, range, target: 40 });
-  return { ...h, curve: normalCurve(0, 1, h.width, range), normal: { mean: 0, sd: 1 }, xTicks: [-4, -2, 0, 2, 4], decimal };
+  return { ...h, curve: normalCurve(0, 1, h.width, range), normal: { mean: 0, sd: 1 }, xTicks: [-4, -2, 0, 2, 4], decimal, n: pt.n, most: lastN(M), distance: pt.distance };
 }
 
 /** The normal quantile plot at checkpoint g: 199 quantiles of the standardized S_n against those of N(0, 1). */
@@ -386,7 +394,7 @@ export function qqData(M, g, decimal = '.') {
     }
     points.push([hw.normalQuantile(prob), d.valueOf(k)]);
   }
-  return { points, lo: -3.6, hi: 3.6, ticks: [-3, -2, -1, 0, 1, 2, 3], decimal };
+  return { points, lo: -3.6, hi: 3.6, ticks: [-3, -2, -1, 0, 1, 2, 3], decimal, n: pt.n };
 }
 
 /** Skewness and excess kurtosis of S_n: exact (cumulants: kappa3 / sigma^3 sqrt(n), kappa4 / sigma^4 n) and simulated. */
@@ -405,7 +413,7 @@ export function shapeAt(M, g) {
   };
 }
 
-/** The exact Kolmogorov distance from the normal along n, the Berry-Esseen bound, the simulated distances and the noise of the simulation. */
+/** The exact Kolmogorov distance from the normal along n, the Berry-Esseen bound, the simulated distances and the noise of the simulation; the attackers that make it are for the guides. */
 export function distanceChart(M, m, decimal = '.') {
   const { ns, distance, corrected, bound } = M.curve;
   const at = new Map(M.points.map((pt) => [pt.n, pt]));
@@ -419,6 +427,7 @@ export function distanceChart(M, m, decimal = '.') {
     yTicks: [1e-6, 1e-4, 1e-2, 1],
     xTicks: powerTicks(ns[ns.length - 1]),
     decimal,
+    attackers: m,
     series: [
       { values: distance, colorIndex: 1, dots: false, fixed: true },
       { values: corrected, colorIndex: 2, dots: false, fixed: true },
@@ -486,7 +495,7 @@ export function enoughUpTo(rows, key, m) {
 // Sistemi e attaccanti
 // ---------------------------------------------------------------------------
 
-/** The share of the first `even` systems spent ahead, over the attackers, against Feller's law and the arcsine density. */
+/** The share of the first `even` systems spent ahead, over the attackers, against Feller's law and the arcsine density; `apart`, how many stay on one side for more than 90% of them, is for the guides. */
 export function arcsineChart(W, decimal = '.') {
   const N = W.even / 2;
   const h = latticeHistogram({ counts: W.arcsine, pmf: W.arcsineLaw, valueOf: (k) => k / N, spacing: 1 / N, range: [0, 1], target: 40 });
@@ -497,7 +506,7 @@ export function arcsineChart(W, decimal = '.') {
     const x = w / 2 + (i * (1 - w)) / 400;
     curve.push([x, (hw.arcsineCdf(x + w / 2) - hw.arcsineCdf(x - w / 2)) / w]);
   }
-  return { ...h, curve, xTicks: [0, 0.25, 0.5, 0.75, 1], decimal };
+  return { ...h, curve, xTicks: [0, 0.25, 0.5, 0.75, 1], decimal, even: W.even, apart: W.extremeExact };
 }
 
 /** The best of b attackers, standardized: simulated with its 95% interval, exact, the normal maximum and sqrt(2 ln b). */
@@ -546,7 +555,7 @@ export function probabilityChart(G, decimal = '.') {
 /** The row of a group size b, if the run has it. */
 export const groupRow = (G, b) => G.rows.find((r) => r.b === b) || null;
 
-/** How many attackers have hit each system (Bernoulli), against Bin(m, p). */
+/** How many attackers have hit each system (Bernoulli), against Bin(m, p); how many there are of both is for the guides. */
 export function systemsChart(M, decimal = '.') {
   const A = M.aggregate;
   const m = M.params.m;
@@ -554,7 +563,7 @@ export function systemsChart(M, decimal = '.') {
   const sd = Math.sqrt(m * M.mom.hit * (1 - M.mom.hit));
   const range = [Math.max(-0.5, mean - 4.5 * sd), Math.min(m + 0.5, mean + 4.5 * sd)];
   const h = latticeHistogram({ counts: A.perSystem, pmf: A.systemLaw, valueOf: (k) => k, spacing: 1, range, target: 40 });
-  return { ...h, curve: normalCurve(mean, sd, h.width, range), normal: { mean, sd }, xTicks: hw.niceTicks(range[0], range[1], 5), decimal };
+  return { ...h, curve: normalCurve(mean, sd, h.width, range), normal: { mean, sd }, xTicks: hw.niceTicks(range[0], range[1], 5), decimal, attackers: m, systems: M.params.n };
 }
 
 /** The aggregate score of all attackers on all systems, with its z-score. */
@@ -657,9 +666,10 @@ const histogramItems = (labels) => [partItem(labels[0], 0, 'bars'), partItem(lab
 
 export const legends = {
   trajectories: (text) => [
-    partItem(text.trajectories.legend[0], 0, 'others'),
+    // the paths with the bars at the side, the theory with the curve over them
+    { label: text.trajectories.legend[0], color: 0, parts: ['others', 'now'] },
     partItem(text.trajectories.legend[1], 1, 'first'),
-    partItem(text.trajectories.legend[2], 2, 'band', { dashed: true }),
+    { label: text.trajectories.legend[2], color: 2, dashed: true, parts: ['band', 'law'] },
     partItem(text.trajectories.legend[3], 3, 'envelope', { dashed: true }),
   ],
   sweep: (text) => histogramItems(text.sweep.legend),

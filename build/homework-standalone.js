@@ -31,10 +31,10 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
  * calcoli, che diventa lo script globale `global`; `inner` sono i moduli che
  * la libreria importa e che finiscono dentro di lei (i parametri della
  * consegna dell'Exercise 1, la lista di parole di BIP-39 dell'Exercise 2, il
- * corpus dell'Homework #2, l'animazione dei percorsi dell'Homework #4
+ * corpus dell'Homework #2, l'animazione dei percorsi degli Homework #3 e #4
  * (shared/pathsAnimation.js), i record di NSL-KDD dell'Homework #6, gli SMS e
  * NSL-KDD dell'Homework #7, le colonne numeriche di NSL-KDD dell'Homework #8,
- * le due serie dell'Homework #10; gli Homework #3 e #5 non ne hanno). `ui`
+ * le due serie dell'Homework #10; l'Homework #5 non ne ha). `ui`
  * sono i moduli dell'interfaccia comuni a piu' homework, uniti ad app.js
  * prima di view.js: il kit dei grafici interattivi (chartkit), nell'ordine
  * in cui dipendono l'uno dall'altro. `guides: true` dice che l'homework ha le
@@ -95,8 +95,9 @@ export const HOMEWORKS = [
     source: 'hw3',
     library: 'homework3.js',
     global: 'Homework3',
-    inner: [],
+    inner: ['../shared/pathsAnimation.js'],
     ui: CHARTKIT,
+    guides: true,
     contents: 'Computations: xoshiro128** and SplitMix64, the m attackers of the Bernoulli and Rademacher models, the exact laws,\n * distances from the normal, hypothesis tests, charts, the animation and command line (node homework3.js [options]).',
     description: 'Homework #3 - Statistics: the penetration score of m attackers on n systems, the law of large numbers and the central limit theorem.',
   },
