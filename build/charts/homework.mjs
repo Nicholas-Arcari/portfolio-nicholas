@@ -183,6 +183,8 @@ export const HOMEWORK = [
     zoomable: 17,
     checks: 77,
     guides: true,
+    // 12 sezioni e 8 riquadri di formule
+    theory: 20,
     steps: [
       { type: 'slider', title: '2.2, la pendenza', section: 'hw8-try-line', chart: 0 },
       { type: 'slider', title: '2.3, rho', section: 'hw8-try-rho', chart: 0 },
