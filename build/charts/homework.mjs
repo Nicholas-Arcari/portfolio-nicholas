@@ -163,6 +163,8 @@ export const HOMEWORK = [
     players: 13,
     checks: 58,
     guides: true,
+    // 12 sezioni e 10 riquadri di formule
+    theory: 22,
     steps: [
       { type: 'slider', title: '1.1, la frequenza', section: 'hw7-probability' },
       { type: 'slider', title: '2.8, la soglia del filtro', section: 'hw7-spam' },
