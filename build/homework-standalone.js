@@ -32,7 +32,8 @@ const STATIC_FILES = ['index.html', 'style.css', 'README.txt'];
  * la libreria importa e che finiscono dentro di lei, ognuno dopo quelli di
  * cui ha bisogno: quelli comuni a piu' homework (shared/canvas.js per la tela
  * e l'etichetta, shared/barCharts.js per le barre e le mappe degli Homework #1
- * e #2, shared/pathsAnimation.js per i percorsi degli Homework #3 e #4) e i
+ * e #2, shared/pathsAnimation.js per i percorsi degli Homework #3 e #4,
+ * shared/axes.js e shared/plane.js per il piano dell'Homework #10) e i
  * suoi dati (i parametri della consegna, la lista di parole di BIP-39, il
  * corpus, NSL-KDD, gli SMS, il laboratorio, le due serie). `ui`
  * sono i moduli dell'interfaccia comuni a piu' homework, uniti ad app.js
@@ -182,7 +183,7 @@ export const HOMEWORKS = [
     source: 'hw10',
     library: 'homework10.js',
     global: 'Homework10',
-    inner: ['../shared/canvas.js', 'series.js'],
+    inner: ['../shared/canvas.js', '../shared/axes.js', '../shared/plane.js', 'series.js'],
     ui: CHARTKIT,
     guides: true,
     contents: 'Data and computations: two real daily series of 730 days (the sources that probed port 22 of the DShield sensors, the price of Ethereum); Brownian\n * motion as the limit of the random walk and of the Poisson process, geometric Brownian motion and the Ornstein-Uhlenbeck process with their exact\n * steps and laws, the strong error of Euler-Maruyama and Milstein in closed form, estimates and the Dickey-Fuller test with its simulated law;\n * the multinomial against independent Poisson counts, their exact total variation and the bounds of Le Cam, Barbour and Hall; Markov, Chebyshev,\n * Cantelli, Chernoff and Gauss on discrete and continuous laws, the thresholds of an alarm; Kolmogorov\'s exact law, Ljung-Box and the chi-square;\n * xoshiro128** and SplitMix64, charts with labels and toggling legends, the handles to drag, and command line (node homework10.js [options]).',

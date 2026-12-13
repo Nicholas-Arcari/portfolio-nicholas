@@ -18,7 +18,9 @@
 // dei due generatori, da una riscrittura indipendente in Python (NumPy e
 // frazioni esatte), da SciPy e da mpmath.
 import { ETHER, SCANS, SERIES_START } from './series.js';
-import { attachPointerLabel as pointerLabel, chartNumber, setupCanvas } from '../shared/canvas.js';
+import { attachPointerLabel as pointerLabel, setupCanvas } from '../shared/canvas.js';
+import { axisLabel as sharedAxisLabel, colorOf, niceTicks as sharedNiceTicks, xTickLabel } from '../shared/axes.js';
+import { PLANE, curvePoints as sharedCurvePoints } from '../shared/plane.js';
 
 const fail = (message) => {
   throw new RangeError(message);
@@ -1670,33 +1672,11 @@ export const DEFAULT_PALETTE = {
   series: ['#5c6bc0', '#d52349', '#2e7d6b', '#f0a500', '#8e24aa', '#00838f', '#777777', '#8d6e63', '#9e9d24', '#ef6c00', '#1e88e5', '#ad1457'],
 };
 
-/** A short number for an axis: 0, 0.05, 1.5, 200, 10000, and in powers of ten when it is long: 1e-4, 2.5e6. */
-export function axisLabel(v, decimal = '.') {
-  if (v === 0) return '0';
-  const a = Math.abs(v);
-  let s;
-  if (a >= 1e6 || a < 0.001) s = Number(v.toPrecision(3)).toExponential().replace('e+', 'e');
-  else if (a >= 1) s = Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2)));
-  else s = String(Number(v.toPrecision(2)));
-  return chartNumber(s, decimal);
-}
+/** A short number for an axis: 0, 0.05, 1.5, 200, 10000, and 1e-4, 2.5e6 when it is long (shared/axes.js). */
+export const axisLabel = sharedAxisLabel;
 
-/** About `count` round values covering [lo, hi], for the ticks of an axis. */
-export function niceTicks(lo, hi, count = 5) {
-  if (!(hi > lo)) return [lo];
-  const raw = (hi - lo) / Math.max(1, count - 1);
-  const power = 10 ** Math.floor(Math.log10(raw));
-  const unit = [1, 2, 2.5, 5, 10].map((f) => f * power).find((u) => u >= raw) || 10 * power;
-  const ticks = [];
-  for (let v = Math.ceil(lo / unit) * unit; v <= hi + unit * 1e-9; v += unit) ticks.push(Math.abs(v) < unit * 1e-9 ? 0 : Number(v.toPrecision(12)));
-  return ticks;
-}
-
-/** A label under the x axis, centred on its tick but kept inside the canvas: the last tick of a chart often lies on its right edge. */
-function xTickLabel(ctx, label, x, y, width) {
-  const half = ctx.measureText(label).width / 2;
-  ctx.fillText(label, Math.min(Math.max(x, half + 1), width - half - 1), y);
-}
+/** About `count` round values covering [lo, hi], for the ticks of an axis (shared/axes.js). */
+export const niceTicks = sharedNiceTicks;
 
 const LINE_ASPECT = 0.56;
 const LINE_MARGIN = { left: 44, right: 12, top: 10, bottom: 24 };
@@ -1915,274 +1895,11 @@ export function drawHistogram(canvas, { x0, x1, bars, curve = null, fisher = nul
 
 // --- Il piano ------------------------------------------------------------------
 
-const PLANE_MARGIN = { left: 50, right: 14, top: 12, bottom: 26 };
-
-/** The height of a plane over its width: squarer on a phone, where a wide plot would be too flat. */
-const planeAspect = (data, width) => data.aspect ?? (width < 520 ? 0.86 : 0.62);
-
-/** Where the plot of drawPlane lies, and the pixel of every value of the two axes. */
-function planeLayout(data, width) {
-  const height = Math.round(width * planeAspect(data, width));
-  const margin = PLANE_MARGIN;
-  const w = width - margin.left - margin.right;
-  const h = height - margin.top - margin.bottom;
-  const px = (v) => margin.left + (w * (v - data.x0)) / (data.x1 - data.x0);
-  const py = (v) => margin.top + h * (1 - (v - data.y0) / (data.y1 - data.y0));
-  return { margin, w, h, height, px, py };
-}
-
-/** A colour of a layer: an index of palette.series, or the name of a colour of the palette. */
-const colorOf = (pal, c) => (typeof c === 'number' ? pal.series[c % pal.series.length] : pal[c] || c);
-
-/** The radius of the points of a layer: smaller when they are many, and growing with the square root of the weight when equal points are drawn once. */
-function pointRadius(layer, count) {
-  if (layer.size) return layer.size;
-  if (count > 5000) return 1.5;
-  if (count > 600) return 2.1;
-  if (count > 60) return 2.8;
-  return 4;
-}
-
-/**
- * A plane with continuous axes [x0, x1] x [y0, y1], drawn in layers, in
- * this order:
- *   quadrants  { x, y, part }: the four quadrants around a centre, the two
- *              where (x - mx)(y - my) > 0 in one colour, the others in another
- *   cells      [{ x0, x1, y0, y1, color, alpha, part }]: the squares of a map,
- *              which answer the pointer (the probabilities of two counts)
- *   polygons   [{ points: [[x, y], ...], color, alpha, fill (false: only the
- *              outline), stroke (the colour of the outline), width, dashed, part }]:
- *              areas (a parallelogram, triangles, a ball of l^p), under the rest
- *   segments   [{ list: [x1, y1, x2, y2, ...], color, part }]: the residuals
- *   points     [{ xs, ys, weights?, flags?, color, part, size?, alpha?, ghost? }]:
- *              weights draw equal points once, with area proportional to how
- *              many; flags mark the points drawn in the colour of `flagColor`;
- *              a ghost layer is not drawn but answers the pointer (the steps of
- *              an empirical distribution function)
- *   lines      [{ a, b, along: 'x' (y = a + b x) or 'y' (x = a + b y), color, dashed, width, part }]
- *   curves     [{ points: [[x, y], ...], color, dashed, width, part }]
- *   arrows     [{ from: [x, y], to: [x, y], color, width, dashed, head, part }]: vectors
- *   markers    [{ x, y, color, radius, part }]
- *   texts      [{ x, y, text, color, bold, dx, dy, align, part }]: short names beside the drawing
- * xTicks and yTicks, xName and yName (the names of the axes, small, in two
- * corners of the plot). `hidden` lists the parts the legend hides.
- */
+/** A plane with continuous axes, drawn in layers (shared/plane.js, where its data are described), in the colours of this homework. */
 export function drawPlane(canvas, data, palette = DEFAULT_PALETTE) {
-  const pal = { ...DEFAULT_PALETTE, ...palette };
-  const { xTicks = [], yTicks = [], hidden = [], decimal = '.', width: knownWidth = 0 } = data;
-  const known = knownWidth > 0 ? knownWidth : canvas.clientWidth || 480;
-  const { ctx, width, height } = setupCanvas(canvas, planeAspect(data, known), known);
-  const { margin, w, h, px, py } = planeLayout(data, width);
-  const on = (part) => !part || !hidden.includes(part);
-  ctx.fillStyle = pal.background;
-  ctx.fillRect(0, 0, width, height);
-  ctx.font = '11px sans-serif';
-  ctx.strokeStyle = pal.grid;
-  ctx.lineWidth = 1;
-  ctx.fillStyle = pal.text;
-  ctx.textAlign = 'right';
-  for (const v of yTicks) {
-    ctx.beginPath();
-    ctx.moveTo(margin.left, py(v));
-    ctx.lineTo(margin.left + w, py(v));
-    ctx.stroke();
-    ctx.fillText(axisLabel(v, decimal), margin.left - 4, py(v) + 4);
-  }
-  ctx.textAlign = 'center';
-  for (const v of xTicks) {
-    ctx.beginPath();
-    ctx.moveTo(px(v), margin.top);
-    ctx.lineTo(px(v), margin.top + h);
-    ctx.stroke();
-    xTickLabel(ctx, axisLabel(v, decimal), px(v), margin.top + h + 15, width);
-  }
-  ctx.strokeRect(margin.left, margin.top, w, h);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(margin.left, margin.top, w, h);
-  ctx.clip();
-  const q = data.quadrants;
-  if (q && on(q.part)) {
-    const X = Math.min(margin.left + w, Math.max(margin.left, px(q.x)));
-    const Y = Math.min(margin.top + h, Math.max(margin.top, py(q.y)));
-    ctx.globalAlpha = 0.1;
-    ctx.fillStyle = pal.series[1];
-    ctx.fillRect(X, margin.top, margin.left + w - X, Y - margin.top);
-    ctx.fillRect(margin.left, Y, X - margin.left, margin.top + h - Y);
-    ctx.fillStyle = pal.series[0];
-    ctx.fillRect(margin.left, margin.top, X - margin.left, Y - margin.top);
-    ctx.fillRect(X, Y, margin.left + w - X, margin.top + h - Y);
-    ctx.globalAlpha = 1;
-  }
-  for (const c of data.cells || []) {
-    if (!on(c.part) || !(c.alpha > 0)) continue;
-    ctx.globalAlpha = Math.min(1, c.alpha);
-    ctx.fillStyle = colorOf(pal, c.color ?? 0);
-    ctx.fillRect(px(c.x0) + 0.5, py(c.y1) + 0.5, px(c.x1) - px(c.x0) - 1, py(c.y0) - py(c.y1) - 1);
-    ctx.globalAlpha = 1;
-  }
-  for (const g of data.polygons || []) {
-    if (!on(g.part) || !g.points || g.points.length < 2) continue;
-    ctx.beginPath();
-    g.points.forEach(([x, y], k) => (k ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y))));
-    ctx.closePath();
-    if (g.fill !== false) {
-      ctx.globalAlpha = g.alpha ?? 0.18;
-      ctx.fillStyle = colorOf(pal, g.color ?? 0);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    if (g.stroke !== undefined && g.stroke !== null) {
-      ctx.strokeStyle = colorOf(pal, g.stroke);
-      ctx.lineWidth = g.width ?? 1.4;
-      ctx.setLineDash(g.dashed ? [5, 4] : []);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-  }
-  for (const s of data.segments || []) {
-    if (!on(s.part)) continue;
-    ctx.strokeStyle = colorOf(pal, s.color ?? 6);
-    ctx.globalAlpha = s.alpha ?? 0.7;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let k = 0; k + 3 < s.list.length; k += 4) {
-      ctx.moveTo(px(s.list[k]), py(s.list[k + 1]));
-      ctx.lineTo(px(s.list[k + 2]), py(s.list[k + 3]));
-    }
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  for (const layer of data.points || []) {
-    if (!on(layer.part) || layer.ghost) continue;
-    const n = layer.xs.length;
-    const total = layer.weights ? layer.weights.reduce((a, b) => a + b, 0) : n;
-    const base = pointRadius(layer, total);
-    const color = colorOf(pal, layer.color ?? 0);
-    const flagged = colorOf(pal, layer.flagColor ?? 'highlight');
-    ctx.globalAlpha = layer.alpha ?? (total > 5000 ? 0.35 : total > 600 ? 0.5 : 0.8);
-    for (let i = 0; i < n; i++) {
-      const radius = layer.weights ? Math.min(16, base * Math.sqrt(layer.weights[i])) : base;
-      ctx.fillStyle = layer.flags && layer.flags[i] ? flagged : color;
-      ctx.beginPath();
-      ctx.arc(px(layer.xs[i]), py(layer.ys[i]), radius, 0, 2 * Math.PI);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-  for (const line of data.lines || []) {
-    if (!on(line.part)) continue;
-    ctx.strokeStyle = colorOf(pal, line.color ?? 1);
-    ctx.lineWidth = line.width ?? 2;
-    ctx.setLineDash(line.dashed ? [7, 5] : []);
-    ctx.beginPath();
-    if (line.along === 'y') {
-      ctx.moveTo(px(line.a + line.b * data.y0), py(data.y0));
-      ctx.lineTo(px(line.a + line.b * data.y1), py(data.y1));
-    } else {
-      ctx.moveTo(px(data.x0), py(line.a + line.b * data.x0));
-      ctx.lineTo(px(data.x1), py(line.a + line.b * data.x1));
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-  for (const curve of data.curves || []) {
-    if (!on(curve.part) || curve.points.length < 2) continue;
-    ctx.strokeStyle = colorOf(pal, curve.color ?? 2);
-    ctx.lineWidth = curve.width ?? 1.6;
-    ctx.setLineDash(curve.dashed ? [5, 4] : []);
-    ctx.beginPath();
-    curve.points.forEach(([x, y], k) => (k ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y))));
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-  // the arrows (vectors): the shaft stops short of the tip, the head is a triangle drawn in pixels
-  for (const a of data.arrows || []) {
-    if (!on(a.part)) continue;
-    const X0 = px(a.from[0]);
-    const Y0 = py(a.from[1]);
-    const X1 = px(a.to[0]);
-    const Y1 = py(a.to[1]);
-    const length = Math.hypot(X1 - X0, Y1 - Y0);
-    if (!(length > 0.5)) continue;
-    const head = Math.min(a.head ?? 11, length * 0.6);
-    const ux = (X1 - X0) / length;
-    const uy = (Y1 - Y0) / length;
-    const color = colorOf(pal, a.color ?? 0);
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = a.width ?? 2.2;
-    ctx.setLineDash(a.dashed ? [6, 4] : []);
-    ctx.beginPath();
-    ctx.moveTo(X0, Y0);
-    ctx.lineTo(X1 - ux * head * 0.8, Y1 - uy * head * 0.8);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.moveTo(X1, Y1);
-    ctx.lineTo(X1 - ux * head - uy * head * 0.42, Y1 - uy * head + ux * head * 0.42);
-    ctx.lineTo(X1 - ux * head + uy * head * 0.42, Y1 - uy * head - ux * head * 0.42);
-    ctx.closePath();
-    ctx.fill();
-  }
-  for (const m of data.markers || []) {
-    if (!on(m.part)) continue;
-    ctx.beginPath();
-    ctx.arc(px(m.x), py(m.y), m.radius ?? 5, 0, 2 * Math.PI);
-    ctx.fillStyle = colorOf(pal, m.color ?? 'highlight');
-    ctx.fill();
-    ctx.strokeStyle = pal.background;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  }
-  // short names beside the drawing (x, y, t*y, θ), on a halo of background so that they stay readable
-  for (const t of data.texts || []) {
-    if (!on(t.part) || !t.text) continue;
-    ctx.font = t.bold ? 'bold 13px sans-serif' : '12px sans-serif';
-    ctx.textAlign = t.align || 'left';
-    const X = px(t.x) + (t.dx ?? 6);
-    const Y = py(t.y) + (t.dy ?? -6);
-    ctx.strokeStyle = pal.background;
-    ctx.lineWidth = 3;
-    ctx.lineJoin = 'round';
-    ctx.strokeText(t.text, X, Y);
-    ctx.fillStyle = colorOf(pal, t.color ?? 'text');
-    ctx.fillText(t.text, X, Y);
-  }
-  ctx.restore();
-  // the names of the axes: y at the top left, x at the bottom right, on a strip of background.
-  // A name longer than room goes on two lines, cut at its last ', ' or space that fits: the name of y
-  // must leave free the top right corner, where the zoom buttons of the kit stand (always on a phone)
-  const name = (text, x, y, align, room = Infinity) => {
-    if (!text) return;
-    ctx.font = '11px sans-serif';
-    ctx.textAlign = align;
-    let lines = [text];
-    if (ctx.measureText(text).width > room) {
-      for (const sep of [', ', ' ']) {
-        let cut = -1;
-        for (let i = text.indexOf(sep); i > 0; i = text.indexOf(sep, i + 1)) if (ctx.measureText(text.slice(0, i + sep.length - 1)).width <= room) cut = i;
-        if (cut > 0) {
-          lines = [text.slice(0, cut + sep.length - 1), text.slice(cut + sep.length)];
-          break;
-        }
-      }
-    }
-    lines.forEach((line, k) => {
-      const tw = ctx.measureText(line).width;
-      const left = align === 'left' ? x - 3 : x - tw - 3;
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = pal.background;
-      ctx.fillRect(left, y + k * 14 - 11, tw + 6, 15);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = pal.text;
-      ctx.fillText(line, x, y + k * 14);
-    });
-  };
-  // the kit's three buttons: 6 px from the edge, 3 x 28 px and two gaps of 4 px
-  name(data.yName, margin.left + 6, margin.top + 14, 'left', width - 100 - (margin.left + 6));
-  name(data.xName, margin.left + w - 6, margin.top + h - 6, 'right');
+  PLANE.draw(canvas, data, { ...DEFAULT_PALETTE, ...palette });
 }
+
 
 // --- Le funzioni comuni dei grafici: altezza, vista, che cosa c'e' sotto il puntatore
 
@@ -2192,7 +1909,7 @@ export const chartFamilies = new Map([[drawLineChart, 'lines'], [drawHistogram, 
 /** The height of the canvas of a chart at this width. */
 export function chartHeight(draw, data, width) {
   if (draw === drawLineChart) return lineLayout(data, width).height;
-  if (draw === drawPlane) return planeLayout(data, width).height;
+  if (draw === drawPlane) return PLANE.height(data, width);
   return histLayout(data, width).height;
 }
 
@@ -2234,10 +1951,7 @@ export function chartFrame(draw, data, width) {
     const L = histLayout(data, width);
     return { plot: { x: L.margin.left, y: L.margin.top, w: L.w, h: L.h }, x: { min: data.x0, max: data.x1, log: false }, y: { min: data.yMin || 0, max: histTop(data), log: false }, zoom: 'xy' };
   }
-  if (draw === drawPlane) {
-    const L = planeLayout(data, width);
-    return { plot: { x: L.margin.left, y: L.margin.top, w: L.w, h: L.h }, x: { min: data.x0, max: data.x1, log: false }, y: { min: data.y0, max: data.y1, log: false }, zoom: 'xy' };
-  }
+  if (draw === drawPlane) return PLANE.frame(data, width);
   return null;
 }
 
@@ -2260,56 +1974,8 @@ export function withView(draw, data, view) {
     if (view.y) Object.assign(out, { yMin: view.y[0], yMax: view.y[1], yTicks: axisTicks(view.y[0], view.y[1]) });
     return out;
   }
-  if (draw === drawPlane) {
-    const out = { ...data };
-    if (view.x) Object.assign(out, { x0: view.x[0], x1: view.x[1], xTicks: niceTicks(view.x[0], view.x[1], 6) });
-    if (view.y) Object.assign(out, { y0: view.y[0], y1: view.y[1], yTicks: niceTicks(view.y[0], view.y[1], 5) });
-    return out;
-  }
+  if (draw === drawPlane) return PLANE.view(data, view);
   return data;
-}
-
-/** The point of a plane nearest to (x, y) within `reach` pixels, among the layers and markers on screen: { set, index } (set -1 for a marker). */
-function planeNearest(data, width, x, y, reach) {
-  const { px, py, margin, w, h } = planeLayout(data, width);
-  const off = data.hidden || [];
-  let best = null;
-  let distance = reach * reach;
-  const inside = (X, Y) => X >= margin.left - 1 && X <= margin.left + w + 1 && Y >= margin.top - 1 && Y <= margin.top + h + 1;
-  (data.points || []).forEach((layer, s) => {
-    if (layer.part && off.includes(layer.part)) return;
-    for (let i = 0; i < layer.xs.length; i++) {
-      const X = px(layer.xs[i]);
-      const Y = py(layer.ys[i]);
-      const d = (X - x) ** 2 + (Y - y) ** 2;
-      if (d <= distance && inside(X, Y)) {
-        distance = d;
-        best = { set: s, index: i, X, Y };
-      }
-    }
-  });
-  (data.markers || []).forEach((m, i) => {
-    if (m.part && off.includes(m.part)) return;
-    const X = px(m.x);
-    const Y = py(m.y);
-    const d = (X - x) ** 2 + (Y - y) ** 2;
-    if (d <= distance && inside(X, Y)) {
-      distance = d;
-      best = { set: -1, index: i, X, Y };
-    }
-  });
-  return best;
-}
-
-/** The cell of a plane that holds the point (x, y), in pixels, or null: { index, rect }. */
-function cellAt(data, width, x, y) {
-  const { px, py, margin, w, h } = planeLayout(data, width);
-  const off = data.hidden || [];
-  if (x < margin.left || x > margin.left + w || y < margin.top || y > margin.top + h) return null;
-  const index = (data.cells || []).findIndex((c) => !(c.part && off.includes(c.part)) && x >= px(c.x0) && x < px(c.x1) && y >= py(c.y1) && y < py(c.y0));
-  if (index < 0) return null;
-  const c = data.cells[index];
-  return { index, rect: { x: px(c.x0), y: py(c.y1), width: px(c.x1) - px(c.x0), height: py(c.y0) - py(c.y1) } };
 }
 
 /**
@@ -2333,13 +1999,7 @@ export function chartHitTest(draw, data, width, x, y) {
     if (index < 0) return null;
     return { kind: 'point', index, data, rect: { x: xs[index] - 3, y: margin.top, width: 6, height: h } };
   }
-  if (draw === drawPlane) {
-    const hit = planeNearest(data, width, x, y, 14);
-    const cell = hit ? null : cellAt(data, width, x, y);
-    if (cell) return { kind: 'cell', index: cell.index, data, rect: cell.rect };
-    if (!hit) return null;
-    return { kind: hit.set < 0 ? 'marker' : 'point', set: hit.set, index: hit.index, data, rect: { x: hit.X - 6, y: hit.Y - 6, width: 12, height: 12 } };
-  }
+  if (draw === drawPlane) return PLANE.hit(data, width, x, y);
   const { margin, w, h, px } = histLayout(data, width);
   if (x < margin.left || x > margin.left + w || y < margin.top || y > margin.top + h) return null;
   if (off.includes('bars')) return null;
@@ -2361,12 +2021,7 @@ export function chartHitAt(draw, data, width, index) {
     if (!(index >= 0 && index < xs.length) || xs[index] < margin.left - 1 || xs[index] > margin.left + w + 1) return null;
     return { kind: 'point', index, rect: { x: xs[index] - 3, y: margin.top, width: 6, height: h } };
   }
-  if (draw === drawPlane) {
-    const layer = data.points && data.points[0];
-    if (!layer || !(index >= 0 && index < layer.xs.length)) return null;
-    const { px, py } = planeLayout(data, width);
-    return { kind: 'point', set: 0, index, rect: { x: px(layer.xs[index]) - 6, y: py(layer.ys[index]) - 6, width: 12, height: 12 } };
-  }
+  if (draw === drawPlane) return PLANE.at(data, width, index);
   if (draw === drawHistogram) {
     if (!(index >= 0 && index < data.bars.length)) return null;
     const { margin, h, px } = histLayout(data, width);
@@ -2379,16 +2034,9 @@ export function chartHitAt(draw, data, width, index) {
 /** The outline and the label of what is under the pointer, on any canvas of this homework (shared/canvas.js). */
 export const attachPointerLabel = pointerLabel;
 
-/** Points of a function on [x0, x1] for drawPlane's curves: 160 steps. */
-export function curvePoints(f, x0, x1, steps = 160) {
-  const out = [];
-  for (let k = 0; k <= steps; k++) {
-    const x = x0 + ((x1 - x0) * k) / steps;
-    const y = f(x);
-    if (Number.isFinite(y)) out.push([x, y]);
-  }
-  return out;
-}
+/** Points of a function on [x0, x1] for drawPlane's curves: 160 steps (shared/plane.js). */
+export const curvePoints = sharedCurvePoints;
+
 
 /** How close (in pixels) a pointer must be to take a handle: a little more than a point, for the fingers. */
 const HANDLE_REACH = 14;
@@ -2464,7 +2112,7 @@ export function attachHandlesEditor(canvas, options) {
   const geometry = (view = shown, known = width) => {
     const w = widthOf(known);
     const data = planeData(view, w);
-    const L = planeLayout(data, w);
+    const L = PLANE.layout(data, w);
     return {
       data,
       L,
@@ -2664,10 +2312,10 @@ export function attachHandlesEditor(canvas, options) {
     data: () => planeData(null, width),
     draw: (target, view, known, pal, off, bare) => paint(target, view, known, pal && { ...DEFAULT_PALETTE, ...pal }, off, bare),
     frame: (view, known) => chartFrame(drawPlane, planeData(view, known), known),
-    height: (known) => planeLayout(planeData(null, known), known).height,
+    height: (known) => PLANE.layout(planeData(null, known), known).height,
     locate(x, y, view, known) {
       const data = planeData(view, known);
-      const L = planeLayout(data, known);
+      const L = PLANE.layout(data, known);
       for (const id of ids) {
         if (!visibleHandle(id)) continue;
         const X = L.px(at[id][0]);
@@ -2675,8 +2323,8 @@ export function attachHandlesEditor(canvas, options) {
         if ((X - x) ** 2 + (Y - y) ** 2 <= HANDLE_REACH ** 2) return { rect: { x: X - 8, y: Y - 8, width: 16, height: 16 }, text: describe(id, state()) };
       }
       if (!tip) return null;
-      const hit = planeNearest(data, known, x, y, 9);
-      const cell = hit ? null : cellAt(data, known, x, y);
+      const hit = PLANE.nearest(data, known, x, y, 9);
+      const cell = hit ? null : PLANE.cellAt(data, known, x, y);
       if (cell) {
         const said = tip({ kind: 'cell', index: cell.index }, state());
         return said ? { rect: cell.rect, text: said } : null;
