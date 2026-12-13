@@ -121,6 +121,8 @@ export const HOMEWORK = [
     anchors: ['hw5-conclusion'],
     charts: 24,
     guides: true,
+    // 14 sezioni e 10 riquadri di formule
+    theory: 24,
     players: 6,
     checks: 43,
     steps: [
