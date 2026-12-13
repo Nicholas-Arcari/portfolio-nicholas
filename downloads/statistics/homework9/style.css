@@ -1839,3 +1839,177 @@ canvas.editor:focus-visible {
     display: none;
   }
 }
+
+/*
+ * Le guide dei testi delle pagine di teoria (TheoryGuide.jsx, kitText.js): il
+ * piccolo grafico dentro la scheda; i pezzi accesi di una formula, di una
+ * tabella o di una sezione, mentre il resto si attenua; quelli coperti finche'
+ * non si risponde; quelli da toccare. La guida di una sezione, aperta, resta in
+ * cima allo schermo mentre i suoi passi accendono i paragrafi piu' in basso.
+ */
+.kit-guide .kit-guide-figure {
+  margin: 0.1em 0 0.7em;
+}
+
+.kit-guide .kit-guide-figure canvas {
+  border: 1px solid var(--kit-line);
+  border-radius: 4px;
+}
+
+.th-page {
+  --th-ink: #222222;
+  --th-glow: rgba(213, 35, 73, 0.13);
+  --th-frame: rgba(213, 35, 73, 0.45);
+}
+
+body.dark-mode .th-page {
+  --th-ink: #ffffff;
+  --th-glow: rgba(255, 107, 129, 0.2);
+  --th-frame: rgba(255, 107, 129, 0.55);
+}
+
+.th-guided {
+  margin: 0 0 1.5em;
+}
+
+.th-guided > .hw1-formulas,
+.th-guided > .hw1-scroll {
+  margin-bottom: 0.2em;
+}
+
+/* i pezzi accesi si scuriscono su un fondo rosato, con una cornice; il resto del testo resta com'e':
+   il grigio delle pagine e' gia' vicino al contrasto minimo, e sbiadito non si leggerebbe */
+.hw1-formulas [data-piece],
+.th-page table [data-col],
+.th-page [data-block] {
+  transition: color 0.15s ease, background-color 0.15s ease, outline-color 0.15s ease;
+}
+
+.hw1-formulas [data-piece] {
+  border-radius: 3px;
+}
+
+.hw1-formulas.is-lit [data-piece].is-on,
+.th-page table.is-lit .is-on,
+.th-page .is-lit [data-block].is-on {
+  color: var(--th-ink);
+  background: var(--th-glow);
+  outline: 1px solid var(--th-frame);
+}
+
+.th-page table.is-lit .is-on {
+  outline-offset: -1px;
+}
+
+/* le intestazioni hanno il fondo scuro e il testo bianco: acceso, il bianco resta su un rosso pieno */
+.th-page table.is-lit th.is-on {
+  color: #ffffff;
+  background: #d52349;
+}
+
+.th-page .is-lit [data-block].is-on {
+  border-radius: 4px;
+  outline-width: 2px;
+  outline-offset: 3px;
+}
+
+/* coperto finche' non si risponde: resta il posto, e una trama dice che sotto c'e' qualcosa */
+.th-page .is-veiled {
+  color: transparent !important;
+  background: repeating-linear-gradient(135deg, var(--kit-line, rgba(128, 128, 128, 0.45)) 0 3px, transparent 3px 7px) !important;
+  border-radius: 3px;
+  user-select: none;
+}
+
+.th-page .is-veiled * {
+  visibility: hidden;
+}
+
+/* da toccare: un bordo tratteggiato intorno a ogni pezzo, pieno sotto il puntatore o con il focus */
+.th-page .is-spot {
+  cursor: pointer;
+  outline: 1px dashed rgba(128, 128, 128, 0.7);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
+.th-page .is-spot:hover {
+  background: var(--th-glow);
+}
+
+.th-page .is-spot:focus-visible {
+  outline: 2px solid var(--accent-text, #d52349);
+  outline-offset: 2px;
+}
+
+.th-page .is-spot.is-miss {
+  outline: 2px dashed var(--accent-text, #d52349);
+  animation: th-miss 0.3s ease 2;
+}
+
+@keyframes th-miss {
+  25% {
+    transform: translateX(-2px);
+  }
+
+  75% {
+    transform: translateX(2px);
+  }
+}
+
+.hw1-formulas .is-spot {
+  display: inline-block;
+}
+
+/* la guida di una sezione, aperta, resta in cima allo schermo (sotto la barra dei telefoni) su un fondo pieno */
+.th-guide-section:has(.kit-card) {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  margin-left: -0.4em;
+  margin-right: -0.4em;
+  padding: 0.2em 0.4em 0.1em;
+  background: #ffffff;
+  box-shadow: 0 6px 10px -8px rgba(0, 0, 0, 0.35);
+}
+
+body.dark-mode .th-guide-section:has(.kit-card) {
+  background: #111111;
+}
+
+.th-guide-section .kit-card {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+@media screen and (max-width: 980px) {
+  .th-guide-section:has(.kit-card) {
+    top: 44px;
+  }
+
+  .th-guide-section .kit-card {
+    max-height: 52vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hw1-formulas [data-piece],
+  .th-page table [data-col],
+  .th-page [data-block] {
+    transition: none;
+  }
+
+  .th-page .is-spot.is-miss {
+    animation: none;
+  }
+}
+
+@media print {
+  .hw1-formulas.is-lit [data-piece].is-on,
+  .th-page table.is-lit .is-on,
+  .th-page .is-lit [data-block].is-on {
+    color: inherit;
+    background: none;
+    outline: none;
+  }
+}
