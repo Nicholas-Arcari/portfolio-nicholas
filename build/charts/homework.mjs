@@ -44,6 +44,8 @@ export const HOMEWORK = [
     anchors: ['hw2-conclusion'],
     charts: 15,
     guides: true,
+    // 10 sezioni, 6 riquadri di formule e 2 tabelle
+    theory: 18,
     checks: 45,
     steps: [
       { type: 'box', title: 'le 2048 parole', label: '2048', from: [0.4, 0.05], to: [0.5, 0.9], tip: true },
