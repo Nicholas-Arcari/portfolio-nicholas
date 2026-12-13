@@ -206,6 +206,8 @@ export const HOMEWORK = [
     players: 2,
     checks: 84,
     guides: true,
+    // 15 sezioni e 9 riquadri di formule
+    theory: 24,
     steps: [
       { type: 'slider', title: '1.2, l\'intensità', section: 'hw9-simulation' },
       { type: 'slider', title: 'prova dal vivo, l\'intensità', section: 'hw9-try-live', chart: 0 },

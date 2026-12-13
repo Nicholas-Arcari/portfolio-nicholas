@@ -40,6 +40,23 @@ const inSight = (host) => (nodes) => {
 };
 
 /**
+ * The lit piece of a formula or of a table in sight inside its box, which scrolls sideways when the lines
+ * are long (on a phone, often): its start goes near the left edge, unless it can already be read.
+ */
+const inBox = (subject) => (nodes) => {
+  requestAnimationFrame(() => {
+    const node = nodes[0];
+    const box = [subject, subject.parentElement].find((e) => e && e.scrollWidth > e.clientWidth + 1);
+    if (!box || !node.isConnected) return;
+    const piece = node.getBoundingClientRect();
+    const edges = box.getBoundingClientRect();
+    if (piece.left >= edges.left && piece.right <= edges.right) return;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollBy({ left: piece.left - edges.left - 16, behavior: calm ? 'auto' : 'smooth' });
+  });
+};
+
+/**
  *   guide     the guide (kitSteps.explain)
  *   subject   a ref to the node of the text: the formula, the table, the section
  *   region    'formula', 'table' or 'section'
@@ -64,7 +81,7 @@ export const TheoryGuide = ({ guide, subject, region, name = null }) => {
     const c0 = context();
     const figure = guide.figure ? createPlaneFigure({ label: inWords(guide.label, c0) || '', data: drawing(c0), palette: paletteOf(first.current.theme) }) : null;
     const still = figure ? null : stillChart(c0.data);
-    const text = createText(subject.current, guide.pieces, { reveal: region === 'section' ? inSight(host.current) : null });
+    const text = createText(subject.current, guide.pieces, { reveal: region === 'section' ? inSight(host.current) : inBox(subject.current) });
     const draw = () => {
       const c = context();
       if (figure) {

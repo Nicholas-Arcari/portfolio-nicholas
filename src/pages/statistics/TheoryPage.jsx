@@ -13,7 +13,9 @@
 // testo, 'sezione', 'sezione/formula-1', 'sezione/table-1' (contati dentro
 // la sezione), e la pagina ne segna i pezzi: data-block su ogni blocco di una
 // sezione, data-row e data-col sulle caselle, data-piece sui pezzi di una
-// formula che la sua guida nomina.
+// formula che la sua guida nomina. Le guide di un homework la cui libreria
+// porta con se' dati pesanti (NSL-KDD, gli SMS) arrivano dopo la pagina:
+// guides e' allora una funzione che le importa, e il testo non le aspetta.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../../contexts/languageContext';
@@ -91,8 +93,9 @@ function GuidedTable({ table, guide, name, at }) {
 // `name` il suo nome
 function Block({ block, labels, at, guide = null, name = null }) {
   if (typeof block === 'string') return <p data-block={at}>{block}</p>;
-  if (block.list) return <ul className="th-list" data-block={at}>{block.list.map((item, i) => <li key={i}>{item}</li>)}</ul>;
-  if (block.steps) return <ol className="th-list" data-block={at}>{block.steps.map((item, i) => <li key={i}>{item}</li>)}</ol>;
+  // a list is lit and touched in a box of its own: made a button, it would no longer be a list
+  if (block.list) return <div data-block={at}><ul className="th-list">{block.list.map((item, i) => <li key={i}>{item}</li>)}</ul></div>;
+  if (block.steps) return <div data-block={at}><ol className="th-list">{block.steps.map((item, i) => <li key={i}>{item}</li>)}</ol></div>;
   if (block.formula) return guide ? <GuidedFormula formula={block.formula} guide={guide} name={name} at={at} /> : <pre tabIndex={0} className="hw1-formulas" data-block={at}>{block.formula}</pre>;
   if (block.note) return <p className="th-note" data-block={at}>{block.note}</p>;
   if (block.table) return guide ? <GuidedTable table={block.table} guide={guide} name={name} at={at} /> : <Table table={block.table} at={at} />;
@@ -164,7 +167,25 @@ function Section({ section, collapsed, labels, guides, onToggle }) {
   );
 }
 
-const TheoryPage = ({ slug, theory, guides = null }) => {
+/** The guides of the page: given, or loaded after it by a function that imports them (null until they arrive). */
+function useGuides(guides) {
+  const later = typeof guides === 'function';
+  const [loaded, setLoaded] = useState(null);
+  useEffect(() => {
+    if (!later) return undefined;
+    let alive = true;
+    guides()
+      .then((module) => alive && setLoaded(module.default))
+      .catch((error) => console.error(`TheoryPage: le guide non arrivano (${error.message})`));
+    return () => {
+      alive = false;
+    };
+  }, [guides, later]);
+  return later ? loaded : guides;
+}
+
+const TheoryPage = ({ slug, theory, guides: given = null }) => {
+  const guides = useGuides(given);
   const { t, language } = useLanguage();
   const hw = STATISTICS_HOMEWORK.find((h) => h.slug === slug);
   const text = theory[language];

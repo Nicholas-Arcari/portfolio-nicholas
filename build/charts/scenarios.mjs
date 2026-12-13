@@ -402,7 +402,12 @@ export async function desktopChecks(ctx) {
  */
 export async function theoryChecks(ctx) {
   const { hw, call, ok, axe } = ctx;
-  const names = await call('textGuides');
+  // le guide di un homework con dati pesanti arrivano dopo la pagina
+  let names = await call('textGuides');
+  for (const end = Date.now() + 30000; names.length < hw.theory && Date.now() < end;) {
+    await ctx.sleep(250);
+    names = await call('textGuides');
+  }
   ok('ogni sezione, riquadro e tabella ha la sua guida', names.length === hw.theory, `${names.length}, attese ${hw.theory}`);
   const broken = [];
   const access = [];
