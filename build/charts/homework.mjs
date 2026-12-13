@@ -28,6 +28,8 @@ export const HOMEWORK = [
     anchors: ['hw1-conclusion', 'hw1-discussion'],
     charts: 19,
     guides: true,
+    // 7 sezioni, 3 riquadri di formule e 2 tabelle
+    theory: 12,
     steps: [
       { type: 'wheel', title: 'la mappa di phi', label: 'φ|phi', at: [0.5, 0.35], tip: true },
       { type: 'box', title: 'le frequenze', label: 'N/p', tip: true },
