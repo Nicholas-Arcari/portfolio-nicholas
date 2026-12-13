@@ -8,7 +8,8 @@
 //
 // ctx: { page (il driver), hw (la scheda), sel (i selettori di sito o zip),
 //        call(nome, ...argomenti) (le funzioni di agent.mjs nella pagina),
-//        ok(prova, riuscita, dettaglio), sleep(ms) }
+//        ok(prova, riuscita, dettaglio), sleep(ms), axe (nelle pagine di
+//        teoria: se c'e' axe-core, da far girare a ogni passo delle guide) }
 
 const short = (s) => (s.length > 44 ? `${s.slice(0, 44)}...` : s);
 const at = (b, fx = 0.5, fy = 0.5) => [b.x + b.w * fx, b.y + b.h * fy];
@@ -392,6 +393,31 @@ export async function desktopChecks(ctx) {
     ok('le verifiche passano tutte', !c.bad.length && !!sum && c.sums.every((s) => s.ok === s.total) && sum.total === hw.checks,
       `${sum ? `${sum.ok} su ${sum.total}` : 'nessun riepilogo'}, attese ${hw.checks}${c.bad.length ? `; fallite: ${c.bad.join(' | ')}` : ''}`);
   }
+}
+
+/**
+ * La pagina di teoria, con il mouse o con le dita: ogni sezione, riquadro di formule e tabella ha la sua
+ * guida (hw.theory dice quante), che si legge fino in fondo e i cui passi si fanno, con il piccolo grafico
+ * che c'e' solo mentre e' aperta e il testo che poi torna com'era.
+ */
+export async function theoryChecks(ctx) {
+  const { hw, call, ok, axe } = ctx;
+  const names = await call('textGuides');
+  ok('ogni sezione, riquadro e tabella ha la sua guida', names.length === hw.theory, `${names.length}, attese ${hw.theory}`);
+  const broken = [];
+  const access = [];
+  const tasks = {};
+  let steps = 0;
+  for (const name of names) {
+    const g = await call('textGuide', name, { axe: !!axe });
+    if (!g.question) broken.push(`${name}: senza domanda`);
+    for (const task of g.tasks) tasks[task] = (tasks[task] || 0) + 1;
+    if (g.wrong.length) broken.push(`${name}: ${g.wrong.join(', ')}`);
+    steps += g.steps;
+    access.push(...g.access.map((v) => `${name} ${v}`));
+  }
+  ok('ogni guida di teoria si legge fino in fondo, e i suoi passi si fanno', !broken.length, `${Object.entries(tasks).map(([task, n]) => `${task} ${n}`).join(', ')}${broken.length ? `; ${broken.join('; ')}` : ''}`);
+  if (axe) ok('axe a ogni passo, con la guida aperta: nessuna violazione', !access.length, `${steps} passi${access.length ? `; ${access.slice(0, 6).join('; ')}` : ''}`);
 }
 
 /**

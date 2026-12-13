@@ -1,9 +1,11 @@
 // src/pages/statistics/chartkit/kitCard.js
 // La scheda di una guida: sotto il grafico il pulsante con la domanda, e
 // sotto il pulsante, solo quando lo si preme, le parole del passo, i suoi
-// comandi e le frecce. E' DOM puro, la stessa nella pagina React e nel
-// programma scaricabile, e non decide niente: mostra quello che kitGuide.js
-// le dice (update) e riferisce che cosa si e' premuto (act).
+// comandi e le frecce. Una guida delle pagine di teoria puo' avere un
+// piccolo grafico, che sta nella scheda sopra le parole e se ne va con lei.
+// E' DOM puro, la stessa nella pagina React e nel programma scaricabile, e
+// non decide niente: mostra quello che kitGuide.js le dice (update) e
+// riferisce che cosa si e' premuto (act).
 import { el } from './kitEl.js';
 import { applyControl, sliderIndex } from './kitSpec.js';
 
@@ -96,7 +98,8 @@ function controlNode(control) {
 }
 
 /**
- * The card inside `host`. act(action, value) receives what the reader does:
+ * The card inside `host`, with `figure` (a node, or null) at its top while it
+ * is open. act(action, value) receives what the reader does:
  * 'toggle', 'close', 'back', 'next', 'answer' (its place), or the id of one
  * of the actions of the step. update(view) shows a view:
  *   question, finished, open, labels (kitLabels(lang).guide)
@@ -107,7 +110,7 @@ function controlNode(control) {
  *   control { spec, read, change }, actions [{ id, label, main, off }]
  *   waiting                  the step asks for something that has not been done yet
  */
-export function createCard(host, act) {
+export function createCard(host, act, { figure = null } = {}) {
   const id = `kit-guide-${(uid += 1)}`;
   const closing = (e) => e.key === 'Escape' && act('close');
   const question = el('span', { class: 'kit-ask-text' });
@@ -130,6 +133,7 @@ export function createCard(host, act) {
       'div',
       { id, class: 'kit-card', role: 'region', onkeydown: closing },
       el('div', { class: 'kit-card-top' }, dots, where, close),
+      figure,
       el('div', { 'aria-live': 'polite' }, text),
       middle,
       note,

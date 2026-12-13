@@ -22,10 +22,30 @@
 // comando non cambia il grafico ha `own: (params) => ...`, che cosa viene
 // fuori dalle scelte di chi legge: i testi e i segni lo trovano in c.own, e
 // cosi' il grafico, che mostra tanti casi, fa vedere dove cade il suo.
+//
+// Nelle pagine di teoria una guida spiega un testo (un riquadro di formule,
+// una tabella, una sezione) e si scrive con explain: i pezzi del testo hanno
+// un nome (kitText.js), e light, pick (hide) e spot li usano come le parti
+// di un grafico. Puo' portare i suoi numeri (data), i suoi comandi (params e
+// controls, per i passi move) e un piccolo grafico sul piano (figure), che
+// compare nella scheda mentre la guida e' aperta.
 import { glue } from './kitGlue.js';
 
 /** A guide: the question the chart answers, and the steps. */
 export const guide = (ask, ...steps) => Object.freeze({ ask, steps: Object.freeze(steps.flat().filter(Boolean)) });
+
+/**
+ * The guide of a text, for a page of theory: the question it answers, what it
+ * brings, and the steps. `setup`:
+ *   pieces     { name: where it is in the text } (kitText.js)
+ *   params     the starting values of its own parameters, and controls(c) the list of
+ *              its controls (as in kitSpec.js), in the language of c.lang
+ *   data       (params) => the numbers its words speak of: c.data
+ *   figure     (c) => the small chart, as in shared/plane.js, with say(x, y) on its
+ *              layers for the label under the pointer; c.data holds the numbers of data
+ *   label      the name of the small chart, [italiano, inglese], for who cannot see it
+ */
+export const explain = (ask, setup, ...steps) => Object.freeze({ ...guide(ask, ...steps), pieces: {}, params: {}, ...setup });
 
 // ---- i segni sul grafico (kitMarks.js)
 
@@ -67,6 +87,13 @@ export const so = (text, more = {}) => tell(text, { so: true, ...more });
  * `after` know which place was found: c.found.
  */
 export const find = (goal, { part = null, text = null, after = null, quiet = false, ...more } = {}) => ({ kind: 'find', goal, part, text, after, quiet, ...more });
+
+/**
+ * A piece of the text to find and touch (or reach with the keyboard): `goal`
+ * is its name, or a list of names when any will do, or a function of c. Once
+ * found it is lit, and the words of `after` know which one: c.found.
+ */
+export const spot = (goal, text, { after = null, ...more } = {}) => ({ kind: 'spot', goal, text, after, ...more });
 
 /** A question with a few answers, [text, whether it is right, why]; `hide`, the parts of the chart that would give it away. */
 export const pick = (text, answers, { hide = null, after = null, ...more } = {}) => ({ kind: 'pick', text, answers, hide, after, ...more });

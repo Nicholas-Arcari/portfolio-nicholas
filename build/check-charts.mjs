@@ -14,6 +14,11 @@
 // - Con le dita: l'etichetta con un tocco, il pizzico senza che la pagina si
 //   muova, il pulsante del grafico intero, le linee trascinate e le curve
 //   disegnate con un dito, e gli stessi canvas.
+// - La pagina di teoria, se ha le guide (theory nella scheda), con il mouse
+//   e con le dita (in tema scuro): ogni guida letta e fatta fino in fondo,
+//   con il suo piccolo grafico che c'e' solo mentre e' aperta e il testo che
+//   torna com'era; in Chromium anche axe a ogni passo, con la guida aperta
+//   (check-site.mjs legge le pagine con le guide chiuse).
 // - Sempre: nessun errore o avviso in console, nessuna pagina piu' larga
 //   della finestra.
 // Le schede degli homework sono in build/charts/homework.mjs, le prove in
@@ -22,19 +27,20 @@
 // che sul piano gratuito ha minuti contati. Se Firefox non c'e', lo salta e
 // lo dice. La prima volta serve il Chromium di Playwright:
 // npx playwright install chromium
-// Opzioni: --only=hw3,hw7 (solo quegli homework), --site o --zip,
+// Opzioni: --only=hw3,hw7 (solo quegli homework), --site, --zip o --theory,
 //          --chromium o --firefox, --mouse o --touch,
 //          --live (il sito pubblicato invece di dist, senza build:
 //          node build/check-charts.mjs --live), --verbose (anche le prove
 //          riuscite).
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import { agent } from './charts/agent.mjs';
 import { firefoxVersion, launchChromium, launchFirefox } from './browsers.mjs';
 import { HOMEWORK } from './charts/homework.mjs';
-import { desktopChecks, touchChecks } from './charts/scenarios.mjs';
+import { desktopChecks, theoryChecks, touchChecks } from './charts/scenarios.mjs';
 import { UNPUBLISHED, folderOf } from './homework-standalone.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -49,36 +55,49 @@ const VIEWS = { mouse: { width: 1280, height: 900 }, touch: { width: 390, height
 const SELECTORS = {
   site: { pending: '.hw1-pending', check: '.hw2-check' },
   zip: { pending: '.pending', check: '.check' },
+  theory: { pending: '.hw1-pending', check: null },
 };
-const NAMES = { site: 'pagina', zip: 'zip', mouse: 'mouse', touch: 'dita' };
+const NAMES = { site: 'pagina', zip: 'zip', theory: 'teoria', mouse: 'mouse', touch: 'dita' };
+// la pagina di teoria di un homework si apre quando c'e' la sua prima sezione
+const THEORY_ANCHORS = ['th-theory'];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // la prova legge i pixel dei canvas con getImageData: l'avviso di Chromium su willReadFrequently e' suo,
 // non della pagina
 const IGNORE = /willReadFrequently/;
 // le funzioni di agent.mjs, messe nella pagina come window.__charts
 const INSTALL = `() => { window.__charts = (${agent.toString()})(); return true; }`;
+// axe-core, come in check-site.mjs, per le pagine di teoria con le guide aperte: in un browser solo, perche'
+// legge il DOM
+const AXE = `() => { ${readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')}\n; return typeof window.axe; }`;
+const AXE_IN = 'Chromium';
 
 /** Un homework, pagina o zip, in un browser, con il mouse o con le dita: le prove e il loro esito. */
 async function job(browser, hw, variant, mode, base) {
   const results = [];
   const ok = (name, passed, detail = '') => results.push({ name, ok: !!passed, detail });
   const started = Date.now();
-  const page = await browser.open(VIEWS[mode]);
+  // con le dita la teoria si legge in tema scuro: axe vede tutti e due i temi senza una prova in piu'
+  const theory = variant === 'theory';
+  const page = await browser.open({ ...VIEWS[mode], storage: theory && mode === 'touch' ? { theme: 'dark' } : null });
   const call = (name, ...list) => page.run((n, a) => window.__charts[n](...a), name, list);
+  const axe = theory && browser.name === AXE_IN;
   try {
     // la pagina si apre in inglese; il programma si prova in italiano, cosi' le due lingue passano tutte e due
-    await page.goto(variant === 'site' ? `${base}#${hw.route}` : `${base}downloads/statistics/${hw.zip}/index.html?lang=it`);
+    const address = { site: `${base}#${hw.route}`, theory: `${base}#${hw.route}/theory`, zip: `${base}downloads/statistics/${hw.zip}/index.html?lang=it` };
+    await page.goto(address[variant]);
     await page.run(INSTALL);
+    if (axe) await page.run(AXE);
     const sel = SELECTORS[variant];
     let ready = false;
     for (const end = Date.now() + 180000; !ready && Date.now() < end;) {
-      ready = await call('ready', hw.anchors, sel.pending);
+      ready = await call('ready', variant === 'theory' ? THEORY_ANCHORS : hw.anchors, sel.pending);
       if (!ready) await sleep(300);
     }
     ok('si apre e finisce i calcoli', ready, `${((Date.now() - started) / 1000).toFixed(1)} s`);
     if (ready) {
       await sleep(800);
-      await (mode === 'mouse' ? desktopChecks : touchChecks)({ page, hw, sel, variant, call, ok, sleep });
+      const checks = theory ? theoryChecks : mode === 'mouse' ? desktopChecks : touchChecks;
+      await checks({ page, hw, sel, variant, call, ok, sleep, axe });
     }
     const wider = await call('overflow');
     ok('la pagina non e\' piu\' larga della finestra', wider <= 0, wider > 0 ? `${wider} px in piu'` : '');
@@ -135,8 +154,12 @@ async function main() {
   if (!homework.length) throw new Error(`nessun homework con questi nomi: ${only.join(', ')} (ci sono ${HOMEWORK.map((hw) => hw.id).join(', ')})`);
   // i programmi non ancora pubblicati li serve solo vite preview: sul sito pubblicato si salta il loro zip
   const missing = live ? UNPUBLISHED.map(folderOf) : [];
+  // le tre pagine di un homework: tutte, se non se ne sceglie nessuna; la teoria solo se ha le guide
+  const chosen = ['site', 'zip', 'theory'].filter(flag);
+  const variants = chosen.length ? chosen : ['site', 'zip', 'theory'];
+  const wanted = (hw, variant) => (variant === 'zip' ? !missing.includes(hw.zip) : variant === 'theory' ? !!hw.theory : true);
   const plan = {
-    jobs: homework.flatMap((hw) => pick('site', 'zip').filter((variant) => variant === 'site' || !missing.includes(hw.zip)).map((variant) => [hw, variant])),
+    jobs: homework.flatMap((hw) => variants.filter((variant) => wanted(hw, variant)).map((variant) => [hw, variant])),
     modes: pick('mouse', 'touch'),
   };
   let kinds = pick('chromium', 'firefox');

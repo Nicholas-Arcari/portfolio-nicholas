@@ -7,42 +7,98 @@
 // riassunto (summary) e le sezioni chiuse (collapsed): il titolo le apre,
 // l'indice apre quella a cui porta, un pulsante le apre o le chiude tutte, e
 // prima di stampare si aprono da sole.
+// Le guide (theory/guides/homeworkN.js) spiegano a chi non conosce la
+// statistica una sezione, un riquadro di formule o una tabella, con un
+// pulsante e una domanda (TheoryGuide.jsx): ognuna sta al posto del suo
+// testo, 'sezione', 'sezione/formula-1', 'sezione/table-1' (contati dentro
+// la sezione), e la pagina ne segna i pezzi: data-block su ogni blocco di una
+// sezione, data-row e data-col sulle caselle, data-piece sui pezzi di una
+// formula che la sua guida nomina.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../../contexts/languageContext';
 import { STATISTICS_HOMEWORK } from '../../config/homework';
 import StatisticsLayout from './StatisticsLayout';
 import HomeworkIndex from './HomeworkIndex';
+import TheoryGuide from './TheoryGuide';
+import { formulaPieces } from './chartkit/kitText';
 import '../../i18n/statistics';
 
 const HEADINGS = ['h3', 'h4'];
 
-// Un blocco del contenuto: un paragrafo (stringa), un elenco, dei passi
-// numerati, delle formule, una tabella, la scaletta o le domande
-function Block({ block, labels }) {
-  if (typeof block === 'string') return <p>{block}</p>;
-  if (block.list) return <ul className="th-list">{block.list.map((item, i) => <li key={i}>{item}</li>)}</ul>;
-  if (block.steps) return <ol className="th-list">{block.steps.map((item, i) => <li key={i}>{item}</li>)}</ol>;
-  if (block.formula) return <pre tabIndex={0} className="hw1-formulas">{block.formula}</pre>;
-  if (block.note) return <p className="th-note">{block.note}</p>;
-  if (block.table) {
-    const { cols, rows } = block.table;
+// Una formula, con i pezzi che la sua guida nomina in uno span ciascuno (data-piece); il resto e' testo
+function FormulaText({ formula, pieces, lang }) {
+  const { lines, missing } = useMemo(() => formulaPieces(formula, pieces, lang), [formula, pieces, lang]);
+  useEffect(() => {
+    // una guida che parla di un pezzo che la formula non ha accenderebbe il vuoto: la prova delle guide lo vede in console
+    if (missing.length) console.error(`TheoryPage: la formula non ha i pezzi ${missing.join(', ')}`);
+  }, [missing]);
+  return lines.map((line, r) => {
+    const parts = line.parts.map((part, k) => (typeof part === 'string' ? part : <span key={k} data-piece={part.names.join(' ')}>{part.text}</span>));
     return (
-      <div tabIndex={0} className="hw1-scroll">
-        <table className="hw1-table th-table">
-          <thead><tr>{cols.map((c) => <th key={c}>{c}</th>)}</tr></thead>
-          <tbody>
-            {rows.map((row, i) => (
-              <tr key={i}>{row.map((cell, j) => <td key={j} data-label={cols[j]}>{cell}</td>)}</tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <React.Fragment key={r}>
+        {line.names.length ? <span data-piece={line.names.join(' ')}>{parts}</span> : parts}
+        {r < lines.length - 1 ? '\n' : null}
+      </React.Fragment>
     );
-  }
+  });
+}
+
+// Un riquadro di formule con la sua guida sotto. Per la guida della sezione il blocco e' il riquadro, non la
+// guida: da toccare, non deve avere dentro altri pulsanti
+function GuidedFormula({ formula, guide, name, at }) {
+  const { language } = useLanguage();
+  const ref = useRef(null);
+  return (
+    <div className="th-guided">
+      <pre ref={ref} tabIndex={0} className="hw1-formulas" data-block={at}><FormulaText formula={formula} pieces={guide.pieces} lang={language} /></pre>
+      <TheoryGuide guide={guide} subject={ref} region="formula" name={name} />
+    </div>
+  );
+}
+
+// Una tabella: ogni casella sa la sua riga e la sua colonna, cosi' una guida puo' accenderle
+function Table({ table, tableRef = null, at }) {
+  const { cols, rows } = table;
+  return (
+    <div tabIndex={0} className="hw1-scroll" data-block={at}>
+      <table ref={tableRef} className="hw1-table th-table">
+        <thead><tr>{cols.map((c, j) => <th key={c} data-col={j}>{c}</th>)}</tr></thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i}>{row.map((cell, j) => <td key={j} data-label={cols[j]} data-row={i} data-col={j}>{cell}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Una tabella con la sua guida sotto (il blocco della sezione e' la tabella, come per le formule)
+function GuidedTable({ table, guide, name, at }) {
+  const ref = useRef(null);
+  return (
+    <div className="th-guided">
+      <Table table={table} tableRef={ref} at={at} />
+      <TheoryGuide guide={guide} subject={ref} region="table" name={name} />
+    </div>
+  );
+}
+
+// Un blocco del contenuto: un paragrafo (stringa), un elenco, dei passi
+// numerati, delle formule, una tabella, la scaletta o le domande. `at` e' il
+// suo posto nella sezione, `guide` la guida di un riquadro o di una tabella,
+// `name` il suo nome
+function Block({ block, labels, at, guide = null, name = null }) {
+  if (typeof block === 'string') return <p data-block={at}>{block}</p>;
+  if (block.list) return <ul className="th-list" data-block={at}>{block.list.map((item, i) => <li key={i}>{item}</li>)}</ul>;
+  if (block.steps) return <ol className="th-list" data-block={at}>{block.steps.map((item, i) => <li key={i}>{item}</li>)}</ol>;
+  if (block.formula) return guide ? <GuidedFormula formula={block.formula} guide={guide} name={name} at={at} /> : <pre tabIndex={0} className="hw1-formulas" data-block={at}>{block.formula}</pre>;
+  if (block.note) return <p className="th-note" data-block={at}>{block.note}</p>;
+  if (block.table) return guide ? <GuidedTable table={block.table} guide={guide} name={name} at={at} /> : <Table table={block.table} at={at} />;
   if (block.outline) {
     return (
-      <ol className="th-outline">
+      <ol className="th-outline" data-block={at}>
         {block.outline.map((step, i) => (
           <li key={i}>
             <span className="th-time">{step.time}</span>
@@ -55,7 +111,7 @@ function Block({ block, labels }) {
   }
   if (block.qa) {
     return (
-      <div className="th-qa">
+      <div className="th-qa" data-block={at}>
         {block.qa.map((item, i) => (
           <details key={i}>
             <summary>{item.q}</summary>
@@ -68,7 +124,47 @@ function Block({ block, labels }) {
   return null;
 }
 
-const TheoryPage = ({ slug, theory }) => {
+// I blocchi di una sezione, con le guide dei suoi riquadri e delle sue tabelle (contati dentro la sezione)
+function blocksOf(section, labels, guides) {
+  const seen = { formula: 0, table: 0 };
+  return (section.blocks || []).map((block, i) => {
+    const kind = block && typeof block === 'object' && (block.formula ? 'formula' : block.table ? 'table' : null);
+    if (kind) seen[kind] += 1;
+    const name = kind ? `${section.id}/${kind}-${seen[kind]}` : null;
+    const guide = (name && guides && guides[name]) || null;
+    return <Block key={i} block={block} labels={labels} at={i} guide={guide} name={name} />;
+  });
+}
+
+// Una sezione: aperta, o chiusa con il titolo che la apre; la sua guida, se c'e', subito sotto il titolo
+function Section({ section, collapsed, labels, guides, onToggle }) {
+  const ref = useRef(null);
+  const Tag = HEADINGS[section.level];
+  const className = section.level === 0 ? 'th-section' : 'th-subsection';
+  const heading = <Tag id={section.id} tabIndex={-1} className="hw1-anchor">{section.title}</Tag>;
+  const blocks = blocksOf(section, labels, guides);
+  const guide = (guides && blocks.length && guides[section.id]) || null;
+  const help = guide && <TheoryGuide guide={guide} subject={ref} region="section" name={section.id} />;
+  // a section with content that starts closed: its title, in the summary of the details, opens it
+  if (collapsed && blocks.length) {
+    return (
+      <details ref={ref} className={`${className} th-fold`} onToggle={onToggle}>
+        <summary>{heading}</summary>
+        {help}
+        {blocks}
+      </details>
+    );
+  }
+  return (
+    <section ref={ref} className={className}>
+      {heading}
+      {help}
+      {blocks}
+    </section>
+  );
+}
+
+const TheoryPage = ({ slug, theory, guides = null }) => {
   const { t, language } = useLanguage();
   const hw = STATISTICS_HOMEWORK.find((h) => h.slug === slug);
   const text = theory[language];
@@ -139,27 +235,7 @@ const TheoryPage = ({ slug, theory }) => {
           </p>
         )}
 
-        {text.sections.map((section) => {
-          const Tag = HEADINGS[section.level];
-          const className = section.level === 0 ? 'th-section' : 'th-subsection';
-          const heading = <Tag id={section.id} tabIndex={-1} className="hw1-anchor">{section.title}</Tag>;
-          const blocks = (section.blocks || []).map((block, i) => <Block key={i} block={block} labels={labels} />);
-          // a section with content that starts closed: its title, in the summary of the details, opens it
-          if (collapsed && blocks.length) {
-            return (
-              <details key={section.id} className={`${className} th-fold`} onToggle={countOpen}>
-                <summary>{heading}</summary>
-                {blocks}
-              </details>
-            );
-          }
-          return (
-            <section key={section.id} className={className}>
-              {heading}
-              {blocks}
-            </section>
-          );
-        })}
+        {text.sections.map((section) => <Section key={section.id} section={section} collapsed={collapsed} labels={labels} guides={guides} onToggle={countOpen} />)}
 
         <div className="hw-bottom-actions">
           <Link to="/statistics" className="button alt icon solid fa-arrow-left">{t('statistics.backToList')}</Link>

@@ -11,7 +11,8 @@
 //     fra data-min e data-max (che nella scheda diventa un cursore)
 // Il valore dei secondi si legge da loro, e si cambia come farebbe una mano:
 // chi ascolta, React o il programma, non vede la differenza. Una specie nuova
-// e' una voce in piu' in PLAIN, con quattro funzioni.
+// e' una voce in piu' in PLAIN, con quattro funzioni. Una guida che sta dove
+// la pagina non ha comandi (le pagine di teoria) porta i suoi (ownControls).
 
 /** The name of a control, from its id without the prefix of the homework: 'hw9-lambda' is 'lambda'. */
 export const controlName = (id) => (id ? id.replace(/^hw\d+a?-/, '') : null);
@@ -117,4 +118,21 @@ export function paramsNear(host, key = null) {
   }
   const box = nearest(boxes(key), host) || nearest(boxes(), host);
   return box ? { ...params, ...box.kitControls.params } : params;
+}
+
+/**
+ * The controls of a guide that brings its own, because the page has none
+ * where it stands (a page of theory): the parameters are those of `model`
+ * (kitSpec.createModel), the controls those that list() gives in the
+ * language of the page. The same { params(key), control(key) } that a guide
+ * finds around a chart, so that its steps do not see the difference.
+ */
+export function ownControls(model, list) {
+  return {
+    params: () => ({ ...model.get().params }),
+    control(key) {
+      const spec = list().find((control) => control.key === key);
+      return spec ? { spec, read: () => model.get().params, change: (next) => model.setParams(next) } : null;
+    },
+  };
 }

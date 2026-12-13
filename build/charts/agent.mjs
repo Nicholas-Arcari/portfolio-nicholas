@@ -8,7 +8,9 @@
 // .kit-step, .kit-guide con la domanda (.kit-ask) e la scheda dei passi
 // (.kit-card), e il cursore che il kit, o il canvas stesso, mette sopra una
 // cosa da trascinare. Gli elementi che una prova segue hanno un nome in
-// data-check; i grafici della pagina un numero in data-chart.
+// data-check; i grafici della pagina un numero in data-chart. Nelle pagine
+// di teoria le guide hanno un nome in data-guide, e parlano del riquadro o
+// della tabella accanto a loro (.th-guided), o della loro sezione.
 // agent() passa alla pagina come sorgente: non usa niente fuori di se'.
 
 export function agent() {
@@ -121,6 +123,11 @@ export function agent() {
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
   const SENTENCES = ['The bridge is open tonight, bring the map and wait for the signal', 'hello', 'e'];
+  // il testo di cui parla la guida di una pagina di teoria: il riquadro o la tabella accanto a lei, o la sua sezione
+  const textOf = (g) => {
+    const box = g.closest('.th-guided');
+    return box ? box.querySelector('pre, table') : g.parentElement;
+  };
   // i modi di fare quello che un passo chiede, con eventi che vede solo la pagina
   const TASKS = {
     // un comando dentro la scheda: un cursore si prova ai due capi e poi valore per valore, un elenco e una
@@ -164,6 +171,16 @@ export function agent() {
       for (let i = 0; i < tries.length; i++) {
         tries[i]();
         if (await done(i < 2 ? 1200 : 500)) return true;
+      }
+      return false;
+    },
+    // un pezzo del testo da toccare: si toccano tutti, uno dopo l'altro, finche' la guida non dice di averlo
+    // trovato (quelli sbagliati lo dicono, e il passo aspetta)
+    async spot(g) {
+      for (const piece of [...textOf(g).querySelectorAll('.is-spot')]) {
+        if (!piece.classList.contains('is-spot')) continue;
+        piece.click();
+        if (await until(() => said(g, 'kit-after'), 300)) return true;
       }
       return false;
     },
@@ -353,6 +370,106 @@ export function agent() {
       for (const [field, text] of written) {
         if (field.value !== text) writeIn(field, text);
       }
+      return out;
+    },
+    // le guide di una pagina di teoria, per nome: le sezioni, i riquadri di formule, le tabelle
+    textGuides() {
+      return [...document.querySelectorAll('.th-page [data-guide]')].map((g) => g.dataset.guide);
+    },
+    // la guida di teoria `name`, come guide(i): prima letta da cima a fondo, poi fatta, con tutte le risposte.
+    // Aperta, il suo piccolo grafico si disegna e la pagina non si allarga; chiusa, il grafico se ne va e il
+    // testo torna com'era, senza pezzi accesi, coperti o da toccare. Con axe, mentre la si legge, axe-core
+    // (che la prova ha messo nella pagina) guarda a ogni passo la guida e il suo testo: access, le violazioni
+    async textGuide(name, { axe = false } = {}) {
+      const g = document.querySelector(`[data-guide="${name}"]`);
+      const out = { question: null, steps: 0, wrong: [], tasks: [], words: [], access: [] };
+      if (!g) return out;
+      const fold = g.closest('details');
+      if (fold && !fold.open) fold.open = true;
+      await frames(2);
+      center(g);
+      const ask = g.querySelector('.kit-ask');
+      if (!ask) return out;
+      const text = textOf(g);
+      const marked = () => [text, ...text.querySelectorAll('*')].filter((e) => e.matches('.is-lit, .is-on, .is-veiled, .is-spot, .is-spotting')).length;
+      const check = (said, what, most) => {
+        out.words.push(`${what}: ${said}`);
+        if (!said || BROKEN.test(said)) out.wrong.push(`${what}: "${said}"`);
+        else if (said.length > most) out.wrong.push(`${what}: ${said.length} caratteri, al massimo ${most}`);
+      };
+      out.question = ask.textContent.trim();
+      check(out.question, 'domanda', MOST.question);
+      const next = () => g.querySelector('.kit-next');
+      const replies = () => [...g.querySelectorAll('.kit-task .kit-answer')];
+      const close = () => g.querySelector('.kit-close').click();
+      const count = () => g.querySelectorAll('.kit-dots i').length;
+      const figure = () => g.querySelector('.kit-card canvas.hw1-canvas');
+      const picks = [];
+      const reopenAt = async (nth) => {
+        ask.click();
+        for (let s = count(), met = 0; s > 0; s--) {
+          await frames(1);
+          if (taskOf(g) === 'pick' && met++ === nth) return true;
+          if (s > 1) next().click();
+        }
+        return false;
+      };
+      ask.click();
+      out.steps = count();
+      await frames(2);
+      if (figure() && !(await until(() => drawn(figure()), 3000))) out.wrong.push('il grafico della guida non si disegna');
+      const wider = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+      if (wider > 0) out.wrong.push(`aperta la guida la pagina si allarga di ${wider} px`);
+      const scope = g.closest('.th-guided') || g.parentElement;
+      for (let k = 0; k < out.steps; k++) {
+        await frames(3);
+        check(said(g, 'kit-words'), `passo ${k + 1}`, MOST.step);
+        if (axe && window.axe) {
+          // a meta' della dissolvenza della scheda, o di un pulsante che cambia colore, il contrasto non e' quello vero
+          const moving = scope.getAnimations({ subtree: true }).filter((a) => a.effect && Number.isFinite(a.effect.getComputedTiming().endTime));
+          await Promise.all(moving.map((a) => a.finished.catch(() => null)));
+          const result = await window.axe.run(scope, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } });
+          for (const v of result.violations) out.access.push(`passo ${k + 1}: ${v.id} (${v.nodes[0].target.join(' ').slice(-60)})`);
+        }
+        if (k < out.steps - 1) next().click();
+      }
+      close();
+      await frames(2);
+      if (g.querySelector('.kit-card')) out.wrong.push('la scheda non si chiude');
+      if (figure()) out.wrong.push('chiusa la guida il suo grafico resta');
+      if (marked()) out.wrong.push('chiusa la guida il testo non torna com\'era');
+      ask.click();
+      for (let k = 0; k < out.steps; k++) {
+        await sleep(80);
+        const task = taskOf(g);
+        if (task && TASKS[task]) {
+          out.tasks.push(task);
+          if (task === 'pick') {
+            picks.push([k, replies().length]);
+            replies().forEach((b) => check(b.textContent.trim(), `passo ${k + 1}, risposta`, MOST.answer));
+          }
+          if (!(await TASKS[task](g, figure()))) out.wrong.push(`passo ${k + 1}, ${task}: non si riesce a farlo`);
+          check(said(g, 'kit-after') || 'fatto', `passo ${k + 1}, dopo`, MOST.after);
+          if (task === 'pick' && replies().filter((b) => b.classList.contains('is-right')).length !== 1) out.wrong.push(`passo ${k + 1}: le risposte giuste non sono una`);
+        } else if (task) out.tasks.push(task);
+        next().click();
+      }
+      await frames(2);
+      if (g.querySelector('.kit-card')) out.wrong.push('dopo l\'ultimo passo la scheda resta aperta');
+      else if (!ask.classList.contains('is-read')) out.wrong.push('la domanda non e\' segnata come letta');
+      if (marked()) out.wrong.push('dopo l\'ultimo passo il testo non torna com\'era');
+      for (const [nth, [k, n]] of picks.entries()) {
+        for (let j = 1; j < n; j++) {
+          if (await reopenAt(nth)) {
+            replies()[j].click();
+            await until(() => said(g, 'kit-after'), 1500);
+            check(said(g, 'kit-after'), `passo ${k + 1}, dopo la risposta ${j + 1}`, MOST.after);
+          } else out.wrong.push(`passo ${k + 1}: riaperta la scheda la domanda non c'e' piu'`);
+          close();
+        }
+      }
+      await frames(2);
+      if (marked()) out.wrong.push('alla fine il testo non torna com\'era');
       return out;
     },
     // il mouse sopra ogni voce della legenda del grafico i: il disegno cambia, e poi torna com'era

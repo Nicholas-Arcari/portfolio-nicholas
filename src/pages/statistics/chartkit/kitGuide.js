@@ -6,6 +6,9 @@
 // (kitSteps.js); qui c'e' come si fa, un tipo di passo alla volta (KINDS): un
 // tipo nuovo e' una voce in piu' nella tabella. Le parole vanno nella scheda
 // (kitCard.js), il resto lo fa il grafico (kitChart.js) con i suoi plugin.
+// Una guida delle pagine di teoria parla di un testo, e a volte di un piccolo
+// grafico che compare nella sua scheda: per il motore e' lo stesso un grafico
+// (kitStage.js), con i comandi che la guida porta con se'.
 import { createCard } from './kitCard.js';
 import { controlNear, paramsNear } from './kitControls.js';
 import { kitLabels } from './kitLabels.js';
@@ -107,6 +110,40 @@ export const KINDS = {
       const said = stage.chart.read(place);
       return said ? [{ type: 'rect', rect: said.hit.rect }] : [];
     },
+  },
+
+  spot: {
+    task: true,
+    enter(step, m, stage) {
+      if (m.done) {
+        stage.chart.setLight([m.found], 'guide');
+        return null;
+      }
+      if (!stage.chart.spot) return null;
+      m.end = stage.chart.spot(listOf(given(step.goal, stage.context())), (name) => {
+        m.end = null;
+        m.found = name;
+        stage.chart.setLight([name], 'guide');
+        stage.done();
+      });
+      return () => {
+        if (m.end) m.end();
+        m.end = null;
+      };
+    },
+    view: (step, m, { labels, region }) => ({
+      note: m.done ? null : labels.spot[region] || labels.spot.formula,
+      actions: m.done ? [] : [{ id: 'show', label: labels.show }],
+    }),
+    act(id, value, step, m, stage) {
+      if (id !== 'show' || m.done) return;
+      if (m.end) m.end();
+      m.end = null;
+      m.found = listOf(given(step.goal, stage.context()))[0];
+      stage.chart.setLight([m.found], 'guide');
+      stage.done();
+    },
+    found: (step, m) => (m.done ? m.found : null),
   },
 
   pick: {
@@ -215,11 +252,18 @@ export const KINDS = {
  * The guide of a chart, inside `host` (an empty node under it). The tools:
  * chart (kitChart.js), marks and pencil (its plugins kitMarks.js and
  * kitSketch.js), handles (the plugin of its lines to drag) and player, when
- * the chart has them (its animation may come later, with the first results). set(guide, lang) gives the guide (kitSteps.js; null for
- * none) and the language of its words and numbers: called again, it changes
- * them where they are. destroy() takes everything away.
+ * the chart has them (its animation may come later, with the first results).
+ * A guide that is not under a chart of a homework says also: controls, its own
+ * ({ params, control }, kitControls.ownControls) when the page has none
+ * around it; figure, the node of the small chart that its card shows while
+ * it is open; region, what it is the guide of ('formula', 'table',
+ * 'section'), for the words that say so; onStart(), what to do each time
+ * the guide opens (a guide with its own controls starts again from its
+ * values). set(guide, lang) gives the guide (kitSteps.js; null for none)
+ * and the language of its words and numbers: called again, it changes them
+ * where they are. destroy() takes everything away.
  */
-export function attachGuide(host, { chart, marks, pencil, handles = null, player = null }) {
+export function attachGuide(host, { chart, marks, pencil, handles = null, player = null, controls = null, figure = null, region = null, onStart = null }) {
   let now = null; // the guide
   let steps = []; // its steps, chosen when it opens: some are there only if the chart is in a certain way
   let lang = 'en';
@@ -235,7 +279,12 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
   let before = null; // the view the reader had, { view }, while a step looks at the chart from closer
   let shown = {}; // the parameters when the card was last written
 
-  const params = (key) => paramsNear(host, key);
+  const params = (key) => (controls ? controls.params(key) : paramsNear(host, key));
+  // the words of the kit for this guide: the card is the guide to a chart, or to what the guide is about
+  const labelsNow = () => {
+    const words = kitLabels(lang).guide;
+    return region && words.regions[region] ? { ...words, region: words.regions[region] } : words;
+  };
   // what the choices of the reader give, in a step that says how (own): worked out again only when a control has moved
   const ownOf = (now) => {
     const [s, m] = [steps[index], memory[index]];
@@ -261,12 +310,13 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
     handles,
     player,
     params,
+    region,
     /** A control of the page: it is looked up at every use, because the page may have made it anew. */
-    control: (key) => controlNear(host, key),
+    control: (key) => (controls ? controls.control(key) : controlNear(host, key)),
     context,
     say,
     get labels() {
-      return kitLabels(lang).guide;
+      return labelsNow();
     },
     /** The reader did what the step asked. */
     done() {
@@ -305,7 +355,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
 
   function show() {
     if (!now) return;
-    const labels = kitLabels(lang).guide;
+    const labels = labelsNow();
     if (!open) {
       card.update({ question: say(now.ask), finished, open: false, labels });
       return;
@@ -379,6 +429,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
   const start = () => {
     open = true;
     memory = [];
+    if (onStart) onStart();
     steps = now.steps.filter((s) => !s.when || s.when(context()));
     enter(0);
   };
@@ -430,7 +481,7 @@ export function attachGuide(host, { chart, marks, pencil, handles = null, player
       }
       if (other && open) stop();
       now = next;
-      if (!card) card = createCard(host, act);
+      if (!card) card = createCard(host, act, { figure });
       show();
     },
     isOpen: () => open,

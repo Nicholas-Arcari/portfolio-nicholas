@@ -7,7 +7,9 @@
 // (guides); poi le prove sue, con il mouse (steps, i tipi sono in
 // scenarios.mjs; le linee da trascinare e le curve da disegnare si provano
 // anche con un dito) e i canvas che disegnano da se' (sources), con le classi
-// che hanno nel sito e nello zip. Un homework nuovo e' una scheda in piu'.
+// che hanno nel sito e nello zip; e, se la sua pagina di teoria ha le guide,
+// quante sono (theory: una per sezione della teoria, riquadro di formule e
+// tabella). Un homework nuovo e' una scheda in piu'.
 //
 // Le sezioni sono gli id dei titoli delle pagine, uguali nel sito e nello zip.
 // chart: il numero del grafico nella sezione; label: un pezzo del suo titolo.
@@ -242,6 +244,8 @@ export const HOMEWORK = [
     players: 7,
     checks: 63,
     guides: true,
+    // 12 sezioni, 9 riquadri di formule e 3 tabelle
+    theory: 24,
     steps: [
       { type: 'slider', title: '1.1, i salti', section: 'hw10-bridge', chart: 0 },
       { type: 'handle', title: '1.1, la linea di n', section: 'hw10-bridge', chart: 1 },
