@@ -146,6 +146,8 @@ export const HOMEWORK = [
     players: 1,
     checks: 28,
     guides: true,
+    // 11 sezioni e 10 riquadri di formule
+    theory: 21,
     steps: [
       { type: 'handle', title: 'alpha', section: 'hw6-try-dependence', chart: 0 },
       { type: 'choice', title: 'il livello 0,01', section: 'hw6-try-dependence', button: '^0[.,]01$' },
