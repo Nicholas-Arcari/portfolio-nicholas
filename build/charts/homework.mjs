@@ -98,6 +98,8 @@ export const HOMEWORK = [
     anchors: ['hw4-conclusion'],
     charts: 14,
     guides: true,
+    // 9 sezioni, 6 riquadri di formule e una tabella
+    theory: 16,
     players: 3,
     checks: 36,
     steps: [
