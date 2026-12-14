@@ -21,7 +21,9 @@
 // il programma scaricabile (build/homework-standalone.js), cosi' la pagina e
 // il download non possono raccontare due cose diverse. I calcoli lenti (le
 // ripetizioni, il confronto dei tre modi, i p-value di Lilliefors) avanzano
-// a fette di pochi millisecondi, e la pagina continua a rispondere.
+// a fette di pochi millisecondi; gli altri che fermavano la pagina (i flussi
+// ripetuti, i polinomi, le verifiche) li fa un worker (hw9/jobs.js), con le
+// stesse funzioni della libreria. La pagina continua a rispondere.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../../contexts/languageContext';
 import { useTheme } from '../../contexts/themeContext';
@@ -30,12 +32,13 @@ import { ChartFigure } from './chartkit/ChartFigure';
 import { Choices, Select, Slider } from './chartkit/PageControls';
 import { PointsEditor } from './chartkit/PointsEditor';
 import { SourceCanvas } from './chartkit/SourceCanvas';
-import { useDeferred, useSteps } from './chartkit/useRuns';
+import { useSteps } from './chartkit/useRuns';
 import { useHidden, useHiddenParts } from './legendState';
 import * as hw from './hw9/homework9';
 import * as view from './hw9/view';
 import { GUIDES } from './hw9/guides';
 import { HW9_TEXTS, originalAssignment } from './hw9/texts';
+import { useJob } from './hw9/useJob';
 
 const BASE = import.meta.env.BASE_URL;
 const DOWNLOADS = `${BASE}downloads/statistics/`;
@@ -1636,7 +1639,7 @@ const Homework9 = () => {
   const sc = useMemo(() => view.superOf(superChoice), [superChoice]);
   const merged = useMemo(() => hw.superposition({ benign: sc.benign, attack: sc.attack, T: sc.T, draw: sc.draw }), [sc]);
   const thin = useMemo(() => hw.thinning({ lambda: sc.benign, p: sc.p, T: sc.T, draw: sc.draw }), [sc]);
-  const repeats = useDeferred(() => hw.streamRepeats({ benign: sc.benign, attack: sc.attack, p: sc.p, T: sc.T, R: sc.R }), [sc.benign, sc.attack, sc.p]);
+  const repeats = useJob('streamRepeats', () => ({ benign: sc.benign, attack: sc.attack, p: sc.p, T: sc.T, R: sc.R }), [sc.benign, sc.attack, sc.p]);
 
   // --- il laboratorio della 1.7 ---
   const labRows = useMemo(() => view.labRows(), []);
@@ -1647,7 +1650,7 @@ const Homework9 = () => {
   // --- la parte 1.B: la legge di r per la n scelta, i numeri che i testi citano ---
   const [rSize, setRSize] = useState(view.R_LAW_START);
   const rLaw = useMemo(() => view.rLawFacts(hw.R_SIZES[rSize]), [rSize]);
-  const ineq = useDeferred(() => view.inequalityFacts(), []);
+  const ineq = useJob('inequalityFacts', () => null, []);
 
   // --- il dataset (X, Y) della sezione 2 e i suoi numeri ---
   const [choice, setChoice] = useState(view.DATA_DEFAULT);
@@ -1659,11 +1662,11 @@ const Homework9 = () => {
   const label = view.datasetLabel(choice, text);
   const usable = q.m.r !== null;
   const two = useMemo(() => (usable ? hw.twoParabolas(points.xs, points.ys) : null), [points, usable]);
-  const degrees = useDeferred(() => (usable ? hw.degreeTable(points.xs, points.ys) : null), [points, usable]);
-  const exact = useDeferred(() => (usable ? hw.exactQuadratic(points.xs, points.ys) : null), [points, usable]);
+  const degrees = useJob(usable ? 'degreeTable' : null, () => ({ xs: points.xs, ys: points.ys }), [points, usable]);
+  const exact = useJob(usable ? 'exactQuadratic' : null, () => ({ xs: points.xs, ys: points.ys }), [points, usable]);
   const chosenRow = useMemo(() => (usable ? view.equalityRow(points) : null), [points, usable]);
-  const equality = useDeferred(() => view.equalityRows(), []);
-  const checks = useDeferred(() => hw.verifyAll(), []);
+  const equality = useJob('equalityRows', () => null, []);
+  const checks = useJob('verifyAll', () => null, []);
 
   // --- il riepilogo dei test e le conclusioni ---
   const lill = lilliefors.value;
